@@ -14,7 +14,7 @@
 
 This artifact is `documented research` and `future implementation test` material. Vendor durability claims, enabled backup settings, successful jobs and object counts are not restore evidence. Only a timed, integrity-checked recovery into an isolated environment using the release procedure can prove the exercised recovery point and time. No production evidence exists during evaluation.
 
-For the concrete Phase 1 dual-site Azure Static Web Apps release recovery and exact-artifact rollback procedure (and offline rehearsal evidence), see [`docs/operations/dual-site-release-recovery.md`](../operations/dual-site-release-recovery.md).
+For the concrete Phase 1 dual-site Azure Static Web Apps release recovery and source recovery runbook (and offline rehearsal evidence), see [`docs/operations/dual-site-release-recovery.md`](../operations/dual-site-release-recovery.md).
 
 ## Definitions and principles
 

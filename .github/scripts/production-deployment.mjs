@@ -233,6 +233,7 @@ export function planDualSiteRecovery({
   netOutcome,
   comOutcome,
   publishOutcome = "skipped",
+  orphanedTag = false,
 }) {
   if (
     !VERSION_PATTERN.test(targetVersion ?? "") ||
@@ -260,13 +261,36 @@ export function planDualSiteRecovery({
   ) {
     throw new Error("Invalid job outcome for dual-site recovery planning.");
   }
+  if (typeof orphanedTag !== "boolean") {
+    throw new Error(
+      "Invalid orphanedTag flag for dual-site recovery planning.",
+    );
+  }
   const bothDeployed = netOutcome === "success" && comOutcome === "success";
   if (publishOutcome === "success" && !bothDeployed) {
     throw new Error(
       "Release publication is prohibited when either production site did not succeed.",
     );
   }
-  const changeType = hasPrevVersion ? "fix" : "material";
+  if (orphanedTag && publishOutcome === "success") {
+    throw new Error(
+      "Orphaned tag conflict cannot coexist with a published release.",
+    );
+  }
+  const failedApps = [
+    ...(netOutcome !== "success" ? ["net"] : []),
+    ...(comOutcome !== "success" ? ["com"] : []),
+  ];
+  if (orphanedTag) {
+    return {
+      status: "orphan-tag-conflict",
+      releasePublished: false,
+      failedApps,
+      recoveryAction: "reconcile-orphan-tag-before-redispatch",
+      changeType: null,
+      rollbackAction: null,
+    };
+  }
   if (bothDeployed && publishOutcome === "success") {
     return {
       status: "converged",
@@ -274,8 +298,12 @@ export function planDualSiteRecovery({
       failedApps: [],
       recoveryAction: "none",
       changeType: null,
+      rollbackAction: null,
     };
   }
+  const isBaselineReuse = hasPrevVersion && targetVersion === previousVersion;
+  const changeType = isBaselineReuse ? "fix" : "material";
+  const rollbackAction = hasPrevVersion ? "revert-main-and-dispatch-fix" : null;
   if (bothDeployed) {
     return {
       status: "publish-interrupted",
@@ -283,31 +311,30 @@ export function planDualSiteRecovery({
       failedApps: [],
       recoveryAction: "re-dispatch-exact-sha",
       changeType,
+      rollbackAction,
     };
   }
-  const failedApps = [
-    ...(netOutcome !== "success" ? ["net"] : []),
-    ...(comOutcome !== "success" ? ["com"] : []),
-  ];
   if (failedApps.length === 1) {
     return {
       status: "partial-drift",
       releasePublished: false,
       failedApps,
-      recoveryAction: hasPrevVersion
-        ? "re-dispatch-fix-or-revert"
-        : "retry-first-release-material",
+      recoveryAction: isBaselineReuse
+        ? "re-dispatch-fix"
+        : hasPrevVersion
+          ? "re-dispatch-material"
+          : "retry-first-release-material",
       changeType,
+      rollbackAction,
     };
   }
   return {
-    status: "no-app-updated",
+    status: "unverified-live-state",
     releasePublished: false,
     failedApps,
-    recoveryAction: hasPrevVersion
-      ? "investigate-and-retry-or-retain-previous"
-      : "fix-preflight-and-retry-first-release",
+    recoveryAction: "inspect-both-apps-before-recovery",
     changeType,
+    rollbackAction,
   };
 }
 
