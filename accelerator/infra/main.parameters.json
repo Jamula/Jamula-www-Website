@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "environmentName": {
+      "value": "${AZURE_ENV_NAME}"
+    },
+    "location": {
+      "value": "${AZURE_LOCATION}"
+    },
+    "customerTenantId": {
+      "value": "${JAMULA_CUSTOMER_TENANT_ID}"
+    },
+    "entraDirectoryTenantId": {
+      "value": "${JAMULA_ENTRA_DIRECTORY_TENANT_ID}"
+    },
+    "entraClientId": {
+      "value": "${JAMULA_ENTRA_CLIENT_ID}"
+    },
+    "entraAudience": {
+      "value": "${JAMULA_ENTRA_AUDIENCE}"
+    },
+    "containerImage": {
+      "value": "${JAMULA_ACCELERATOR_IMAGE}"
+    },
+    "containerRegistryName": {
+      "value": "${JAMULA_ACR_NAME}"
+    },
+    "containerRegistryServer": {
+      "value": "${JAMULA_ACR_SERVER}"
+    },
+    "otlpEndpoint": {
+      "value": "${OTEL_EXPORTER_OTLP_ENDPOINT=}"
+    }
+  }
+}

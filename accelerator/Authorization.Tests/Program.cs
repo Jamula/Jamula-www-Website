@@ -343,12 +343,208 @@ clock.Now = now.AddTicks(-1);
 await ExpectRole(tokenPrincipal, tokenContext, CustomerPolicies.Viewer, false, "A not-yet-valid token was authorized.");
 clock.Now = now;
 
-Console.WriteLine("Customer identity, membership, and authorization tests passed.");
+// ResourceAcl, LiveResourceAuthorizer, and server-owned in-memory store tests.
+ExpectThrows<ArgumentException>(
+    () => new ResourceAclEntry(Guid.Empty, "m365-graph", "doc-1", "v1", [userId], [], false, now, now.AddHours(1)),
+    "Empty tenant ID in ResourceAclEntry must throw.");
+ExpectThrows<ArgumentException>(
+    () => new ResourceAclEntry(tenantId, " ", "doc-1", "v1", [userId], [], false, now, now.AddHours(1)),
+    "Blank provider ID in ResourceAclEntry must throw.");
+ExpectThrows<ArgumentException>(
+    () => new ResourceAclEntry(tenantId, "m365-graph", " ", "v1", [userId], [], false, now, now.AddHours(1)),
+    "Blank source ID in ResourceAclEntry must throw.");
+ExpectThrows<ArgumentException>(
+    () => new ResourceAclEntry(tenantId, "m365-graph", "doc-1", " ", [userId], [], false, now, now.AddHours(1)),
+    "Blank version in ResourceAclEntry must throw.");
+ExpectThrows<ArgumentNullException>(
+    () => new ResourceAclEntry(tenantId, "m365-graph", "doc-1", "v1", null!, [], false, now, now.AddHours(1)),
+    "Null allowedUserIds must throw.");
+ExpectThrows<ArgumentNullException>(
+    () => new ResourceAclEntry(tenantId, "m365-graph", "doc-1", "v1", [], null!, false, now, now.AddHours(1)),
+    "Null allowedRoles must throw.");
+ExpectThrows<ArgumentNullException>(() => ResourceAccessResult.Allow(null!), "Allow(null) must throw.");
+ExpectThrows<ArgumentException>(() => ResourceAccessResult.Deny(ResourceAccessDenial.None), "Deny(None) must throw.");
+
+var memMemberships = new InMemoryCustomerMembershipStore();
+var memAcls = new InMemoryResourceAclStore();
+ExpectThrows<ArgumentOutOfRangeException>(
+    () => new LiveResourceAuthorizer(memMemberships, memAcls, clock, TimeSpan.Zero),
+    "Non-positive staleness window must throw.");
+ExpectThrows<ArgumentNullException>(() => memMemberships.Upsert(null!), "Upsert(null) membership must throw.");
+ExpectThrows<ArgumentNullException>(() => memAcls.Upsert(null!), "Upsert(null) ACL must throw.");
+
+var activeMembership = Membership(assignedRoles: [CustomerPolicies.Viewer]);
+memMemberships.Upsert(activeMembership);
+var memResolver = new CustomerContextResolver(tenantId, directoryId, scheme, memMemberships, clock);
+var liveAuthorizer = new LiveResourceAuthorizer(memMemberships, memAcls, clock, TimeSpan.FromMinutes(15));
+var viewerPrincipal = new ClaimsPrincipal(ValidIdentity([CustomerPolicies.Viewer]));
+var liveCtx = (await memResolver.ResolveAsync(Ticket(viewerPrincipal, expires: now.AddMinutes(30)))).Context!;
+
+var validAcl = new ResourceAclEntry(
+    tenantId, "m365-graph", "doc-1", "v1",
+    [userId], [CustomerPolicies.Admin], false, now.AddMinutes(-5), now.AddHours(1));
+memAcls.Upsert(validAcl);
+var allowedByUser = await liveAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-1", "v1");
+Check(allowedByUser.Allowed && allowedByUser.Denial == ResourceAccessDenial.None && ReferenceEquals(allowedByUser.Entry, validAcl),
+    "Valid user ACL should be allowed.");
+
+var roleOnlyAcl = new ResourceAclEntry(
+    tenantId, "m365-graph", "doc-role", "v2",
+    [], [CustomerPolicies.Viewer], false, now.AddMinutes(-1), now.AddHours(1));
+memAcls.Upsert(roleOnlyAcl);
+var allowedByRole = await liveAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-role");
+Check(allowedByRole.Allowed, "Valid role ACL should be allowed.");
+
+var wrongVersion = await liveAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-1", "v999");
+Check(!wrongVersion.Allowed && wrongVersion.Denial == ResourceAccessDenial.VersionMismatch, "Version mismatch must deny.");
+
+var notAllowedAcl = new ResourceAclEntry(
+    tenantId, "m365-graph", "doc-admin", "v1",
+    [otherId], [CustomerPolicies.Admin], false, now, now.AddHours(1));
+memAcls.Upsert(notAllowedAcl);
+var deniedPrincipal = await liveAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-admin");
+Check(!deniedPrincipal.Allowed && deniedPrincipal.Denial == ResourceAccessDenial.PrincipalNotAllowed,
+    "Unlisted user and role must deny.");
+
+var missingAcl = await liveAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-missing");
+Check(!missingAcl.Allowed && missingAcl.Denial == ResourceAccessDenial.AclMissing, "Missing ACL must deny.");
+
+// Stale ACL (older than 15 min) and future LastValidatedAt and expired ACL.
+memAcls.Upsert(new ResourceAclEntry(
+    tenantId, "m365-graph", "doc-stale", "v1",
+    [userId], [], false, now.AddMinutes(-16), now.AddHours(1)));
+var staleDecision = await liveAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-stale");
+Check(!staleDecision.Allowed && staleDecision.Denial == ResourceAccessDenial.AclStale, "Stale ACL must deny.");
+
+memAcls.Upsert(new ResourceAclEntry(
+    tenantId, "m365-graph", "doc-future", "v1",
+    [userId], [], false, now.AddMinutes(1), now.AddHours(1)));
+var futureDecision = await liveAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-future");
+Check(!futureDecision.Allowed && futureDecision.Denial == ResourceAccessDenial.AclStale, "Future-dated ACL must deny.");
+
+memAcls.Upsert(new ResourceAclEntry(
+    tenantId, "m365-graph", "doc-exp", "v1",
+    [userId], [], false, now, now));
+var expiredAclDecision = await liveAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-exp");
+Check(!expiredAclDecision.Allowed && expiredAclDecision.Denial == ResourceAccessDenial.AclStale, "Expired ACL must deny.");
+
+// Revoked ACL via InMemoryResourceAclStore.Revoke.
+Check(!memAcls.Revoke(tenantId, "m365-graph", "doc-nonexistent"), "Revoking unknown ACL returns false.");
+Check(memAcls.Revoke(tenantId, "m365-graph", "doc-1"), "Revoking existing ACL returns true.");
+var revokedAclDecision = await liveAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-1");
+Check(!revokedAclDecision.Allowed && revokedAclDecision.Denial == ResourceAccessDenial.AclRevoked, "Revoked ACL must deny.");
+
+// Membership role stripped live.
+memMemberships.Upsert(Membership(assignedRoles: [CustomerPolicies.Admin]));
+var strippedRoleDecision = await liveAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-role");
+Check(!strippedRoleDecision.Allowed && strippedRoleDecision.Denial == ResourceAccessDenial.MembershipRevoked,
+    "Membership losing context roles must deny.");
+
+// Inactive membership and revoked membership.
+memMemberships.Upsert(Membership(active: false, assignedRoles: [CustomerPolicies.Viewer]));
+var inactiveMemDecision = await liveAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-role");
+Check(!inactiveMemDecision.Allowed && inactiveMemDecision.Denial == ResourceAccessDenial.MembershipRevoked,
+    "Inactive membership must deny.");
+Check(memMemberships.Revoke(directoryId, objectId), "Revoking membership returns true.");
+Check(!memMemberships.Revoke(directoryId, objectId), "Second revoke returns false.");
+
+// Context expiry and store edge cases (null collection, clock expiry during lookup, mismatched membership fields).
+clock.Now = liveCtx.ValidUntil;
+var expiredCtxDecision = await liveAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-role");
+Check(!expiredCtxDecision.Allowed && expiredCtxDecision.Denial == ResourceAccessDenial.ContextExpired,
+    "Expired context must deny.");
+clock.Now = now;
+
+var edgeAuthorizer = new LiveResourceAuthorizer(store, memAcls, clock, TimeSpan.FromMinutes(15));
+store.ReturnNull = true;
+await ExpectThrowsAsync<InvalidOperationException>(
+    () => edgeAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-role").AsTask(),
+    "Null membership collection must throw.");
+store.ReturnNull = false;
+
+store.Memberships = [Membership(assignedRoles: [CustomerPolicies.Viewer])];
+store.OnFind = () => clock.Now = liveCtx.ValidUntil;
+var midFlightExpiry = await edgeAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-role");
+Check(!midFlightExpiry.Allowed && midFlightExpiry.Denial == ResourceAccessDenial.ContextExpired,
+    "Context expiring during lookup must deny.");
+store.OnFind = null;
+clock.Now = now;
+
+store.Memberships = [Membership(tenant: otherId, assignedRoles: [CustomerPolicies.Viewer])];
+var tenantMismatchMem = await edgeAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-role");
+Check(!tenantMismatchMem.Allowed && tenantMismatchMem.Denial == ResourceAccessDenial.MembershipRevoked,
+    "Tenant-mismatched live membership must deny.");
+
+// Context or membership expiring during the ACL store await must fail closed even for a fresh ACL.
+var aclStore = new TestResourceAclStore();
+var aclEdgeAuthorizer = new LiveResourceAuthorizer(store, aclStore, clock, TimeSpan.FromMinutes(15));
+
+store.Memberships = [Membership(until: now.AddMinutes(10), assignedRoles: [CustomerPolicies.Viewer])];
+aclStore.Entry = new ResourceAclEntry(
+    tenantId, "m365-graph", "doc-acl-race", "v1",
+    [userId], [CustomerPolicies.Viewer], false, liveCtx.ValidUntil, liveCtx.ValidUntil.AddHours(1));
+aclStore.OnGet = () => clock.Now = liveCtx.ValidUntil;
+var ctxExpiredDuringAcl = await aclEdgeAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-acl-race", "v1");
+Check(!ctxExpiredDuringAcl.Allowed && ctxExpiredDuringAcl.Denial == ResourceAccessDenial.ContextExpired,
+    "Context expiring during ACL lookup must fail closed with ContextExpired.");
+aclStore.OnGet = null;
+clock.Now = now;
+
+aclStore.Entry = new ResourceAclEntry(
+    tenantId, "m365-graph", "doc-acl-race", "v1",
+    [userId], [CustomerPolicies.Viewer], false, liveCtx.ValidFrom.AddSeconds(-5), now.AddHours(1));
+aclStore.OnGet = () => clock.Now = liveCtx.ValidFrom.AddTicks(-1);
+var ctxNotYetValidDuringAcl = await aclEdgeAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-acl-race", "v1");
+Check(!ctxNotYetValidDuringAcl.Allowed && ctxNotYetValidDuringAcl.Denial == ResourceAccessDenial.ContextExpired,
+    "Context becoming not-yet-valid during ACL lookup must fail closed with ContextExpired.");
+aclStore.OnGet = null;
+clock.Now = now;
+
+var shorterMembershipUntil = now.AddSeconds(10);
+store.Memberships = [Membership(from: now.AddSeconds(-5), until: shorterMembershipUntil, assignedRoles: [CustomerPolicies.Viewer])];
+aclStore.Entry = new ResourceAclEntry(
+    tenantId, "m365-graph", "doc-acl-race", "v1",
+    [userId], [CustomerPolicies.Viewer], false, shorterMembershipUntil, shorterMembershipUntil.AddHours(1));
+aclStore.OnGet = () => clock.Now = shorterMembershipUntil;
+var membershipExpiredDuringAcl = await aclEdgeAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-acl-race", "v1");
+Check(!membershipExpiredDuringAcl.Allowed && membershipExpiredDuringAcl.Denial == ResourceAccessDenial.MembershipRevoked,
+    "Membership expiring during ACL lookup must fail closed with MembershipRevoked.");
+aclStore.OnGet = null;
+clock.Now = now;
+
+aclStore.Entry = new ResourceAclEntry(
+    tenantId, "m365-graph", "doc-acl-race", "v1",
+    [userId], [CustomerPolicies.Viewer], false, now.AddSeconds(-10), now.AddHours(1));
+aclStore.OnGet = () => clock.Now = now.AddSeconds(-6);
+var membershipNotYetValidDuringAcl = await aclEdgeAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-acl-race", "v1");
+Check(!membershipNotYetValidDuringAcl.Allowed && membershipNotYetValidDuringAcl.Denial == ResourceAccessDenial.MembershipRevoked,
+    "Membership becoming not-yet-valid during ACL lookup must fail closed with MembershipRevoked.");
+aclStore.OnGet = null;
+clock.Now = now;
+
+Console.WriteLine("Customer identity, membership, resource ACL, and authorization tests passed.");
 
 internal sealed class TestClock(DateTimeOffset now) : TimeProvider
 {
     public DateTimeOffset Now { get; set; } = now;
     public override DateTimeOffset GetUtcNow() => Now;
+}
+
+internal sealed class TestResourceAclStore : IResourceAclStore
+{
+    public ResourceAclEntry? Entry { get; set; }
+    public Action? OnGet { get; set; }
+
+    public ValueTask<ResourceAclEntry?> GetAclAsync(
+        Guid tenantId,
+        string providerId,
+        string sourceId,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        OnGet?.Invoke();
+        return ValueTask.FromResult(Entry);
+    }
 }
 
 internal sealed class TestMembershipStore : ICustomerMembershipStore
