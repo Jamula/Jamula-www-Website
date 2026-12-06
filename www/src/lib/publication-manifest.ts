@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -123,6 +132,30 @@ function requireCanonicalUrl(value: unknown, label: string): string {
   return url;
 }
 
+function sameSegmentName(left: string, right: string): boolean {
+  return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+export function resolveTrustedPublicationRoot(
+  resolvedManifest: string,
+  explicitRoot?: string
+): string {
+  if (explicitRoot !== undefined) {
+    return path.resolve(explicitRoot);
+  }
+  const contentDir = path.dirname(resolvedManifest);
+  const srcDir = path.dirname(contentDir);
+  const wwwDir = path.dirname(srcDir);
+  if (
+    sameSegmentName(path.basename(contentDir), "content") &&
+    sameSegmentName(path.basename(srcDir), "src") &&
+    sameSegmentName(path.basename(wwwDir), "www")
+  ) {
+    return path.dirname(wwwDir);
+  }
+  return contentDir;
+}
+
 export function assertNotSymlinkOrReparse(targetPath: string, label: string): void {
   const stats = lstatSync(targetPath);
   const realTarget = realpathSync(targetPath);
@@ -135,19 +168,101 @@ export function assertNotSymlinkOrReparse(targetPath: string, label: string): vo
   }
 }
 
+export function assertPathWithinRootNoSymlinks(
+  targetPath: string,
+  trustedRoot: string,
+  label: string
+): void {
+  const resolvedRoot = path.resolve(trustedRoot);
+  const resolvedTarget = path.resolve(targetPath);
+  const relative = path.relative(resolvedRoot, resolvedTarget);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new Error(`${label} escapes trusted publication root.`);
+  }
+  assertNotSymlinkOrReparse(resolvedRoot, label);
+  const segments = relative.length === 0 ? [] : relative.split(path.sep);
+  let current = resolvedRoot;
+  for (const segment of segments) {
+    current = path.join(current, segment);
+    assertNotSymlinkOrReparse(current, label);
+  }
+}
+
+function readVerifiedFileText(filePath: string, trustedRoot: string, label: string): string {
+  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+  let fd: number;
+  try {
+    fd = openSync(filePath, openFlags);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ELOOP") {
+      throw new Error(`${label} must not be a symlink or reparse point.`);
+    }
+    throw error;
+  }
+
+  try {
+    const fdStats = fstatSync(fd);
+    assertPathWithinRootNoSymlinks(filePath, trustedRoot, label);
+    const leafStats = lstatSync(filePath);
+    if (leafStats.dev !== fdStats.dev || leafStats.ino !== fdStats.ino) {
+      throw new Error(`${label} changed during verification.`);
+    }
+    if (!fdStats.isFile() || fdStats.size <= 0 || fdStats.size > MAX_ENTRY_BYTES) {
+      throw new Error(`${label} has an invalid byte length or file type.`);
+    }
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function computeNormalizedSha256(rawContent: string): string {
   const normalized = rawContent.replace(/\r\n/g, "\n");
   return createHash("sha256").update(normalized, "utf8").digest("hex");
 }
 
-function unquoteYamlScalar(rawValue: string): string {
-  if (rawValue.length >= 2 && rawValue.startsWith("'") && rawValue.endsWith("'")) {
-    return rawValue.slice(1, -1).replace(/''/g, "'");
+function unquoteYamlScalar(rawValue: string, slug: string): string {
+  if (rawValue.startsWith("'")) {
+    let result = "";
+    for (let i = 1; i < rawValue.length; i++) {
+      if (rawValue[i] === "'") {
+        if (rawValue[i + 1] === "'") {
+          result += "'";
+          i++;
+          continue;
+        }
+        const trailing = rawValue.slice(i + 1).trim();
+        if (trailing.length === 0 || trailing.startsWith("#")) {
+          return result;
+        }
+        throw new Error(`Published entry '${slug}' contains malformed frontmatter.`);
+      }
+      result += rawValue[i];
+    }
+    throw new Error(`Published entry '${slug}' contains malformed frontmatter.`);
   }
-  if (rawValue.length >= 2 && rawValue.startsWith('"') && rawValue.endsWith('"')) {
-    return rawValue.slice(1, -1).replace(/\\"/g, '"');
+
+  if (rawValue.startsWith('"')) {
+    let result = "";
+    for (let i = 1; i < rawValue.length; i++) {
+      if (rawValue[i] === "\\" && i + 1 < rawValue.length) {
+        result += rawValue[i + 1];
+        i++;
+        continue;
+      }
+      if (rawValue[i] === '"') {
+        const trailing = rawValue.slice(i + 1).trim();
+        if (trailing.length === 0 || trailing.startsWith("#")) {
+          return result;
+        }
+        throw new Error(`Published entry '${slug}' contains malformed frontmatter.`);
+      }
+      result += rawValue[i];
+    }
+    throw new Error(`Published entry '${slug}' contains malformed frontmatter.`);
   }
-  return rawValue;
+
+  return rawValue.replace(/(?:^|\s)#.*$/, "").trim();
 }
 
 function parseMarkdownEntry(
@@ -204,7 +319,7 @@ function parseMarkdownEntry(
       activeJoin = rawValue.startsWith("|") ? "\n" : " ";
       continue;
     }
-    fields[key] = unquoteYamlScalar(rawValue);
+    fields[key] = unquoteYamlScalar(rawValue, slug);
   }
   flush();
 
@@ -218,7 +333,15 @@ function parseMarkdownEntry(
     `Entry '${slug}' frontmatter publishedDate`
   );
   const summary = requireNonEmptyString(fields["summary"], `Entry '${slug}' frontmatter summary`);
-  const draft = fields["draft"]?.toLowerCase() === "true";
+  let draft = false;
+  if (Object.hasOwn(fields, "draft")) {
+    const draftFlag = fields["draft"]!.toLowerCase();
+    if (draftFlag === "true") {
+      draft = true;
+    } else if (draftFlag !== "false") {
+      throw new Error(`Published entry '${slug}' has unsupported draft frontmatter value.`);
+    }
+  }
   if (body.length === 0) {
     throw new Error(`Published entry '${slug}' has an empty Markdown body.`);
   }
@@ -309,21 +432,17 @@ function parseBaseline(rawBaseline: unknown): BaselineMetadata {
 }
 
 export function loadApprovedPublicationManifest(
-  manifestPath: string = DEFAULT_MANIFEST_PATH
+  manifestPath: string = DEFAULT_MANIFEST_PATH,
+  trustedRoot?: string
 ): VerifiedPublicationManifest {
   const resolvedManifest = path.resolve(manifestPath);
   const contentRoot = path.dirname(resolvedManifest);
-  assertNotSymlinkOrReparse(contentRoot, "Publication content directory");
-  assertNotSymlinkOrReparse(resolvedManifest, "Publication manifest");
-
-  const manifestStats = lstatSync(resolvedManifest);
-  if (!manifestStats.isFile() || manifestStats.size <= 0 || manifestStats.size > MAX_ENTRY_BYTES) {
-    throw new Error("Publication manifest has an invalid file size or type.");
-  }
+  const effectiveRoot = resolveTrustedPublicationRoot(resolvedManifest, trustedRoot);
+  const rawManifest = readVerifiedFileText(resolvedManifest, effectiveRoot, "Publication manifest");
 
   let parsedUnknown: unknown;
   try {
-    parsedUnknown = JSON.parse(readFileSync(resolvedManifest, "utf8"));
+    parsedUnknown = JSON.parse(rawManifest);
   } catch (error) {
     throw new Error(`Publication manifest is malformed JSON: ${(error as Error).message}`);
   }
@@ -442,17 +561,12 @@ export function loadApprovedPublicationManifest(
       ),
     };
 
-    const techDir = path.join(contentRoot, "tech");
-    assertNotSymlinkOrReparse(techDir, "Public tech directory");
     const entryFilePath = path.resolve(contentRoot, sourcePath);
-    assertNotSymlinkOrReparse(entryFilePath, `Published entry '${id}'`);
-
-    const fileStats = lstatSync(entryFilePath);
-    if (!fileStats.isFile() || fileStats.size <= 0 || fileStats.size > MAX_ENTRY_BYTES) {
-      throw new Error(`Published entry '${id}' has an invalid byte length.`);
-    }
-
-    const rawMarkdown = readFileSync(entryFilePath, "utf8");
+    const rawMarkdown = readVerifiedFileText(
+      entryFilePath,
+      effectiveRoot,
+      `Published entry '${id}'`
+    );
     const actualSha256 = computeNormalizedSha256(rawMarkdown);
     if (actualSha256 !== sha256) {
       throw new Error(`Published entry '${id}' failed SHA-256 digest verification.`);

@@ -105,13 +105,13 @@ public sealed class PublicCorpus
     /// file path, a content directory containing publication-manifest.json, or a tech subdirectory
     /// whose parent contains publication-manifest.json.
     /// </summary>
-    public static PublicCorpus LoadFromDirectory(string corpusOrManifestPath)
+    public static PublicCorpus LoadFromDirectory(string corpusOrManifestPath, string? trustedRoot = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(corpusOrManifestPath);
         var fullPath = Path.GetFullPath(corpusOrManifestPath);
         if (File.Exists(fullPath))
         {
-            return LoadFromManifest(fullPath);
+            return LoadFromManifest(fullPath, trustedRoot);
         }
 
         var dirInfo = new DirectoryInfo(fullPath);
@@ -124,13 +124,13 @@ public sealed class PublicCorpus
         var directManifest = Path.Join(fullPath, "publication-manifest.json");
         if (File.Exists(directManifest))
         {
-            return LoadFromManifest(directManifest);
+            return LoadFromManifest(directManifest, trustedRoot);
         }
 
         var parentManifest = Path.GetFullPath(Path.Join(fullPath, "..", "publication-manifest.json"));
         if (File.Exists(parentManifest))
         {
-            return LoadFromManifest(parentManifest);
+            return LoadFromManifest(parentManifest, trustedRoot);
         }
 
         throw new FileNotFoundException(
@@ -138,7 +138,7 @@ public sealed class PublicCorpus
             directManifest);
     }
 
-    public static PublicCorpus LoadFromManifest(string manifestPath)
+    public static PublicCorpus LoadFromManifest(string manifestPath, string? trustedRoot = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(manifestPath);
         var fullManifestPath = Path.GetFullPath(manifestPath);
@@ -149,17 +149,14 @@ public sealed class PublicCorpus
         }
 
         var contentDir = manifestInfo.Directory!;
-        AssertNotReparsePoint(contentDir, "Publication content directory");
-        AssertNotReparsePoint(manifestInfo, "Publication manifest");
-        if (manifestInfo.Length <= 0 || manifestInfo.Length > MaxFileBytes)
-        {
-            throw new InvalidDataException($"Publication manifest has an invalid byte length ({manifestInfo.Length}).");
-        }
+        var effectiveRoot = ResolveTrustedPublicationRoot(fullManifestPath, trustedRoot);
+        AssertPathWithinRootNoReparsePoints(fullManifestPath, effectiveRoot, "Publication manifest");
+        var manifestRaw = ReadBoundedFileText(fullManifestPath, "Publication manifest");
 
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(File.ReadAllText(fullManifestPath));
+            document = JsonDocument.Parse(manifestRaw);
         }
         catch (JsonException ex)
         {
@@ -272,20 +269,15 @@ public sealed class PublicCorpus
                     throw new FileNotFoundException($"Public tech directory not found for entry '{id}'.", techDir.FullName);
                 }
 
-                AssertNotReparsePoint(techDir, "Public tech directory");
-                var entryFile = new FileInfo(Path.GetFullPath(Path.Join(contentDir.FullName, sourcePath)));
+                var entryFullPath = Path.GetFullPath(Path.Join(contentDir.FullName, sourcePath));
+                var entryFile = new FileInfo(entryFullPath);
                 if (!entryFile.Exists)
                 {
                     throw new FileNotFoundException($"Published entry '{id}' file is missing.", entryFile.FullName);
                 }
 
-                AssertNotReparsePoint(entryFile, $"Published entry '{id}'");
-                if (entryFile.Length <= 0 || entryFile.Length > MaxFileBytes)
-                {
-                    throw new InvalidDataException($"Published entry '{id}' has an invalid byte length ({entryFile.Length}).");
-                }
-
-                var rawMarkdown = File.ReadAllText(entryFile.FullName);
+                AssertPathWithinRootNoReparsePoints(entryFullPath, effectiveRoot, $"Published entry '{id}'");
+                var rawMarkdown = ReadBoundedFileText(entryFullPath, $"Published entry '{id}'");
                 var actualSha256 = ComputeNormalizedSha256(rawMarkdown);
                 if (!string.Equals(actualSha256, sha256, StringComparison.Ordinal))
                 {
@@ -371,6 +363,72 @@ public sealed class PublicCorpus
             .ThenBy(match => match.Id, StringComparer.Ordinal)
             .Take(maxResults)
             .ToArray();
+    }
+
+    private static string ResolveTrustedPublicationRoot(string fullManifestPath, string? explicitRoot)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitRoot))
+        {
+            return Path.GetFullPath(explicitRoot);
+        }
+
+        var contentDir = Path.GetDirectoryName(fullManifestPath)!;
+        var srcDir = Path.GetDirectoryName(contentDir);
+        var wwwDir = srcDir is null ? null : Path.GetDirectoryName(srcDir);
+        var repoRoot = wwwDir is null ? null : Path.GetDirectoryName(wwwDir);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (repoRoot is not null &&
+            string.Equals(Path.GetFileName(contentDir), "content", comparison) &&
+            string.Equals(Path.GetFileName(srcDir), "src", comparison) &&
+            string.Equals(Path.GetFileName(wwwDir), "www", comparison))
+        {
+            return repoRoot;
+        }
+
+        return contentDir;
+    }
+
+    private static void AssertPathWithinRootNoReparsePoints(string targetPath, string trustedRoot, string label)
+    {
+        var resolvedRoot = Path.GetFullPath(trustedRoot);
+        var resolvedTarget = Path.GetFullPath(targetPath);
+        var relative = Path.GetRelativePath(resolvedRoot, resolvedTarget);
+        if (relative == ".." ||
+            relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) ||
+            relative.StartsWith($"..{Path.AltDirectorySeparatorChar}", StringComparison.Ordinal) ||
+            Path.IsPathRooted(relative))
+        {
+            throw new InvalidDataException($"{label} escapes trusted publication root.");
+        }
+
+        AssertNotReparsePoint(new DirectoryInfo(resolvedRoot), label);
+        if (relative == ".")
+        {
+            return;
+        }
+
+        var segments = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        var current = resolvedRoot;
+        for (var i = 0; i < segments.Length; i++)
+        {
+            current = Path.Join(current, segments[i]);
+            FileSystemInfo info = i == segments.Length - 1 && File.Exists(current)
+                ? new FileInfo(current)
+                : new DirectoryInfo(current);
+            AssertNotReparsePoint(info, label);
+        }
+    }
+
+    private static string ReadBoundedFileText(string fullPath, string label)
+    {
+        using var stream = File.Open(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length <= 0 || stream.Length > MaxFileBytes)
+        {
+            throw new InvalidDataException($"{label} has an invalid byte length ({stream.Length}).");
+        }
+
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
     }
 
     private static void AssertNotReparsePoint(FileSystemInfo info, string label)
@@ -466,17 +524,12 @@ public sealed class PublicCorpus
                 throw new InvalidDataException("manifest.baseline.disciplines[].highlights must be a non-empty array.");
             }
 
-            var highlights = new List<string>();
-            foreach (var h in highlightsProp.EnumerateArray())
-            {
-                var text = h.ValueKind == JsonValueKind.String ? h.GetString()?.Trim() : null;
-                if (string.IsNullOrEmpty(text))
-                {
-                    throw new InvalidDataException("manifest.baseline.disciplines[].highlights must contain non-empty strings.");
-                }
-
-                highlights.Add(text);
-            }
+            var highlights = highlightsProp.EnumerateArray()
+                .Select(h => h.ValueKind == JsonValueKind.String ? h.GetString()?.Trim() : null)
+                .Select(text => !string.IsNullOrEmpty(text)
+                    ? text
+                    : throw new InvalidDataException("manifest.baseline.disciplines[].highlights must contain non-empty strings."))
+                .ToList();
 
             disciplines.Add(new DisciplineMetadata(name, highlights));
         }
@@ -488,16 +541,14 @@ public sealed class PublicCorpus
             throw new InvalidDataException("manifest.baseline.corePages must be a non-empty array.");
         }
 
-        var corePages = new List<CorePageMetadata>();
-        foreach (var item in corePagesProp.EnumerateArray())
-        {
-            var obj = RequireObject(item, "manifest.baseline.corePages[]");
-            corePages.Add(new CorePageMetadata(
+        var corePages = corePagesProp.EnumerateArray()
+            .Select(item => RequireObject(item, "manifest.baseline.corePages[]"))
+            .Select(obj => new CorePageMetadata(
                 RequireString(obj, "id", "manifest.baseline.corePages[]"),
                 RequireString(obj, "title", "manifest.baseline.corePages[]"),
                 RequireCanonicalUrl(obj, "canonicalUrl", "manifest.baseline.corePages[]"),
-                RequireString(obj, "summary", "manifest.baseline.corePages[]")));
-        }
+                RequireString(obj, "summary", "manifest.baseline.corePages[]")))
+            .ToList();
 
         return new BaselineMetadata(
             Id: RequireString(baseline, "id", "manifest.baseline"),
@@ -544,13 +595,21 @@ public sealed class PublicCorpus
         var body = normalized[(closingIndex + 5)..].Trim();
         var fields = ParseFrontmatterFields(slug, frontmatter);
 
-        if (fields.TryGetValue("draft", out var draftFlag) &&
-            draftFlag.Equals("true", StringComparison.OrdinalIgnoreCase))
+        if (fields.TryGetValue("draft", out var draftFlag))
         {
-            throw new InvalidDataException($"Corpus entry '{slug}' is flagged draft in Markdown frontmatter.");
+            if (draftFlag.Equals("true", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"Corpus entry '{slug}' is flagged draft in Markdown frontmatter.");
+            }
+
+            if (!draftFlag.Equals("false", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"Corpus entry '{slug}' has unsupported draft frontmatter value.");
+            }
         }
 
         if (!fields.TryGetValue("title", out var title) || string.IsNullOrWhiteSpace(title) ||
+            !fields.TryGetValue("description", out var description) || string.IsNullOrWhiteSpace(description) ||
             !fields.TryGetValue("publishedDate", out var date) || !IsoDate.IsMatch(date) ||
             !fields.TryGetValue("summary", out var summary) || string.IsNullOrWhiteSpace(summary) ||
             string.IsNullOrWhiteSpace(body))
@@ -620,26 +679,74 @@ public sealed class PublicCorpus
                 continue;
             }
 
-            fields[key] = UnquoteYamlScalar(rawValue);
+            fields[key] = UnquoteYamlScalar(rawValue, slug);
         }
 
         FlushBlock();
         return fields;
     }
 
-    private static string UnquoteYamlScalar(string rawValue)
+    private static string UnquoteYamlScalar(string rawValue, string slug)
     {
-        if (rawValue.Length >= 2 && rawValue[0] == '\'' && rawValue[^1] == '\'')
+        if (rawValue.StartsWith('\''))
         {
-            return rawValue[1..^1].Replace("''", "'", StringComparison.Ordinal);
+            var sb = new StringBuilder();
+            for (var i = 1; i < rawValue.Length; i++)
+            {
+                if (rawValue[i] == '\'')
+                {
+                    if (i + 1 < rawValue.Length && rawValue[i + 1] == '\'')
+                    {
+                        sb.Append('\'');
+                        i++;
+                        continue;
+                    }
+
+                    var trailing = rawValue[(i + 1)..].Trim();
+                    if (trailing.Length == 0 || trailing.StartsWith('#'))
+                    {
+                        return sb.ToString();
+                    }
+
+                    throw new InvalidDataException($"Corpus entry '{slug}' contains malformed frontmatter line.");
+                }
+
+                sb.Append(rawValue[i]);
+            }
+
+            throw new InvalidDataException($"Corpus entry '{slug}' contains malformed frontmatter line.");
         }
 
-        if (rawValue.Length >= 2 && rawValue[0] == '"' && rawValue[^1] == '"')
+        if (rawValue.StartsWith('"'))
         {
-            return rawValue[1..^1].Replace("\\\"", "\"", StringComparison.Ordinal);
+            var sb = new StringBuilder();
+            for (var i = 1; i < rawValue.Length; i++)
+            {
+                if (rawValue[i] == '\\' && i + 1 < rawValue.Length)
+                {
+                    sb.Append(rawValue[i + 1]);
+                    i++;
+                    continue;
+                }
+
+                if (rawValue[i] == '"')
+                {
+                    var trailing = rawValue[(i + 1)..].Trim();
+                    if (trailing.Length == 0 || trailing.StartsWith('#'))
+                    {
+                        return sb.ToString();
+                    }
+
+                    throw new InvalidDataException($"Corpus entry '{slug}' contains malformed frontmatter line.");
+                }
+
+                sb.Append(rawValue[i]);
+            }
+
+            throw new InvalidDataException($"Corpus entry '{slug}' contains malformed frontmatter line.");
         }
 
-        return rawValue;
+        return Regex.Replace(rawValue, @"(?:^|\s)#.*$", string.Empty).Trim();
     }
 
     private static HashSet<string> Tokenize(string text) =>

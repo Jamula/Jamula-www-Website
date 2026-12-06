@@ -51,20 +51,20 @@ public sealed class GroundedAdvisor(
                         nameof(question));
                 }
 
-                try
-                {
-                    _guardrails.EnsureModelAllowed("grounded_ask");
-                }
-                catch (McpOperationDeniedException denied)
-                {
-                    return denied.IsKillSwitch
-                        ? new GroundedAnswer(false, ServiceShutdownMessage, [], "kill_switch")
-                        : new GroundedAnswer(false, QuotaExceededMessage, [], denied.IsRateLimit ? "rate_limited" : "quota_exceeded");
-                }
-
                 var matches = corpus.Search(question, maxResults: 3);
                 if (matches.Count == 0)
                 {
+                    try
+                    {
+                        _guardrails.EnsureModelRequestAllowed("grounded_ask");
+                    }
+                    catch (McpOperationDeniedException denied)
+                    {
+                        return denied.IsKillSwitch
+                            ? new GroundedAnswer(false, ServiceShutdownMessage, [], "kill_switch")
+                            : new GroundedAnswer(false, QuotaExceededMessage, [], "rate_limited");
+                    }
+
                     return new GroundedAnswer(false, InsufficientEvidenceMessage, [], "insufficient_evidence");
                 }
 
@@ -84,10 +84,24 @@ public sealed class GroundedAdvisor(
                     new(ChatRole.User, $"{contextBuilder}\nQuestion: {question}")
                 };
 
+                TokenBudgetReservation reservation;
+                try
+                {
+                    var estimatedInputTokens = McpGuardrails.EstimatePromptTokens(messages);
+                    reservation = _guardrails.ReserveModelCall("grounded_ask", estimatedInputTokens);
+                }
+                catch (McpOperationDeniedException denied)
+                {
+                    return denied.IsKillSwitch
+                        ? new GroundedAnswer(false, ServiceShutdownMessage, [], "kill_switch")
+                        : new GroundedAnswer(false, QuotaExceededMessage, [], denied.IsRateLimit ? "rate_limited" : "quota_exceeded");
+                }
+
                 ChatResponse response;
                 try
                 {
-                    response = await chatClient.GetResponseAsync(messages, cancellationToken: cancellationToken)
+                    var chatOptions = new ChatOptions { MaxOutputTokens = reservation.MaxOutputTokens };
+                    response = await chatClient.GetResponseAsync(messages, chatOptions, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -107,7 +121,10 @@ public sealed class GroundedAdvisor(
                 }
 
                 telemetry.RecordTokens(response.Usage?.InputTokenCount, response.Usage?.OutputTokenCount);
-                _guardrails.RecordTokenUsage(response.Usage?.InputTokenCount, response.Usage?.OutputTokenCount);
+                _guardrails.ReconcileModelCall(
+                    reservation,
+                    response.Usage?.InputTokenCount,
+                    response.Usage?.OutputTokenCount);
 
                 var replyText = response.Text?.Trim();
                 if (string.IsNullOrEmpty(replyText))

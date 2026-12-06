@@ -371,6 +371,80 @@ test("publication manifest fails closed on altered files, missing files, unappro
       /flagged draft in Markdown frontmatter/,
     ],
     [
+      "frontmatter draft true with inline YAML comment",
+      async ({ techDir, manifest }) => {
+        const draftBody =
+          '---\ntitle: "Draft" # title comment\ndescription: \'Desc\' # desc comment\npublishedDate: "2026-11-26"\nsummary: "Sum"\ndraft: true # awaiting review\n---\nBody.';
+        await writeFile(path.join(techDir, "evidence-gated-static-delivery.md"), draftBody, "utf8");
+        manifest.entries[0].sha256 = computeNormalizedSha256(draftBody);
+      },
+      /flagged draft in Markdown frontmatter/,
+    ],
+    [
+      "frontmatter unsupported draft value",
+      async ({ techDir, manifest }) => {
+        const badDraft =
+          '---\ntitle: "Draft"\ndescription: "Desc"\npublishedDate: "2026-11-26"\nsummary: "Sum"\ndraft: yes\n---\nBody.';
+        await writeFile(path.join(techDir, "evidence-gated-static-delivery.md"), badDraft, "utf8");
+        manifest.entries[0].sha256 = computeNormalizedSha256(badDraft);
+      },
+      /unsupported draft frontmatter value/,
+    ],
+    [
+      "frontmatter missing description",
+      async ({ techDir, manifest }) => {
+        const missingDesc =
+          '---\ntitle: "No Desc"\npublishedDate: "2026-11-26"\nsummary: "Sum"\ndraft: false # ready\n---\nBody.';
+        await writeFile(
+          path.join(techDir, "evidence-gated-static-delivery.md"),
+          missingDesc,
+          "utf8"
+        );
+        manifest.entries[0].sha256 = computeNormalizedSha256(missingDesc);
+      },
+      /frontmatter description/,
+    ],
+    [
+      "frontmatter malformed single-quoted trailing text",
+      async ({ techDir, manifest }) => {
+        const badQuote =
+          "---\ntitle: 'Bad' trailing\ndescription: 'Desc'\npublishedDate: '2026-11-26'\nsummary: 'Sum'\n---\nBody.";
+        await writeFile(path.join(techDir, "evidence-gated-static-delivery.md"), badQuote, "utf8");
+        manifest.entries[0].sha256 = computeNormalizedSha256(badQuote);
+      },
+      /malformed frontmatter/,
+    ],
+    [
+      "frontmatter unclosed single quote",
+      async ({ techDir, manifest }) => {
+        const badQuote =
+          "---\ntitle: 'Unclosed\ndescription: 'Desc'\npublishedDate: '2026-11-26'\nsummary: 'Sum'\n---\nBody.";
+        await writeFile(path.join(techDir, "evidence-gated-static-delivery.md"), badQuote, "utf8");
+        manifest.entries[0].sha256 = computeNormalizedSha256(badQuote);
+      },
+      /malformed frontmatter/,
+    ],
+    [
+      "frontmatter malformed double-quoted trailing text",
+      async ({ techDir, manifest }) => {
+        const badQuote =
+          '---\ntitle: "Bad" trailing\ndescription: "Desc"\npublishedDate: "2026-11-26"\nsummary: "Sum"\n---\nBody.';
+        await writeFile(path.join(techDir, "evidence-gated-static-delivery.md"), badQuote, "utf8");
+        manifest.entries[0].sha256 = computeNormalizedSha256(badQuote);
+      },
+      /malformed frontmatter/,
+    ],
+    [
+      "frontmatter unclosed double quote",
+      async ({ techDir, manifest }) => {
+        const badQuote =
+          '---\ntitle: "Unclosed\ndescription: "Desc"\npublishedDate: "2026-11-26"\nsummary: "Sum"\n---\nBody.';
+        await writeFile(path.join(techDir, "evidence-gated-static-delivery.md"), badQuote, "utf8");
+        manifest.entries[0].sha256 = computeNormalizedSha256(badQuote);
+      },
+      /malformed frontmatter/,
+    ],
+    [
       "frontmatter publishedDate mismatch",
       async ({ techDir, manifest }) => {
         const mismatch =
@@ -569,18 +643,49 @@ test("publication manifest fails closed on altered files, missing files, unappro
     await writeFile(emptyManifest, "", "utf8");
     assert.throws(
       () => loadApprovedPublicationManifest(emptyManifest),
-      /invalid file size or type/
+      /invalid byte length or file type/
     );
 
     const badJson = path.join(badDir, "bad.json");
     await writeFile(badJson, "{not json", "utf8");
     assert.throws(() => loadApprovedPublicationManifest(badJson), /malformed JSON/);
 
-    // Symlink/junction rejection on directory
+    // Explicit trustedRoot escape rejection
+    const outsideDir = await mkdtemp(path.join(tmpdir(), "jamula-manifest-outside-"));
+    try {
+      assert.throws(
+        () => loadApprovedPublicationManifest(DEFAULT_MANIFEST_PATH, outsideDir),
+        /escapes trusted publication root/
+      );
+    } finally {
+      await rm(outsideDir, { recursive: true, force: true });
+    }
+
+    // Symlink/junction rejection on directory and ancestor directory (e.g. www/src)
     const targetDir = path.join(badDir, "target");
     const linkDir = path.join(badDir, "link");
     await mkdir(targetDir, { recursive: true });
     await writeFile(path.join(targetDir, "publication-manifest.json"), "{}", "utf8");
+
+    const realSrc = path.join(badDir, "real-src");
+    const realContent = path.join(realSrc, "content");
+    const realTech = path.join(realContent, "tech");
+    await mkdir(realTech, { recursive: true });
+    const baseManifestRaw = await readFile(DEFAULT_MANIFEST_PATH, "utf8");
+    const approvedNoteRaw = await readFile(
+      new URL("../src/content/tech/evidence-gated-static-delivery.md", import.meta.url),
+      "utf8"
+    );
+    await writeFile(path.join(realContent, "publication-manifest.json"), baseManifestRaw, "utf8");
+    await writeFile(
+      path.join(realTech, "evidence-gated-static-delivery.md"),
+      approvedNoteRaw,
+      "utf8"
+    );
+    const fakeWww = path.join(badDir, "www");
+    const linkedSrc = path.join(fakeWww, "src");
+    await mkdir(fakeWww, { recursive: true });
+
     if (process.platform === "win32") {
       spawnSync(
         "powershell.exe",
@@ -588,15 +693,31 @@ test("publication manifest fails closed on altered files, missing files, unappro
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          `New-Item -ItemType Junction -Path '${linkDir}' -Target '${targetDir}' | Out-Null`,
+          `New-Item -ItemType Junction -Path '${linkDir}' -Target '${targetDir}' | Out-Null; New-Item -ItemType Junction -Path '${linkedSrc}' -Target '${realSrc}' | Out-Null`,
         ],
         { stdio: "ignore" }
       );
     } else {
       await symlink(targetDir, linkDir, "dir");
+      await symlink(realSrc, linkedSrc, "dir");
     }
     assert.throws(
       () => loadApprovedPublicationManifest(path.join(linkDir, "publication-manifest.json")),
+      /symlink or reparse point/
+    );
+    assert.throws(
+      () =>
+        loadApprovedPublicationManifest(
+          path.join(linkedSrc, "content", "publication-manifest.json")
+        ),
+      /symlink or reparse point/
+    );
+    assert.throws(
+      () =>
+        loadApprovedPublicationManifest(
+          path.join(linkedSrc, "content", "publication-manifest.json"),
+          badDir
+        ),
       /symlink or reparse point/
     );
   } finally {

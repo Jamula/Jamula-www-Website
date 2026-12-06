@@ -657,9 +657,10 @@ try
                 $"McpOps_{label}_IsRejected");
         }
 
-        // Raw JSON checks: unexpected raw prompt field, null document, malformed JSON, locked file
+        // Raw JSON checks: null commitSha, unexpected raw prompt field, null document, malformed JSON, locked file
         foreach (var (label, rawJson) in new[]
         {
+            ("NullCommitSha", $$$"""{"repo":"{{{GitHub.Repo}}}","month":"2026-11","scope":"public-only","hostingStatus":"local-only","source":"Test","asOf":"2026-11-02T03:00:00Z","coveredFrom":"2026-11-01T00:00:00Z","coveredThrough":"2026-11-02T03:00:00Z","coverage":{"commitSha":null,"linesCovered":95,"linesValid":100,"branchesCovered":90,"branchesValid":100,"componentCount":1,"componentsPassing":1}}"""),
             ("RawPromptField", $$"""{"repo":"{{GitHub.Repo}}","month":"2026-11","scope":"public-only","hostingStatus":"local-only","source":"Test","asOf":"2026-11-02T03:00:00Z","coveredFrom":"2026-11-01T00:00:00Z","coveredThrough":"2026-11-02T03:00:00Z","rawPrompts":["secret"]}"""),
             ("NullJson", "null"),
             ("MalformedJson", "{broken")

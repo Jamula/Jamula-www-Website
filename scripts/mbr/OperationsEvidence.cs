@@ -206,7 +206,8 @@ public static class OperationsEvidence
             return CoverageReadinessResult.Unknown;
         }
 
-        if (!CommitShaPattern.IsMatch(coverage.CommitSha) ||
+        if (string.IsNullOrEmpty(coverage.CommitSha) ||
+            !CommitShaPattern.IsMatch(coverage.CommitSha) ||
             coverage.LinesValid <= 0 ||
             coverage.LinesCovered < 0 ||
             coverage.LinesCovered > coverage.LinesValid ||

@@ -83,7 +83,8 @@ paid-overflow or fallback provider.
 | Environment variable | Default | Behavior |
 | --- | --- | --- |
 | `JAMULA_MCP_MAX_REQUESTS_PER_MINUTE` | `120` | Hard per-window request cap for HTTP `/mcp` requests and direct tool/advisor calls. Excess HTTP calls receive HTTP `429 Too Many Requests`, `Retry-After`, and JSON-RPC error `-32029`. |
-| `JAMULA_MCP_MAX_TOKENS_PER_WINDOW` | `20000` | Hard per-window combined input + output token ceiling for optional `GroundedAdvisor` (`IChatClient`) calls. Exhaustion returns explicit `quota_exceeded` without invoking any model. |
+| `JAMULA_MCP_MAX_TOKENS_PER_WINDOW` | `20000` | Hard per-window combined input + output token ceiling for optional `GroundedAdvisor` (`IChatClient`) calls. Budgets are reserved atomically before provider dispatch; exhaustion returns explicit `quota_exceeded` without invoking any model, and unknown provider usage retains the reservation. |
+| `JAMULA_MCP_MAX_OUTPUT_TOKENS` | `512` | Per-request maximum output token cap passed via `ChatOptions.MaxOutputTokens` and clamped to remaining window budget. |
 | `JAMULA_MCP_KILL_SWITCH` | `0` (off) | Set to `1` or `true` to immediately halt all `/mcp` HTTP requests (`503 Service Unavailable`, JSON-RPC `-32001`), `/health/ready` (`503`, `status: "disabled"`), tools, and advisor calls. |
 | `JAMULA_MCP_MODEL_KILL_SWITCH` | `0` (off) | Set to `1` or `true` to halt optional `GroundedAdvisor` model calls (`kill_switch`) while keeping read-only deterministic corpus tools available. |
 | `JAMULA_MCP_DISABLED_TOOLS` | *(empty)* | Comma-separated list of MCP tool names (e.g., `search_public_corpus`) to disable individually via `tool_kill_switch`. |

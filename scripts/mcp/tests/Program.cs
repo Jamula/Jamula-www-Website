@@ -265,6 +265,48 @@ Run("PublicCorpus_EnforcesManifestApprovalDigestsDraftExclusionAndFailClosedVali
             File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), raw);
             m["entries"]![0]!["sha256"] = PublicCorpus.ComputeNormalizedSha256(raw);
         }, typeof(InvalidDataException), "flagged draft"),
+        ("frontmatter draft true inline comment", (_, techDir, m) =>
+        {
+            var raw = "---\ntitle: \"D\" # title comment\ndescription: 'D' # desc comment\npublishedDate: \"2026-11-26\"\nsummary: \"S\"\ndraft: true # awaiting review\n---\nBody";
+            File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), raw);
+            m["entries"]![0]!["sha256"] = PublicCorpus.ComputeNormalizedSha256(raw);
+        }, typeof(InvalidDataException), "flagged draft"),
+        ("frontmatter unsupported draft value", (_, techDir, m) =>
+        {
+            var raw = "---\ntitle: \"D\"\ndescription: \"D\"\npublishedDate: \"2026-11-26\"\nsummary: \"S\"\ndraft: yes\n---\nBody";
+            File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), raw);
+            m["entries"]![0]!["sha256"] = PublicCorpus.ComputeNormalizedSha256(raw);
+        }, typeof(InvalidDataException), "unsupported draft frontmatter value"),
+        ("frontmatter missing description", (_, techDir, m) =>
+        {
+            var raw = "---\ntitle: \"No Desc\"\npublishedDate: \"2026-11-26\"\nsummary: \"S\"\ndraft: false # ready\n---\nBody";
+            File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), raw);
+            m["entries"]![0]!["sha256"] = PublicCorpus.ComputeNormalizedSha256(raw);
+        }, typeof(InvalidDataException), "missing required metadata"),
+        ("frontmatter bad single quote trailing", (_, techDir, m) =>
+        {
+            var raw = "---\ntitle: 'Bad' trailing\ndescription: 'D'\npublishedDate: '2026-11-26'\nsummary: 'S'\n---\nBody";
+            File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), raw);
+            m["entries"]![0]!["sha256"] = PublicCorpus.ComputeNormalizedSha256(raw);
+        }, typeof(InvalidDataException), "malformed frontmatter"),
+        ("frontmatter unclosed single quote", (_, techDir, m) =>
+        {
+            var raw = "---\ntitle: 'Unclosed\ndescription: 'D'\npublishedDate: '2026-11-26'\nsummary: 'S'\n---\nBody";
+            File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), raw);
+            m["entries"]![0]!["sha256"] = PublicCorpus.ComputeNormalizedSha256(raw);
+        }, typeof(InvalidDataException), "malformed frontmatter"),
+        ("frontmatter bad double quote trailing", (_, techDir, m) =>
+        {
+            var raw = "---\ntitle: \"Bad\" trailing\ndescription: \"D\"\npublishedDate: \"2026-11-26\"\nsummary: \"S\"\n---\nBody";
+            File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), raw);
+            m["entries"]![0]!["sha256"] = PublicCorpus.ComputeNormalizedSha256(raw);
+        }, typeof(InvalidDataException), "malformed frontmatter"),
+        ("frontmatter unclosed double quote", (_, techDir, m) =>
+        {
+            var raw = "---\ntitle: \"Unclosed\ndescription: \"D\"\npublishedDate: \"2026-11-26\"\nsummary: \"S\"\n---\nBody";
+            File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), raw);
+            m["entries"]![0]!["sha256"] = PublicCorpus.ComputeNormalizedSha256(raw);
+        }, typeof(InvalidDataException), "malformed frontmatter"),
         ("frontmatter date mismatch", (_, techDir, m) =>
         {
             var raw = "---\ntitle: \"D\"\ndescription: \"D\"\npublishedDate: \"2026-11-25\"\nsummary: \"S\"\n---\nBody";
@@ -359,8 +401,21 @@ Run("PublicCorpus_EnforcesManifestApprovalDigestsDraftExclusionAndFailClosedVali
 
         var linkTarget = Path.Combine(Path.GetTempPath(), "jamula-mcp-target-" + Guid.NewGuid().ToString("N"));
         var linkDir = Path.Combine(Path.GetTempPath(), "jamula-mcp-link-" + Guid.NewGuid().ToString("N"));
+        var ancestorRoot = Path.Combine(Path.GetTempPath(), "jamula-mcp-ancestor-" + Guid.NewGuid().ToString("N"));
+        var realSrc = Path.Combine(ancestorRoot, "real-src");
+        var realContentSub = Path.Combine(realSrc, "content");
+        var realTechSub = Path.Combine(realContentSub, "tech");
+        var fakeWww = Path.Combine(ancestorRoot, "www");
+        var linkedSrc = Path.Combine(fakeWww, "src");
         Directory.CreateDirectory(linkTarget);
+        Directory.CreateDirectory(realTechSub);
+        Directory.CreateDirectory(fakeWww);
         File.Copy(realManifestPath, Path.Combine(linkTarget, "publication-manifest.json"));
+        File.Copy(realManifestPath, Path.Combine(realContentSub, "publication-manifest.json"));
+        File.Copy(
+            Path.Combine(realTechDir, "evidence-gated-static-delivery.md"),
+            Path.Combine(realTechSub, "evidence-gated-static-delivery.md"));
+        Throws<InvalidDataException>(() => PublicCorpus.LoadFromManifest(realManifestPath, linkTarget), "escapes trusted publication root");
         try
         {
             if (OperatingSystem.IsWindows())
@@ -370,25 +425,30 @@ Run("PublicCorpus_EnforcesManifestApprovalDigestsDraftExclusionAndFailClosedVali
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
-                    Arguments = $"-NoProfile -NonInteractive -Command \"New-Item -ItemType Junction -Path '{linkDir}' -Target '{linkTarget}' | Out-Null\""
+                    Arguments = $"-NoProfile -NonInteractive -Command \"New-Item -ItemType Junction -Path '{linkDir}' -Target '{linkTarget}' | Out-Null; New-Item -ItemType Junction -Path '{linkedSrc}' -Target '{realSrc}' | Out-Null\""
                 })!;
                 junction.WaitForExit();
             }
             else
             {
                 Directory.CreateSymbolicLink(linkDir, linkTarget);
+                Directory.CreateSymbolicLink(linkedSrc, realSrc);
             }
 
             if (Directory.Exists(linkDir))
             {
                 Throws<InvalidDataException>(() => PublicCorpus.LoadFromDirectory(linkDir), "symlink or reparse point");
                 Throws<InvalidDataException>(() => PublicCorpus.LoadFromManifest(Path.Combine(linkDir, "publication-manifest.json")), "symlink or reparse point");
+                Throws<InvalidDataException>(() => PublicCorpus.LoadFromManifest(Path.Combine(linkedSrc, "content", "publication-manifest.json")), "symlink or reparse point");
+                Throws<InvalidDataException>(() => PublicCorpus.LoadFromManifest(Path.Combine(linkedSrc, "content", "publication-manifest.json"), ancestorRoot), "symlink or reparse point");
             }
         }
         finally
         {
             if (Directory.Exists(linkDir)) Directory.Delete(linkDir);
+            if (Directory.Exists(linkedSrc)) Directory.Delete(linkedSrc);
             Directory.Delete(linkTarget, recursive: true);
+            Directory.Delete(ancestorRoot, recursive: true);
         }
     }
     finally
@@ -1128,6 +1188,7 @@ await RunAsync("McpGuardrails_EnforcesRateLimitsTokenQuotasKillSwitchesAndProvid
     {
         ["JAMULA_MCP_MAX_REQUESTS_PER_MINUTE"] = "25",
         ["JAMULA_MCP_MAX_TOKENS_PER_WINDOW"] = "1500",
+        ["JAMULA_MCP_MAX_OUTPUT_TOKENS"] = "256",
         ["JAMULA_MCP_KILL_SWITCH"] = "1",
         ["JAMULA_MCP_MODEL_KILL_SWITCH"] = "true",
         ["JAMULA_MCP_DISABLED_TOOLS"] = "search_public_corpus, list_tech_notes"
@@ -1135,6 +1196,7 @@ await RunAsync("McpGuardrails_EnforcesRateLimitsTokenQuotasKillSwitchesAndProvid
     var parsedEnv = McpGuardrailOptions.FromEnvironment(key => envValues.GetValueOrDefault(key));
     Check(parsedEnv.MaxRequestsPerWindow == 25 &&
           parsedEnv.MaxTokensPerWindow == 1500 &&
+          parsedEnv.MaxOutputTokensPerRequest == 256 &&
           parsedEnv.ServiceKillSwitch &&
           parsedEnv.ModelKillSwitch &&
           parsedEnv.DisabledTools!.Contains("search_public_corpus") &&
@@ -1145,16 +1207,19 @@ await RunAsync("McpGuardrails_EnforcesRateLimitsTokenQuotasKillSwitchesAndProvid
     {
         "JAMULA_MCP_MAX_REQUESTS_PER_MINUTE" => "0",
         "JAMULA_MCP_MAX_TOKENS_PER_WINDOW" => "-5",
+        "JAMULA_MCP_MAX_OUTPUT_TOKENS" => "0",
         "JAMULA_MCP_KILL_SWITCH" => "0",
         "JAMULA_MCP_MODEL_KILL_SWITCH" => "false",
         _ => null
     });
     Check(fallbackEnv.MaxRequestsPerWindow == 120 && fallbackEnv.MaxTokensPerWindow == 20_000 &&
+          fallbackEnv.MaxOutputTokensPerRequest == 512 &&
           !fallbackEnv.ServiceKillSwitch && !fallbackEnv.ModelKillSwitch && fallbackEnv.DisabledTools is null,
         "FromEnvironment must fall back cleanly on invalid or absent values");
 
     Throws<ArgumentOutOfRangeException>(() => _ = new McpGuardrails(new McpGuardrailOptions(MaxRequestsPerWindow: 0)), "MaxRequestsPerWindow");
     Throws<ArgumentOutOfRangeException>(() => _ = new McpGuardrails(new McpGuardrailOptions(MaxTokensPerWindow: 0)), "MaxTokensPerWindow");
+    Throws<ArgumentOutOfRangeException>(() => _ = new McpGuardrails(new McpGuardrailOptions(MaxOutputTokensPerRequest: 0)), "MaxOutputTokensPerRequest");
     Throws<ArgumentOutOfRangeException>(() => _ = new McpGuardrails(new McpGuardrailOptions(WindowDuration: TimeSpan.Zero)), "WindowDuration");
 
     var counters = new List<(string Instrument, long Value, KeyValuePair<string, object?>[] Tags)>();
@@ -1199,18 +1264,25 @@ await RunAsync("McpGuardrails_EnforcesRateLimitsTokenQuotasKillSwitchesAndProvid
     Throws<McpOperationDeniedException>(() => tools.GetJamulaOverview(), "operator kill switch");
     guardrails.SetServiceKillSwitch(false);
 
-    // GroundedAdvisor: kill switches, token quota exhaustion, rate limit, and provider failures
+    // GroundedAdvisor: kill switches, atomic token reservation, output limit, concurrency, missing usage, and provider failures
     var advisorGuardrails = new McpGuardrails(
-        new McpGuardrailOptions(MaxRequestsPerWindow: 5, WindowDuration: TimeSpan.FromSeconds(30), MaxTokensPerWindow: 50),
+        new McpGuardrailOptions(
+            MaxRequestsPerWindow: 5,
+            WindowDuration: TimeSpan.FromSeconds(30),
+            MaxTokensPerWindow: 500,
+            MaxOutputTokensPerRequest: 120),
         clock,
         telemetry);
-    var countingClient = new FakeChatClient("Grounded reply.", 30, 25);
+    var countingClient = new FakeChatClient("Grounded reply.", 320, 120);
     var advisor = new GroundedAdvisor(corpus, countingClient, telemetry, advisorGuardrails);
 
     advisorGuardrails.SetServiceKillSwitch(true);
     var serviceOff = await advisor.AskAsync("custom software secret-canary-999");
     Check(!serviceOff.Answered && serviceOff.Status == "kill_switch" && countingClient.CallCount == 0,
         "service kill switch must stop GroundedAdvisor before calling IChatClient");
+    var ungroundedOff = await advisor.AskAsync("zzzznonexistenttermzzzz");
+    Check(!ungroundedOff.Answered && ungroundedOff.Status == "kill_switch",
+        "service kill switch must also stop ungrounded advisor calls");
     advisorGuardrails.SetServiceKillSwitch(false);
 
     advisorGuardrails.SetModelKillSwitch(true);
@@ -1220,20 +1292,71 @@ await RunAsync("McpGuardrails_EnforcesRateLimitsTokenQuotasKillSwitchesAndProvid
         "model kill switch must stop GroundedAdvisor before calling IChatClient");
     advisorGuardrails.SetModelKillSwitch(false);
 
-    // First grounded call succeeds and records 55 tokens (>= 50 ceiling)
+    // First grounded call passes clamped MaxOutputTokens and reconciles actual usage (440 tokens)
     var firstOk = await advisor.AskAsync("custom software");
     Check(firstOk.Answered && firstOk.Status == "ok" && countingClient.CallCount == 1,
         "first advisor call within quota must succeed");
+    Check(countingClient.LastMaxOutputTokens is > 0 and <= 120,
+        "GroundedAdvisor must enforce reserved MaxOutputTokens on ChatOptions");
     var snap = advisorGuardrails.GetSnapshot();
-    Check(snap.WindowTokens == 55 && snap.WindowRequests == 1 && snap.MaxTokensPerWindow == 50,
-        "snapshot must report content-free window usage");
+    Check(snap.WindowTokens == 440 && snap.WindowRequests == 1 && snap.MaxTokensPerWindow == 500,
+        "snapshot must reflect reconciled window usage");
 
-    // Second call hits token quota ceiling without invoking provider
+    // Second call needs more than the 60 remaining tokens -> denied before invoking provider (prevents overshoot)
     var quotaBlocked = await advisor.AskAsync("custom software");
     Check(!quotaBlocked.Answered && quotaBlocked.Status == "quota_exceeded" && countingClient.CallCount == 1,
-        "token quota exhaustion must deny without paid overflow");
+        "token quota overshoot must be denied before invoking provider");
 
-    // Advance window -> quota resets; test rate limit on advisor
+    // Concurrent calls: only one fits in a 500-token budget; second must be denied atomically before provider dispatch
+    var concurrentGuardrails = new McpGuardrails(
+        new McpGuardrailOptions(
+            MaxRequestsPerWindow: 5,
+            WindowDuration: TimeSpan.FromSeconds(30),
+            MaxTokensPerWindow: 500,
+            MaxOutputTokensPerRequest: 200),
+        clock,
+        telemetry);
+    var gateEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var releaseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var gatedClient = new GatedChatClient("Concurrent ok", 240, 60, gateEntered, releaseGate);
+    var concurrentAdvisor = new GroundedAdvisor(corpus, gatedClient, telemetry, concurrentGuardrails);
+    var inFlightTask = concurrentAdvisor.AskAsync("custom software");
+    await gateEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    var concurrentBlocked = await concurrentAdvisor.AskAsync("custom software");
+    Check(!concurrentBlocked.Answered && concurrentBlocked.Status == "quota_exceeded" && gatedClient.CallCount == 1,
+        "concurrent call must see in-flight token reservation and fail closed without calling IChatClient");
+    releaseGate.SetResult();
+    var inFlightResult = await inFlightTask;
+    Check(inFlightResult.Answered && concurrentGuardrails.GetSnapshot().WindowTokens == 300,
+        "in-flight call must succeed and reconcile actual usage once completed");
+
+    // Missing usage: reservation must NOT be released when provider omits UsageDetails
+    var missingUsageGuardrails = new McpGuardrails(
+        new McpGuardrailOptions(
+            MaxRequestsPerWindow: 5,
+            WindowDuration: TimeSpan.FromSeconds(30),
+            MaxTokensPerWindow: 500,
+            MaxOutputTokensPerRequest: 400),
+        clock,
+        telemetry);
+    var missingUsageClient = new FakeChatClient("Reply without usage", null, null);
+    var missingUsageAdvisor = new GroundedAdvisor(corpus, missingUsageClient, telemetry, missingUsageGuardrails);
+    var missingUsageOk = await missingUsageAdvisor.AskAsync("custom software");
+    Check(missingUsageOk.Answered && missingUsageGuardrails.GetSnapshot().WindowTokens == 500,
+        "missing provider usage must retain the conservative token reservation");
+    var missingUsageNext = await missingUsageAdvisor.AskAsync("custom software");
+    Check(!missingUsageNext.Answered && missingUsageNext.Status == "quota_exceeded" && missingUsageClient.CallCount == 1,
+        "retained reservation on unknown usage must prevent bypassing the ceiling");
+
+    // Window rollover during reconciliation must not corrupt the new window's token counter
+    clock.Advance(TimeSpan.FromSeconds(31));
+    var staleReservation = missingUsageGuardrails.ReserveModelCall("grounded_ask", 10, 10);
+    clock.Advance(TimeSpan.FromSeconds(31));
+    missingUsageGuardrails.ReconcileModelCall(staleReservation, 1, 1);
+    Check(missingUsageGuardrails.GetSnapshot().WindowTokens == 0,
+        "reconciling a prior-window reservation must not mutate the new window");
+
+    // Advance window -> quota resets; test rate limit on grounded and ungrounded advisor calls
     clock.Advance(TimeSpan.FromSeconds(31));
     var tightRateGuardrails = new McpGuardrails(
         new McpGuardrailOptions(MaxRequestsPerWindow: 1, WindowDuration: TimeSpan.FromSeconds(30), MaxTokensPerWindow: 1000),
@@ -1243,6 +1366,8 @@ await RunAsync("McpGuardrails_EnforcesRateLimitsTokenQuotasKillSwitchesAndProvid
     Check((await rateAdvisor.AskAsync("custom software")).Answered, "first advisor request allowed");
     var rateLimited = await rateAdvisor.AskAsync("custom software");
     Check(!rateLimited.Answered && rateLimited.Status == "rate_limited", "second advisor request rate limited");
+    var ungroundedRateLimited = await rateAdvisor.AskAsync("zzzznonexistenttermzzzz");
+    Check(!ungroundedRateLimited.Answered && ungroundedRateLimited.Status == "rate_limited", "ungrounded advisor request also rate limited");
 
     // Provider failure modes: TimeoutException, HttpRequestException, caller CancellationToken
     var timeoutAdvisor = new GroundedAdvisor(corpus, new FailingChatClient(new TimeoutException("upstream timeout")), telemetry);
@@ -1505,6 +1630,7 @@ sealed class FailingChatClient(Exception exceptionToThrow) : IChatClient
 sealed class FakeChatClient(string? replyText, int? inputTokens, int? outputTokens) : IChatClient
 {
     public int CallCount { get; private set; }
+    public int? LastMaxOutputTokens { get; private set; }
 
     public ChatClientMetadata Metadata { get; } = new("fake-provider", null, "fake-model");
 
@@ -1514,6 +1640,7 @@ sealed class FakeChatClient(string? replyText, int? inputTokens, int? outputToke
         CancellationToken cancellationToken = default)
     {
         CallCount++;
+        LastMaxOutputTokens = options?.MaxOutputTokens;
         var response = replyText is null
             ? new ChatResponse([])
             : new ChatResponse(new ChatMessage(ChatRole.Assistant, replyText));
@@ -1527,6 +1654,48 @@ sealed class FakeChatClient(string? replyText, int? inputTokens, int? outputToke
             };
         }
         return Task.FromResult(response);
+    }
+
+    public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+        IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+    public void Dispose() { }
+}
+
+sealed class GatedChatClient(
+    string replyText,
+    int inputTokens,
+    int outputTokens,
+    TaskCompletionSource entered,
+    TaskCompletionSource release) : IChatClient
+{
+    public int CallCount { get; private set; }
+
+    public ChatClientMetadata Metadata { get; } = new("gated-provider", null, "gated-model");
+
+    public async Task<ChatResponse> GetResponseAsync(
+        IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        CallCount++;
+        entered.TrySetResult();
+        await release.Task.WaitAsync(cancellationToken);
+        var response = new ChatResponse(new ChatMessage(ChatRole.Assistant, replyText))
+        {
+            Usage = new UsageDetails
+            {
+                InputTokenCount = inputTokens,
+                OutputTokenCount = outputTokens,
+                TotalTokenCount = inputTokens + outputTokens
+            }
+        };
+        return response;
     }
 
     public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
