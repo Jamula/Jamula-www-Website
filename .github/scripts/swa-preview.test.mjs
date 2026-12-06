@@ -11,6 +11,7 @@ import {
   selectPreview,
   writePreviewEvent,
   previewEnvironment,
+  formatManualCleanupSummary,
   runPreviewGate,
   runPreviewRecheck,
 } from "./swa-preview.mjs";
@@ -742,16 +743,25 @@ test("rejects invalid or production-like target metadata before upload", () => {
   );
 });
 
-test("workflow routes both operations through the validated explicit environment input", () => {
+test("workflow routes upload through validated numeric environment and blocks broken workflow_run close", () => {
   const workflow = fs
     .readFileSync(
       path.join(__dirname, "../workflows/azure-static-web-apps-preview.yml"),
       "utf8",
     )
     .replace(/\r\n/g, "\n");
+  const tokenStep = workflow
+    .split("      - name: Require trusted deployment token")[1]
+    .split("      - name: Deploy selected PR preview")[0];
   const deployment = workflow
-    .split("      - name: Deploy or close selected PR preview")[1]
+    .split("      - name: Deploy selected PR preview")[1]
     .split("      - name: Verify isolated live preview")[0];
+  assert.match(
+    tokenStep,
+    /if: steps\.current\.outputs\.deploy == 'true' && steps\.gate\.outputs\.action == 'upload'/,
+  );
+  assert.match(tokenStep, /\^\[\s*1-9\]\[0-9\]\{0,15\}\$/);
+  assert.doesNotMatch(workflow, /cp \.preview\/event\.json/);
   assert.match(
     deployment,
     /Azure\/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1/,
@@ -761,8 +771,12 @@ test("workflow routes both operations through the validated explicit environment
     /deployment_environment: \$\{\{ steps\.current\.outputs\.environment \}\}/,
   );
   assert.match(deployment, /production_branch: main/);
-  assert.match(deployment, /action: \$\{\{ steps\.gate\.outputs\.action \}\}/);
-  assert.match(deployment, /if: steps\.current\.outputs\.deploy == 'true'/);
+  assert.match(deployment, /action: upload/);
+  assert.doesNotMatch(deployment, /action: close/);
+  assert.match(
+    deployment,
+    /if: steps\.current\.outputs\.deploy == 'true' && steps\.gate\.outputs\.action == 'upload'/,
+  );
   assert.doesNotMatch(
     deployment,
     /GITHUB_(EVENT_NAME|EVENT_PATH|REF|HEAD_REF|BASE_REF|SHA):/,
@@ -775,11 +789,132 @@ test("workflow routes both operations through the validated explicit environment
     workflow.indexOf("runPreviewRecheck({") <
       workflow.indexOf("Require trusted deployment token"),
   );
-  assert.match(
-    workflow,
-    /if \[\[ "\$PREVIEW_ACTION" == "close" \]\]; then\n\s+cp \.preview\/event\.json "\$GITHUB_EVENT_PATH"/,
-  );
   assert.match(workflow, /\$\{DEPLOYED_URL%\/\}" != "\$expected/);
+});
+
+test("recheck emits manual cleanup guidance for closed or non-site PRs and withholds on reopen or stale PR", async (t) => {
+  const directory = fs.mkdtempSync(
+    path.join(os.tmpdir(), "swa-close-recheck-"),
+  );
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const eventPath = path.join(directory, "event.json");
+
+  for (const [label, state, expectedReason] of [
+    ["closed PR", "closed", /Pull request is closed/],
+    [
+      "open PR with website changes removed",
+      "open",
+      /Deployable website changes were removed/,
+    ],
+  ]) {
+    const f = fixture();
+    f.pr.state = state;
+    const saved = structuredClone({ number: f.pr.number, pull_request: f.pr });
+    fs.writeFileSync(eventPath, JSON.stringify(saved));
+    const outputs = {};
+    const summaries = [];
+    const core = {
+      setOutput: (name, value) => {
+        outputs[name] = value;
+      },
+      summary: {
+        addRaw: (text) => ({
+          write: async () => {
+            summaries.push(text);
+          },
+        }),
+      },
+    };
+    const result = await runPreviewRecheck({
+      github: f.github,
+      context: { repo: f.repo, payload: {} },
+      core,
+      action: "close",
+      eventPath,
+    });
+    assert.equal(result, true, label);
+    assert.equal(outputs.deploy, true, label);
+    assert.equal(outputs.environment, "74", label);
+    assert.equal(summaries.length, 1, label);
+    assert.match(summaries[0], /Manual preview cleanup required/, label);
+    assert.match(summaries[0], expectedReason, label);
+    assert.match(summaries[0], /az staticwebapp environment delete/, label);
+    assert.match(
+      summaries[0],
+      /Production environments \(`jamula\.net` \/ `jamula\.com`\) were not modified/,
+      label,
+    );
+  }
+
+  // Reopened PR after close selection must withhold action.
+  const reopened = fixture();
+  const savedClosed = structuredClone({
+    number: reopened.pr.number,
+    pull_request: { ...reopened.pr, state: "closed" },
+  });
+  fs.writeFileSync(eventPath, JSON.stringify(savedClosed));
+  reopened.pr.state = "open";
+  const outputs = {};
+  const summaries = [];
+  await runPreviewRecheck({
+    github: reopened.github,
+    context: { repo: reopened.repo, payload: {} },
+    core: {
+      setOutput: (name, value) => {
+        outputs[name] = value;
+      },
+      summary: {
+        addRaw: (text) => ({
+          write: async () => {
+            summaries.push(text);
+          },
+        }),
+      },
+    },
+    action: "close",
+    eventPath,
+  });
+  assert.equal(outputs.deploy, false);
+  assert.equal(outputs.environment, undefined);
+  assert.match(summaries[0], /PR changed after artifact selection/);
+
+  // Reopened PR with a fresh current artifact selects isolated numbered upload.
+  const reopenedUpload = fixture();
+  reopenedUpload.pr.state = "open";
+  const selected = await selectPreview(
+    reopenedUpload.github,
+    reopenedUpload.repo,
+    reopenedUpload.run,
+  );
+  assert.equal(selected.action, "upload");
+  assert.equal(previewEnvironment(selected, "Jamula/Jamula-www-Website"), "74");
+
+  // Wrong base repository never falls back to production.
+  const wrongBaseRepo = fixture();
+  wrongBaseRepo.pr.base.repo = { full_name: "other/repo" };
+  assert.equal(
+    (
+      await selectPreview(
+        wrongBaseRepo.github,
+        wrongBaseRepo.repo,
+        wrongBaseRepo.run,
+      )
+    ).action,
+    "skip",
+  );
+
+  // Explicit helper formatting contract.
+  const summaryLines = formatManualCleanupSummary(
+    202,
+    "202",
+    "Test reason.",
+  ).split("\n");
+  assert.ok(summaryLines.includes("- PR: #202"));
+  assert.ok(
+    summaryLines.includes(
+      "- Preview environment: `202` (`https://ashy-beach-033c7d01e-202.7.azurestaticapps.net`)",
+    ),
+  );
 });
 
 test("last-minute PR recheck withholds deployment for every changed identity surface", async (t) => {

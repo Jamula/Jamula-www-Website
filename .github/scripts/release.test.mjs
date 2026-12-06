@@ -15,6 +15,7 @@ import {
   api,
   execute,
   verifyProductionSite,
+  planDualSiteRecovery,
   PRODUCTION_URLS,
 } from "./production-deployment.mjs";
 
@@ -988,6 +989,11 @@ test("publication fails before writing on stale identity, main or history", () =
     ["stale main", { TEST_MAIN: oldSha }, [false, false]],
     ["changed history", { TEST_HISTORY: "1" }, [false, false]],
     ["release creation failure", { TEST_FAILURE: "1" }, [true, false]],
+    [
+      "main advanced after release creation",
+      { TEST_MAIN_AFTER_RELEASE: "1" },
+      [true, true],
+    ],
   ]) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "release-test-"));
     try {
@@ -1007,7 +1013,12 @@ test("publication fails before writing on stale identity, main or history", () =
         }
         gh() {
           case "$*" in
-            *git/ref/heads/main*) printf '%s\\n' "\${TEST_MAIN:-$DEPLOYMENT_SHA}" ;;
+            *git/ref/heads/main*)
+              if [[ -n "\${TEST_MAIN_AFTER_RELEASE:-}" && -f release-created ]]; then
+                printf '%s\\n' "$TEST_MAIN_HISTORY"
+              else
+                printf '%s\\n' "\${TEST_MAIN:-$DEPLOYMENT_SHA}"
+              fi ;;
             *tags?per_page=100*)
               if [[ -n "\${TEST_HISTORY:-}\${TEST_EXISTING:-}" ]]; then printf '[[{"name":"v0.1.0","commit":{"sha":"%s"}}]]' "$TEST_MAIN_HISTORY"; else printf '[[]]'; fi ;;
             *releases?per_page=100*)
@@ -1062,4 +1073,532 @@ test("publication fails before writing on stale identity, main or history", () =
       fs.rmSync(directory, { recursive: true, force: true });
     }
   }
+});
+
+test("dual-site recovery rehearsal covers partial failures, first-release recovery, interrupted publish, orphan tags, and rollback", () => {
+  // Converged first release
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      netOutcome: "success",
+      comOutcome: "success",
+      publishOutcome: "success",
+    }),
+    {
+      status: "converged",
+      releasePublished: true,
+      failedApps: [],
+      recoveryAction: "none",
+      changeType: null,
+      rollbackAction: null,
+    },
+  );
+
+  // Failed publish with uninspected tag/release state must not assume release is absent
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      netOutcome: "success",
+      comOutcome: "success",
+      publishOutcome: "failure",
+    }),
+    {
+      status: "publish-state-unknown",
+      releasePublished: null,
+      failedApps: [],
+      recoveryAction: "inspect-tags-and-releases-before-recovery",
+      changeType: null,
+      rollbackAction: null,
+    },
+  );
+
+  // Failed publish after release was already created (e.g. final main check failed after gh release create)
+  // reports releasePublished: true and never recommends a material retry
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.1",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "success",
+      comOutcome: "success",
+      publishOutcome: "failure",
+      releaseState: "published",
+    }),
+    {
+      status: "published-with-post-check-failure",
+      releasePublished: true,
+      failedApps: [],
+      recoveryAction: "inspect-published-release-no-material-retry",
+      changeType: null,
+      rollbackAction: "revert-main-and-dispatch-fix",
+    },
+  );
+
+  // Interrupted release with confirmed absent tag/release (first release) retries as material
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      netOutcome: "success",
+      comOutcome: "success",
+      publishOutcome: "failure",
+      releaseState: "absent",
+    }),
+    {
+      status: "publish-interrupted",
+      releasePublished: false,
+      failedApps: [],
+      recoveryAction: "re-dispatch-exact-sha",
+      changeType: "material",
+      rollbackAction: null,
+    },
+  );
+
+  // Interrupted release for an unpublished material target after a prior baseline retries as material
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.1",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "success",
+      comOutcome: "success",
+      publishOutcome: "failure",
+      releaseState: "absent",
+    }),
+    {
+      status: "publish-interrupted",
+      releasePublished: false,
+      failedApps: [],
+      recoveryAction: "re-dispatch-exact-sha",
+      changeType: "material",
+      rollbackAction: "revert-main-and-dispatch-fix",
+    },
+  );
+
+  // Interrupted release reusing the published baseline uses fix
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "success",
+      comOutcome: "success",
+      publishOutcome: "skipped",
+      releaseState: "absent",
+    }),
+    {
+      status: "publish-interrupted",
+      releasePublished: false,
+      failedApps: [],
+      recoveryAction: "re-dispatch-exact-sha",
+      changeType: "fix",
+      rollbackAction: "revert-main-and-dispatch-fix",
+    },
+  );
+
+  // Orphaned tag after publish created a Git tag before GitHub Release creation failed:
+  // selectRelease fails closed for both material and fix until the orphan tag is reconciled
+  for (const classification of ["material", "fix"]) {
+    assert.throws(
+      () => selectRelease([tag("0.1.0")], [], classification, sha),
+      /Release tag without a published release/,
+    );
+  }
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      netOutcome: "success",
+      comOutcome: "success",
+      publishOutcome: "failure",
+      releaseState: "orphan-tag",
+    }),
+    {
+      status: "orphan-tag-conflict",
+      releasePublished: false,
+      failedApps: [],
+      recoveryAction: "reconcile-orphan-tag-before-redispatch",
+      changeType: null,
+      rollbackAction: null,
+    },
+  );
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.1",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "success",
+      comOutcome: "failure",
+      publishOutcome: "skipped",
+      releaseState: "orphan-tag",
+    }),
+    {
+      status: "orphan-tag-conflict",
+      releasePublished: false,
+      failedApps: ["com"],
+      recoveryAction: "reconcile-orphan-tag-before-redispatch",
+      changeType: null,
+      rollbackAction: null,
+    },
+  );
+
+  // First-release partial drift: net succeeds, com fails -> no tag/release, retry material re-selects 0.1.0
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      netOutcome: "success",
+      comOutcome: "failure",
+      publishOutcome: "skipped",
+    }),
+    {
+      status: "partial-drift",
+      releasePublished: false,
+      failedApps: ["com"],
+      recoveryAction: "retry-first-release-material",
+      changeType: "material",
+      rollbackAction: null,
+    },
+  );
+  // Confirm idempotent retry when no tag/release was created selects 0.1.0 again
+  assert.equal(selectRelease([], [], "material", sha).version, "0.1.0");
+
+  // First-release partial drift: net fails, com succeeds
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      netOutcome: "failure",
+      comOutcome: "success",
+      publishOutcome: "skipped",
+    }),
+    {
+      status: "partial-drift",
+      releasePublished: false,
+      failedApps: ["net"],
+      recoveryAction: "retry-first-release-material",
+      changeType: "material",
+      rollbackAction: null,
+    },
+  );
+
+  // Post-baseline partial drift for an unpublished material target (0.1.1 after 0.1.0):
+  // forward retry must remain material to complete 0.1.1; rollback is a separate choice
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.1",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "success",
+      comOutcome: "failure",
+      publishOutcome: "skipped",
+    }),
+    {
+      status: "partial-drift",
+      releasePublished: false,
+      failedApps: ["com"],
+      recoveryAction: "re-dispatch-material",
+      changeType: "material",
+      rollbackAction: "revert-main-and-dispatch-fix",
+    },
+  );
+  // Confirm forward retry with material selects the unpublished target version 0.1.1
+  assert.equal(
+    selectRelease([tag("0.1.0")], [release("0.1.0")], "material", sha).version,
+    "0.1.1",
+  );
+
+  // Post-baseline partial drift reusing the published baseline (0.1.0 -> 0.1.0) retries as fix
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "success",
+      comOutcome: "failure",
+      publishOutcome: "skipped",
+    }),
+    {
+      status: "partial-drift",
+      releasePublished: false,
+      failedApps: ["com"],
+      recoveryAction: "re-dispatch-fix",
+      changeType: "fix",
+      rollbackAction: "revert-main-and-dispatch-fix",
+    },
+  );
+  // Published baseline reuse with releaseState: "published" returns partial-drift with changeType: "fix"
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "success",
+      comOutcome: "failure",
+      publishOutcome: "skipped",
+      releaseState: "published",
+    }),
+    {
+      status: "partial-drift",
+      releasePublished: true,
+      failedApps: ["com"],
+      recoveryAction: "re-dispatch-fix",
+      changeType: "fix",
+      rollbackAction: "revert-main-and-dispatch-fix",
+    },
+  );
+  // Confirm post-baseline fix reuses previous published release version
+  assert.equal(
+    selectRelease([tag("0.1.0")], [release("0.1.0")], "fix", sha).version,
+    "0.1.0",
+  );
+
+  // Both apps failed/skipped: uploads can overwrite production before verification fails,
+  // so report unverified-live-state and require per-app inspection before recovery
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      netOutcome: "failure",
+      comOutcome: "failure",
+    }),
+    {
+      status: "unverified-live-state",
+      releasePublished: false,
+      failedApps: ["net", "com"],
+      recoveryAction: "inspect-both-apps-before-recovery",
+      changeType: "material",
+      rollbackAction: null,
+    },
+  );
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.1",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "failure",
+      comOutcome: "skipped",
+    }),
+    {
+      status: "unverified-live-state",
+      releasePublished: false,
+      failedApps: ["net", "com"],
+      recoveryAction: "inspect-both-apps-before-recovery",
+      changeType: "material",
+      rollbackAction: "revert-main-and-dispatch-fix",
+    },
+  );
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "failure",
+      comOutcome: "failure",
+    }),
+    {
+      status: "unverified-live-state",
+      releasePublished: false,
+      failedApps: ["net", "com"],
+      recoveryAction: "inspect-both-apps-before-recovery",
+      changeType: "fix",
+      rollbackAction: "revert-main-and-dispatch-fix",
+    },
+  );
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "failure",
+      comOutcome: "failure",
+      publishOutcome: "skipped",
+      releaseState: "published",
+    }),
+    {
+      status: "unverified-live-state",
+      releasePublished: true,
+      failedApps: ["net", "com"],
+      recoveryAction: "inspect-both-apps-before-recovery",
+      changeType: "fix",
+      rollbackAction: "revert-main-and-dispatch-fix",
+    },
+  );
+
+  // Guard invariants: never allow publish=success on partial deployment, contradictory releaseState, or invalid inputs
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        netOutcome: "success",
+        comOutcome: "failure",
+        publishOutcome: "success",
+      }),
+    /publication is prohibited/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        previousVersion: "0.1.0",
+        previousSha: oldSha,
+        netOutcome: "success",
+        comOutcome: "failure",
+        publishOutcome: "success",
+        releaseState: "published",
+      }),
+    /publication is prohibited/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        netOutcome: "success",
+        comOutcome: "failure",
+        publishOutcome: "skipped",
+        releaseState: "published",
+      }),
+    /publication is prohibited/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.1",
+        targetSha: sha,
+        previousVersion: "0.1.0",
+        previousSha: oldSha,
+        netOutcome: "success",
+        comOutcome: "failure",
+        publishOutcome: "skipped",
+        releaseState: "published",
+      }),
+    /publication is prohibited/,
+  );
+  for (const contradictingState of ["orphan-tag", "absent"]) {
+    assert.throws(
+      () =>
+        planDualSiteRecovery({
+          targetVersion: "0.1.0",
+          targetSha: sha,
+          netOutcome: "success",
+          comOutcome: "success",
+          publishOutcome: "success",
+          releaseState: contradictingState,
+        }),
+      /contradicts a successful publish outcome/,
+    );
+  }
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        netOutcome: "success",
+        comOutcome: "success",
+        releaseState: "draft",
+      }),
+    /Invalid releaseState/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: undefined,
+        targetSha: sha,
+        netOutcome: "success",
+        comOutcome: "success",
+      }),
+    /Invalid target release identity/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: undefined,
+        netOutcome: "success",
+        comOutcome: "success",
+      }),
+    /Invalid target release identity/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        previousVersion: "0.1.0",
+        previousSha: null,
+        netOutcome: "success",
+        comOutcome: "success",
+      }),
+    /must both be provided or both be null/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        previousVersion: "bad",
+        previousSha: oldSha,
+        netOutcome: "success",
+        comOutcome: "success",
+      }),
+    /Invalid previous release identity/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        previousVersion: "0.1.0",
+        previousSha: "bad",
+        netOutcome: "success",
+        comOutcome: "success",
+      }),
+    /Invalid previous release identity/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        netOutcome: "cancelled",
+        comOutcome: "success",
+      }),
+    /Invalid job outcome/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        netOutcome: "success",
+        comOutcome: "cancelled",
+      }),
+    /Invalid job outcome/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        netOutcome: "success",
+        comOutcome: "success",
+        publishOutcome: "cancelled",
+      }),
+    /Invalid job outcome/,
+  );
 });
