@@ -128,8 +128,7 @@ public sealed class AcceleratorMcpTools(
         cancellationToken.ThrowIfCancellationRequested();
         var httpContext = httpContextAccessor.HttpContext;
         if (httpContext is null
-            || !AcceleratorApiHost.TryGetResolvedCustomerContext(httpContext, out var customerContext)
-            || customerContext is null)
+            || !AcceleratorApiHost.TryGetResolvedCustomerContext(httpContext, out var customerContext))
         {
             return null;
         }

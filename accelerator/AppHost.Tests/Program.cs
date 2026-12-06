@@ -72,15 +72,29 @@ var parametersJson = File.ReadAllText(Path.Combine(infraDir, "main.parameters.js
 
 Check(bicep.Contains("Microsoft.KeyVault/vaults", StringComparison.Ordinal)
     && bicep.Contains("enableRbacAuthorization: true", StringComparison.Ordinal)
+    && bicep.Contains("publicNetworkAccess: 'Disabled'", StringComparison.Ordinal)
+    && bicep.Contains("Microsoft.Network/virtualNetworks", StringComparison.Ordinal)
+    && bicep.Contains("Microsoft.Network/privateEndpoints", StringComparison.Ordinal)
+    && bicep.Contains("Microsoft.Network/privateDnsZones", StringComparison.Ordinal)
+    && bicep.Contains("privatelink.vaultcore.azure.net", StringComparison.Ordinal)
+    && bicep.Contains("vnetConfiguration:", StringComparison.Ordinal)
     && bicep.Contains("Microsoft.ManagedIdentity/userAssignedIdentities", StringComparison.Ordinal)
+    && bicep.Contains("Microsoft.ContainerRegistry/registries", StringComparison.Ordinal)
+    && bicep.Contains("7f951dda-4ed3-4680-a7ca-43fe172d538d", StringComparison.Ordinal)
+    && bicep.Contains("registries:", StringComparison.Ordinal)
+    && bicep.Contains("identity: managedIdentity.id", StringComparison.Ordinal)
+    && bicep.Contains("param maxReplicas int = 1", StringComparison.Ordinal)
     && bicep.Contains("Microsoft.App/containerApps", StringComparison.Ordinal)
     && bicep.Contains("OTEL_EXPORTER_OTLP_ENDPOINT", StringComparison.Ordinal),
-    "Bicep template must provision Managed Identity, RBAC Key Vault, Container Apps, and OTel configuration.");
+    "Bicep template must provision private VNet/Private Endpoint/Private DNS for Key Vault, Managed Identity AcrPull registry binding, single-replica default maxReplicas, Container Apps, and OTel configuration.");
 Check(azureYaml.Contains("JamulaAccelerator.AppHost.csproj", StringComparison.Ordinal)
     && azureYaml.Contains("provider: bicep", StringComparison.Ordinal),
     "azure.yaml must reference JamulaAccelerator.AppHost.csproj and Bicep.");
 Check(parametersJson.Contains("${JAMULA_ENTRA_DIRECTORY_TENANT_ID}", StringComparison.Ordinal)
-    && !parametersJson.Contains("client_secret", StringComparison.OrdinalIgnoreCase),
-    "main.parameters.json must use azd parameter placeholders with zero secrets.");
+    && parametersJson.Contains("${JAMULA_ACR_NAME}", StringComparison.Ordinal)
+    && parametersJson.Contains("${JAMULA_ACR_SERVER}", StringComparison.Ordinal)
+    && !parametersJson.Contains("client_secret", StringComparison.OrdinalIgnoreCase)
+    && !parametersJson.Contains("password", StringComparison.OrdinalIgnoreCase),
+    "main.parameters.json must use azd parameter placeholders including ACR placeholders with zero secrets.");
 
 Console.WriteLine("AppHost Aspire topology and Bicep/azd IaC verification tests passed.");

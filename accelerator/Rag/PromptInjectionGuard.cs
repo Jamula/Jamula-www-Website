@@ -1,3 +1,4 @@
+using System.Security;
 using System.Text;
 using System.Text.RegularExpressions;
 using JamulaAccelerator.Connectors;
@@ -86,8 +87,20 @@ public static class PromptInjectionGuard
             sanitized = sanitized[..maxExcerptCharacters];
         }
 
-        var safeTitle = SanitizeText(document.Metadata.Title).Replace("\"", "'", StringComparison.Ordinal);
-        return $"<untrusted_source id=\"{citationKey}\" provider=\"{document.Metadata.ProviderId}\" version=\"{document.Metadata.Version}\" title=\"{safeTitle}\" nonce=\"{nonce}\">\n{sanitized}\n</untrusted_source>";
+        var safeId = EscapeXmlAttribute(citationKey);
+        var safeProvider = EscapeXmlAttribute(document.Metadata.ProviderId);
+        var safeVersion = EscapeXmlAttribute(document.Metadata.Version);
+        var safeTitle = EscapeXmlAttribute(document.Metadata.Title);
+        var safeNonce = EscapeXmlAttribute(nonce);
+        return $"<untrusted_source id=\"{safeId}\" provider=\"{safeProvider}\" version=\"{safeVersion}\" title=\"{safeTitle}\" nonce=\"{safeNonce}\">\n{sanitized}\n</untrusted_source>";
+    }
+
+    private static string EscapeXmlAttribute(string raw)
+    {
+        var sanitized = SanitizeText(raw)
+            .Replace('\r', ' ')
+            .Replace('\n', ' ');
+        return SecurityElement.Escape(sanitized)!;
     }
 
     private static bool IsHiddenOrControlChar(char ch) =>

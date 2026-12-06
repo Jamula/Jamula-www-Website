@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
@@ -52,6 +53,10 @@ var viewerOid = Guid.Parse("44444444-4444-4444-4444-444444444444");
 var adminUserId = Guid.Parse("55555555-5555-5555-5555-555555555555");
 var adminOid = Guid.Parse("66666666-6666-6666-6666-666666666666");
 var unknownOid = Guid.Parse("88888888-8888-8888-8888-888888888888");
+var adminOnlyUserId = Guid.Parse("99999999-9999-9999-9999-999999999999");
+var adminOnlyOid = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+var noRoleUserId = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");
+var noRoleOid = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
 const string clientId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const string audience = "api://aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 
@@ -164,6 +169,12 @@ memberships.Upsert(new CustomerMembership(
 memberships.Upsert(new CustomerMembership(
     tenantId, adminUserId, directoryTenantId, adminOid, true,
     now.AddMinutes(-10), now.AddHours(2), [CustomerPolicies.Viewer, CustomerPolicies.Admin]));
+memberships.Upsert(new CustomerMembership(
+    tenantId, adminOnlyUserId, directoryTenantId, adminOnlyOid, true,
+    now.AddMinutes(-10), now.AddHours(2), [CustomerPolicies.Admin]));
+memberships.Upsert(new CustomerMembership(
+    tenantId, noRoleUserId, directoryTenantId, noRoleOid, true,
+    now.AddMinutes(-10), now.AddHours(2), ["unrecognized_role"]));
 
 var acls = new InMemoryResourceAclStore();
 acls.Upsert(new ResourceAclEntry(
@@ -171,40 +182,45 @@ acls.Upsert(new ResourceAclEntry(
     [viewerUserId, adminUserId], [CustomerPolicies.Viewer], false, now, now.AddHours(2)));
 
 var authorizer = new LiveResourceAuthorizer(memberships, acls, clock, TimeSpan.FromMinutes(15));
+const string graphItemJson = """
+    {
+      "id": "sp-policy-1",
+      "name": "SecurityPolicy.md",
+      "eTag": "v1",
+      "webUrl": "https://contoso.sharepoint.com/SecurityPolicy.md",
+      "size": 120,
+      "lastModifiedDateTime": "2026-06-01T10:00:00Z",
+      "file": { "mimeType": "text/markdown" }
+    }
+    """;
 var graphHandler = new StubHttpHandler(new Dictionary<string, string>
 {
-    ["/v1.0/drives/items"] = """
+    ["/v1.0/drives/drive-1/root/children"] = $$"""
         {
           "value": [
-            {
-              "id": "sp-policy-1",
-              "name": "SecurityPolicy.md",
-              "eTag": "v1",
-              "webUrl": "https://contoso.sharepoint.com/SecurityPolicy.md",
-              "size": 120,
-              "lastModifiedDateTime": "2026-06-01T10:00:00Z",
-              "file": { "mimeType": "text/markdown" }
-            }
+            {{graphItemJson}}
           ]
         }
         """,
-    ["/v1.0/drives/items/sp-policy-1/content"] = "All connector tokens stay server-side in client Key Vault."
+    ["/v1.0/drives/drive-1/items/sp-policy-1"] = graphItemJson,
+    ["/v1.0/drives/drive-1/items/sp-policy-1/content"] = "All connector tokens stay server-side in client Key Vault."
 });
 using var graphHttp = new HttpClient(graphHandler) { BaseAddress = new Uri("https://graph.microsoft.com") };
 var graphConnector = new MicrosoftGraphConnector(
     MicrosoftGraphConnector.CreateDefaultPolicy(directoryTenantId, ["https://portal.client.example/cb"]),
     authorizer,
     graphHttp,
-    clock);
+    clock,
+    driveId: "drive-1");
 var registry = new InMemoryConnectorRegistry();
 registry.Register(graphConnector, new ConnectorConnection(
     tenantId, "conn-sp-1", MicrosoftGraphConnector.DefaultProviderId, "acct-sp",
-    new HashSet<string>(StringComparer.Ordinal) { "Files.Read.Selected" },
+    new HashSet<string>(StringComparer.Ordinal) { "Sites.Selected" },
     now.AddHours(2), Revoked: false));
 
 var fakeChat = new DeterministicChatClient
 {
-    NextReply = "Connector tokens stay server-side in client Key Vault [source:m365-graph:sp-policy-1]."
+    NextReply = "Connector tokens stay server-side in client Key Vault [source:src-1]."
 };
 var fakeEmbeddings = new DeterministicEmbeddingGenerator();
 
@@ -239,6 +255,31 @@ Check(await ApiProgram.Main([
     $"--JamulaAccelerator:ClientId={clientId}",
     $"--JamulaAccelerator:Audience={audience}"
 ]) == 0, "Program.Main --validate-config with default dependencies must exit 0.");
+
+// Verify configuration-driven startup binds non-default JamulaAccelerator:Budget values and clears default Console/Debug loggers.
+await using (var configApp = AcceleratorApiHost.BuildApp([
+    $"--JamulaAccelerator:TenantId={tenantId:D}",
+    $"--JamulaAccelerator:DirectoryTenantId={directoryTenantId:D}",
+    $"--JamulaAccelerator:ClientId={clientId}",
+    $"--JamulaAccelerator:Audience={audience}",
+    "--JamulaAccelerator:Budget:MaxRequestsPerDeployment=7",
+    "--JamulaAccelerator:Budget:MaxTotalTokensPerDeployment=1234",
+    "--JamulaAccelerator:Budget:MaxEstimatedCostUsd=1.50"
+]))
+{
+    var quotaSnapshot = configApp.Services.GetRequiredService<DeploymentQuotaGuard>().GetSnapshot();
+    Check(quotaSnapshot.MaxRequests == 7
+        && quotaSnapshot.MaxTokens == 1234
+        && quotaSnapshot.MaxEstimatedCostUsd == 1.50m,
+        $"Configuration-driven startup must bind non-default JamulaAccelerator:Budget values (got {quotaSnapshot}).");
+
+    var loggerProviders = configApp.Services.GetServices<ILoggerProvider>().ToArray();
+    Check(loggerProviders.All(provider =>
+        !provider.GetType().Name.Contains("Console", StringComparison.OrdinalIgnoreCase)
+        && !provider.GetType().Name.Contains("Debug", StringComparison.OrdinalIgnoreCase)),
+        "Non-loopback host must clear default Console and Debug logging providers.");
+}
+
 Check(await ApiProgram.RunMainAsync(["--validate-config"], deps) == 0, "--validate-config must exit 0.");
 using (var quickStop = new CancellationTokenSource(TimeSpan.FromMilliseconds(150)))
 {
@@ -281,6 +322,8 @@ try
 
     var viewerToken = IssueEntraJwt(directoryTenantId, viewerOid, [CustomerPolicies.Viewer]);
     var adminToken = IssueEntraJwt(directoryTenantId, adminOid, [CustomerPolicies.Viewer, CustomerPolicies.Admin]);
+    var adminOnlyToken = IssueEntraJwt(directoryTenantId, adminOnlyOid, [CustomerPolicies.Admin]);
+    var noRoleToken = IssueEntraJwt(directoryTenantId, noRoleOid, ["unrecognized_role"]);
     var noMembershipToken = IssueEntraJwt(directoryTenantId, unknownOid, [CustomerPolicies.Viewer]);
     var wrongTenantToken = IssueEntraJwt(wrongDirectoryTenantId, viewerOid, [CustomerPolicies.Viewer],
         customIssuer: $"https://login.microsoftonline.com/{wrongDirectoryTenantId:D}/v2.0");
@@ -390,10 +433,16 @@ try
         return (resp.StatusCode, await resp.Content.ReadAsStringAsync(), sid);
     }
 
-    // Unauthenticated MCP call is rejected with 401.
+    // Unauthenticated MCP call is rejected with 401; missing membership or unrecognized role is rejected with 403.
     var anonMcp = await PostMcpAsync(null,
         """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}""");
     Check(anonMcp.Status == HttpStatusCode.Unauthorized, "Unauthenticated /mcp must return 401.");
+    var noMembershipMcp = await PostMcpAsync(noMembershipToken,
+        """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}""");
+    Check(noMembershipMcp.Status == HttpStatusCode.Forbidden, "MCP caller without server membership must return 403.");
+    var noRoleMcp = await PostMcpAsync(noRoleToken,
+        """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}""");
+    Check(noRoleMcp.Status == HttpStatusCode.Forbidden, "MCP caller without Viewer/Member/Admin role must return 403.");
 
     // Viewer MCP session: initialize -> tools/list -> rag_query_authorized -> list_authorized_sources -> admin tool denied.
     var initViewer = await PostMcpAsync(viewerToken,
@@ -430,6 +479,34 @@ try
     Check(mcpAdminQuota.Status == HttpStatusCode.OK && mcpAdminQuota.Body.Contains("maxRequests", StringComparison.Ordinal),
         $"Admin calling MCP quota tool must succeed: {mcpAdminQuota.Body}");
 
+    // Admin-only MCP session (customer_admin without customer_viewer):
+    // transport gate allows Admin, quota tool succeeds, viewer-only tools fail closed.
+    var initAdminOnly = await PostMcpAsync(adminOnlyToken,
+        """{"jsonrpc":"2.0","id":20,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"admin-only-mcp","version":"1.0"}}}""");
+    Check(initAdminOnly.Status == HttpStatusCode.OK && initAdminOnly.Body.Contains("jamula-accelerator-mcp", StringComparison.Ordinal),
+        $"Admin-only MCP initialize must succeed: {(int)initAdminOnly.Status} {initAdminOnly.Body}");
+    await PostMcpAsync(adminOnlyToken, """{"jsonrpc":"2.0","method":"notifications/initialized"}""", initAdminOnly.SessionId);
+
+    var mcpAdminOnlyQuota = await PostMcpAsync(adminOnlyToken,
+        """{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"get_deployment_quota_status","arguments":{}}}""",
+        initAdminOnly.SessionId);
+    Check(mcpAdminOnlyQuota.Status == HttpStatusCode.OK
+        && mcpAdminOnlyQuota.Body.Contains("maxRequests", StringComparison.Ordinal)
+        && !mcpAdminOnlyQuota.Body.Contains("forbidden", StringComparison.Ordinal),
+        $"Admin-only caller must be allowed get_deployment_quota_status: {mcpAdminOnlyQuota.Body}");
+
+    var mcpAdminOnlyRag = await PostMcpAsync(adminOnlyToken,
+        """{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"rag_query_authorized","arguments":{"question":"Where are connector tokens stored?"}}}""",
+        initAdminOnly.SessionId);
+    Check(mcpAdminOnlyRag.Status == HttpStatusCode.OK && mcpAdminOnlyRag.Body.Contains("unauthorized", StringComparison.Ordinal),
+        $"Admin-only caller must be denied rag_query_authorized: {mcpAdminOnlyRag.Body}");
+
+    var mcpAdminOnlySources = await PostMcpAsync(adminOnlyToken,
+        """{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"list_authorized_sources","arguments":{}}}""",
+        initAdminOnly.SessionId);
+    Check(mcpAdminOnlySources.Status == HttpStatusCode.OK && mcpAdminOnlySources.Body.Contains("unauthorized", StringComparison.Ordinal),
+        $"Admin-only caller must be denied list_authorized_sources: {mcpAdminOnlySources.Body}");
+
     // Live ACL revocation immediately blocks subsequent RAG query even with valid viewer JWT!
     acls.Revoke(tenantId, MicrosoftGraphConnector.DefaultProviderId, "sp-policy-1");
     var postRevokeRag = await http.SendAsync(WithBearer(HttpMethod.Post, "/api/rag/query", viewerToken,
@@ -456,9 +533,30 @@ internal sealed class StubHttpHandler(IReadOnlyDictionary<string, string> routes
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var key = request.RequestUri!.PathAndQuery;
-        return Task.FromResult(routes.TryGetValue(key, out var body)
-            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") }
-            : new HttpResponseMessage(HttpStatusCode.NotFound));
+        return Task.FromResult(CreateResponse(key));
+    }
+
+    private HttpResponseMessage CreateResponse(string key)
+    {
+        if (!routes.TryGetValue(key, out var body))
+        {
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+
+        var content = new StringContent(body, Encoding.UTF8, "application/json");
+        HttpResponseMessage? response = null;
+        try
+        {
+            response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Content = content;
+            return response;
+        }
+        catch
+        {
+            response?.Dispose();
+            content.Dispose();
+            throw;
+        }
     }
 }
 

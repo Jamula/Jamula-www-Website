@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Runtime.CompilerServices;
 using JamulaAccelerator.Authorization;
@@ -18,7 +19,7 @@ public sealed record KillSwitchUpdateRequest(bool Enabled, string? Reason);
 public sealed class AcceleratorHostDependencies
 {
     public required SingleTenantEntraOptions EntraOptions { get; init; }
-    public RagBudgetOptions BudgetOptions { get; init; } = new();
+    public RagBudgetOptions? BudgetOptions { get; init; }
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
     public ICustomerMembershipStore MembershipStore { get; init; } = new InMemoryCustomerMembershipStore();
     public IResourceAclStore ResourceAclStore { get; init; } = new InMemoryResourceAclStore();
@@ -33,20 +34,26 @@ public sealed class AcceleratorHostDependencies
 public static class AcceleratorApiHost
 {
     private static readonly object CustomerContextItemKey = new();
+    private static readonly string[] McpTransportPolicies =
+    [
+        CustomerPolicies.Viewer,
+        CustomerPolicies.Member,
+        CustomerPolicies.Admin
+    ];
 
     public static WebApplication BuildApp(string[] args, AcceleratorHostDependencies? dependencies = null)
     {
         var builder = WebApplication.CreateBuilder(args);
+        builder.Logging.ClearProviders();
         if (dependencies?.LoopbackPort is int port)
         {
-            builder.Logging.ClearProviders();
             builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, port));
         }
 
         var entraOptions = dependencies?.EntraOptions ?? SingleTenantEntraOptions.FromConfiguration(builder.Configuration);
         entraOptions.Validate();
 
-        var budgetOptions = dependencies?.BudgetOptions ?? new RagBudgetOptions();
+        var budgetOptions = dependencies?.BudgetOptions ?? BindBudgetOptions(builder.Configuration);
         var clock = dependencies?.TimeProvider ?? TimeProvider.System;
         var memberships = dependencies?.MembershipStore ?? new InMemoryCustomerMembershipStore();
         var acls = dependencies?.ResourceAclStore ?? new InMemoryResourceAclStore();
@@ -237,13 +244,14 @@ public static class AcceleratorApiHost
             return Results.Json(quotaGuard.GetSnapshot());
         }).AllowAnonymous();
 
-        // Guard the MCP endpoint with CustomerContext + Viewer authorization before MCP dispatch.
+        // Guard the MCP endpoint with CustomerContext + any recognized customer role before MCP dispatch.
+        // Individual MCP tools enforce their own stricter Viewer or Admin policies.
         app.Use(async (context, next) =>
         {
             if (context.Request.Path.StartsWithSegments("/mcp"))
             {
                 var authService = context.RequestServices.GetRequiredService<IAuthorizationService>();
-                var (_, errorResult) = await AuthorizeEndpointAsync(context, authService, CustomerPolicies.Viewer)
+                var (_, errorResult) = await AuthorizeEndpointAsync(context, authService, McpTransportPolicies)
                     .ConfigureAwait(false);
                 if (errorResult is not null)
                 {
@@ -259,7 +267,9 @@ public static class AcceleratorApiHost
         return app;
     }
 
-    public static bool TryGetResolvedCustomerContext(HttpContext httpContext, out CustomerContext? customerContext)
+    public static bool TryGetResolvedCustomerContext(
+        HttpContext httpContext,
+        [NotNullWhen(true)] out CustomerContext? customerContext)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
         if (httpContext.Items.TryGetValue(CustomerContextItemKey, out var value)
@@ -273,30 +283,40 @@ public static class AcceleratorApiHost
         return false;
     }
 
+    private static RagBudgetOptions BindBudgetOptions(IConfiguration configuration)
+    {
+        var options = new RagBudgetOptions();
+        configuration.GetSection($"{SingleTenantEntraOptions.SectionName}:Budget").Bind(options);
+        return options;
+    }
+
     private static async ValueTask<(CustomerContext? Context, IResult? Error)> AuthorizeEndpointAsync(
         HttpContext httpContext,
         IAuthorizationService authorizationService,
-        string policyName)
+        params string[] policyNames)
     {
         if (httpContext.User.Identity?.IsAuthenticated != true)
         {
             return (null, Results.StatusCode(StatusCodes.Status401Unauthorized));
         }
 
-        if (!TryGetResolvedCustomerContext(httpContext, out var customerContext) || customerContext is null)
+        if (!TryGetResolvedCustomerContext(httpContext, out var customerContext))
         {
             return (null, Results.StatusCode(StatusCodes.Status403Forbidden));
         }
 
-        var decision = await authorizationService
-            .AuthorizeAsync(httpContext.User, customerContext, policyName)
-            .ConfigureAwait(false);
-        if (!decision.Succeeded)
+        foreach (var policyName in policyNames)
         {
-            return (null, Results.StatusCode(StatusCodes.Status403Forbidden));
+            var decision = await authorizationService
+                .AuthorizeAsync(httpContext.User, customerContext, policyName)
+                .ConfigureAwait(false);
+            if (decision.Succeeded)
+            {
+                return (customerContext, null);
+            }
         }
 
-        return (customerContext, null);
+        return (null, Results.StatusCode(StatusCodes.Status403Forbidden));
     }
 }
 

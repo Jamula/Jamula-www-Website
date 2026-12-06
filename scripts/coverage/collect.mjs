@@ -1,5 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { copyFile, mkdir, readdir, rm, stat } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -75,6 +82,62 @@ async function ensureBuiltSite() {
     },
     shell: process.platform === "win32",
   });
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function escapeXml(value) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+async function collectDotnetModuleCoverage(
+  dotnetCoverage,
+  reportsDir,
+  outputFileName,
+  moduleFileName,
+  projectPath,
+) {
+  const settingsPath = path.join(reportsDir, `${outputFileName}.settings.xml`);
+  const modulePattern = `.*${escapeRegex(moduleFileName)}$`;
+  const settingsXml = [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    "<Configuration>",
+    "  <CodeCoverage>",
+    "    <ModulePaths>",
+    "      <Include>",
+    `        <ModulePath>${escapeXml(modulePattern)}</ModulePath>`,
+    "      </Include>",
+    "    </ModulePaths>",
+    "  </CodeCoverage>",
+    "</Configuration>",
+    "",
+  ].join("\n");
+
+  await writeFile(settingsPath, settingsXml, "utf8");
+  try {
+    runCommand(dotnetCoverage, [
+      "collect",
+      "--settings",
+      settingsPath,
+      "--output",
+      path.join(reportsDir, outputFileName),
+      "--output-format",
+      "cobertura",
+      "dotnet",
+      "run",
+      "--project",
+      projectPath,
+      "--configuration",
+      "Release",
+    ]);
+  } finally {
+    await rm(settingsPath, { force: true });
+  }
 }
 
 async function runValidationSuitesOnly() {
@@ -283,85 +346,45 @@ async function collectAll(reportsDir) {
     "Release",
   ]);
 
-  runCommand(dotnetCoverage, [
-    "collect",
-    "--output",
-    path.join(reportsDir, "accelerator-service-defaults.cobertura.xml"),
-    "--output-format",
-    "cobertura",
-    "--include-files",
-    "**/JamulaAccelerator.ServiceDefaults.dll",
-    "dotnet",
-    "run",
-    "--project",
+  await collectDotnetModuleCoverage(
+    dotnetCoverage,
+    reportsDir,
+    "accelerator-service-defaults.cobertura.xml",
+    "JamulaAccelerator.ServiceDefaults.dll",
     "accelerator/ServiceDefaults.Tests/JamulaAccelerator.ServiceDefaults.Tests.csproj",
-    "--configuration",
-    "Release",
-  ]);
+  );
 
-  runCommand(dotnetCoverage, [
-    "collect",
-    "--output",
-    path.join(reportsDir, "accelerator-connectors.cobertura.xml"),
-    "--output-format",
-    "cobertura",
-    "--include-files",
-    "**/JamulaAccelerator.Connectors.dll",
-    "dotnet",
-    "run",
-    "--project",
+  await collectDotnetModuleCoverage(
+    dotnetCoverage,
+    reportsDir,
+    "accelerator-connectors.cobertura.xml",
+    "JamulaAccelerator.Connectors.dll",
     "accelerator/Connectors.Tests/JamulaAccelerator.Connectors.Tests.csproj",
-    "--configuration",
-    "Release",
-  ]);
+  );
 
-  runCommand(dotnetCoverage, [
-    "collect",
-    "--output",
-    path.join(reportsDir, "accelerator-rag.cobertura.xml"),
-    "--output-format",
-    "cobertura",
-    "--include-files",
-    "**/JamulaAccelerator.Rag.dll",
-    "dotnet",
-    "run",
-    "--project",
+  await collectDotnetModuleCoverage(
+    dotnetCoverage,
+    reportsDir,
+    "accelerator-rag.cobertura.xml",
+    "JamulaAccelerator.Rag.dll",
     "accelerator/Rag.Tests/JamulaAccelerator.Rag.Tests.csproj",
-    "--configuration",
-    "Release",
-  ]);
+  );
 
-  runCommand(dotnetCoverage, [
-    "collect",
-    "--output",
-    path.join(reportsDir, "accelerator-api.cobertura.xml"),
-    "--output-format",
-    "cobertura",
-    "--include-files",
-    "**/JamulaAccelerator.Api.dll",
-    "dotnet",
-    "run",
-    "--project",
+  await collectDotnetModuleCoverage(
+    dotnetCoverage,
+    reportsDir,
+    "accelerator-api.cobertura.xml",
+    "JamulaAccelerator.Api.dll",
     "accelerator/Api.Tests/JamulaAccelerator.Api.Tests.csproj",
-    "--configuration",
-    "Release",
-  ]);
+  );
 
-  runCommand(dotnetCoverage, [
-    "collect",
-    "--output",
-    path.join(reportsDir, "accelerator-apphost.cobertura.xml"),
-    "--output-format",
-    "cobertura",
-    "--include-files",
-    "**/JamulaAccelerator.AppHost.dll",
-    "dotnet",
-    "run",
-    "--project",
+  await collectDotnetModuleCoverage(
+    dotnetCoverage,
+    reportsDir,
+    "accelerator-apphost.cobertura.xml",
+    "JamulaAccelerator.AppHost.dll",
     "accelerator/AppHost.Tests/JamulaAccelerator.AppHost.Tests.csproj",
-    "--configuration",
-    "Release",
-  ]);
+  );
 }
 
 const args = process.argv.slice(2);

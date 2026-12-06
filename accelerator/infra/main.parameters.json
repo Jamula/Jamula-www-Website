@@ -23,6 +23,12 @@
     "containerImage": {
       "value": "${JAMULA_ACCELERATOR_IMAGE}"
     },
+    "containerRegistryName": {
+      "value": "${JAMULA_ACR_NAME}"
+    },
+    "containerRegistryServer": {
+      "value": "${JAMULA_ACR_SERVER}"
+    },
     "otlpEndpoint": {
       "value": "${OTEL_EXPORTER_OTLP_ENDPOINT=}"
     }

@@ -124,7 +124,7 @@ public sealed class LiveResourceAuthorizer
         cancellationToken.ThrowIfCancellationRequested();
 
         var now = _clock.GetUtcNow();
-        if (now < context.ValidFrom || now >= context.ValidUntil)
+        if (!IsWithinWindow(now, context.ValidFrom, context.ValidUntil))
         {
             return ResourceAccessResult.Deny(ResourceAccessDenial.ContextExpired);
         }
@@ -139,7 +139,7 @@ public sealed class LiveResourceAuthorizer
         }
 
         now = _clock.GetUtcNow();
-        if (now < context.ValidFrom || now >= context.ValidUntil)
+        if (!IsWithinWindow(now, context.ValidFrom, context.ValidUntil))
         {
             return ResourceAccessResult.Deny(ResourceAccessDenial.ContextExpired);
         }
@@ -156,8 +156,7 @@ public sealed class LiveResourceAuthorizer
             || membership.UserId != context.UserId
             || membership.DirectoryTenantId != context.DirectoryTenantId
             || membership.DirectoryObjectId != context.DirectoryObjectId
-            || now < membership.ValidFrom
-            || now >= membership.ValidUntil)
+            || !IsWithinWindow(now, membership.ValidFrom, membership.ValidUntil))
         {
             return ResourceAccessResult.Deny(ResourceAccessDenial.MembershipRevoked);
         }
@@ -171,6 +170,18 @@ public sealed class LiveResourceAuthorizer
         var acl = await _acls.GetAclAsync(context.TenantId, providerId, sourceId, cancellationToken)
             .ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
+
+        now = _clock.GetUtcNow();
+        if (!IsWithinWindow(now, context.ValidFrom, context.ValidUntil))
+        {
+            return ResourceAccessResult.Deny(ResourceAccessDenial.ContextExpired);
+        }
+
+        if (!IsWithinWindow(now, membership.ValidFrom, membership.ValidUntil))
+        {
+            return ResourceAccessResult.Deny(ResourceAccessDenial.MembershipRevoked);
+        }
+
         if (acl is null
             || acl.TenantId != context.TenantId
             || !string.Equals(acl.ProviderId, providerId, StringComparison.Ordinal)
@@ -184,7 +195,6 @@ public sealed class LiveResourceAuthorizer
             return ResourceAccessResult.Deny(ResourceAccessDenial.AclRevoked);
         }
 
-        now = _clock.GetUtcNow();
         if (now >= acl.ExpiresAt || acl.LastValidatedAt > now || now - acl.LastValidatedAt > _maxAclStaleness)
         {
             return ResourceAccessResult.Deny(ResourceAccessDenial.AclStale);
@@ -204,6 +214,9 @@ public sealed class LiveResourceAuthorizer
 
         return ResourceAccessResult.Allow(acl);
     }
+
+    private static bool IsWithinWindow(DateTimeOffset now, DateTimeOffset validFrom, DateTimeOffset validUntil) =>
+        now >= validFrom && now < validUntil;
 }
 
 public sealed class InMemoryCustomerMembershipStore : ICustomerMembershipStore

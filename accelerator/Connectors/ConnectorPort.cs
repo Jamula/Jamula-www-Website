@@ -42,10 +42,10 @@ public interface IConnectorPort
         CustomerContext context,
         ConnectorAuthorizationIntent intent);
 
-    ConnectorConnection CompleteAuthorization(
-        PkceAuthorizationSession session,
+    ValueTask<ConnectorConnection> CompleteAuthorizationAsync(
         ConnectorAuthorizationCallback callback,
-        CustomerContext expectedContext);
+        CustomerContext expectedContext,
+        CancellationToken cancellationToken = default);
 
     ValueTask<ResourceAccessResult> ValidateEffectiveAclAsync(
         CustomerContext context,
@@ -81,20 +81,22 @@ public abstract class ReadOnlyConnectorBase : IConnectorPort
         "text/plain",
         "text/markdown",
         "text/csv",
-        "application/json",
-        "application/pdf",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "application/json"
     };
 
     private readonly LiveResourceAuthorizer _authorizer;
     private readonly TimeProvider _clock;
+    private readonly IOAuthTokenExchanger? _tokenExchanger;
+    private readonly IPkceSessionStore _sessionStore;
     private readonly ConcurrentDictionary<string, byte> _revokedConnections = new(StringComparer.Ordinal);
 
     protected ReadOnlyConnectorBase(
         OAuthProviderPolicy policy,
         LiveResourceAuthorizer authorizer,
         HttpClient httpClient,
-        TimeProvider clock)
+        TimeProvider clock,
+        IOAuthTokenExchanger? tokenExchanger = null,
+        IPkceSessionStore? sessionStore = null)
     {
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(authorizer);
@@ -105,6 +107,8 @@ public abstract class ReadOnlyConnectorBase : IConnectorPort
         _authorizer = authorizer;
         HttpClient = httpClient;
         _clock = clock;
+        _tokenExchanger = tokenExchanger;
+        _sessionStore = sessionStore ?? new InMemoryPkceSessionStore();
     }
 
     public string ProviderId => Policy.ProviderId;
@@ -113,14 +117,33 @@ public abstract class ReadOnlyConnectorBase : IConnectorPort
 
     public PkceAuthorizationSession BeginAuthorization(
         CustomerContext context,
-        ConnectorAuthorizationIntent intent) =>
-        OAuthPkceGuard.ValidateAuthorizationStart(Policy, context, intent, _clock);
+        ConnectorAuthorizationIntent intent)
+    {
+        var session = OAuthPkceGuard.ValidateAuthorizationStart(Policy, context, intent, _clock);
+        _sessionStore.Store(session);
+        return session;
+    }
 
-    public ConnectorConnection CompleteAuthorization(
-        PkceAuthorizationSession session,
+    public ValueTask<ConnectorConnection> CompleteAuthorizationAsync(
         ConnectorAuthorizationCallback callback,
-        CustomerContext expectedContext) =>
-        OAuthPkceGuard.ValidateCallback(Policy, session, callback, expectedContext, _clock);
+        CustomerContext expectedContext,
+        CancellationToken cancellationToken = default)
+    {
+        if (_tokenExchanger is null)
+        {
+            throw new InvalidOperationException(
+                "A trusted server-side IOAuthTokenExchanger must be configured to complete OAuth authorization.");
+        }
+
+        return OAuthPkceGuard.ExchangeAndCompleteAsync(
+            Policy,
+            _sessionStore,
+            _tokenExchanger,
+            callback,
+            expectedContext,
+            _clock,
+            cancellationToken);
+    }
 
     public async ValueTask<ResourceAccessResult> ValidateEffectiveAclAsync(
         CustomerContext context,
@@ -158,6 +181,11 @@ public abstract class ReadOnlyConnectorBase : IConnectorPort
         }
 
         var rawItems = await FetchCatalogAsync(connection, cancellationToken).ConfigureAwait(false);
+        if (!IsConnectionValid(context, connection))
+        {
+            return [];
+        }
+
         var authorized = new List<ConnectorSourceMetadata>();
         foreach (var item in rawItems)
         {
@@ -175,7 +203,7 @@ public abstract class ReadOnlyConnectorBase : IConnectorPort
             }
         }
 
-        return authorized;
+        return IsConnectionValid(context, connection) ? authorized : [];
     }
 
     public async ValueTask<ConnectorDocument?> ReadAuthorizedContentAsync(
@@ -203,14 +231,21 @@ public abstract class ReadOnlyConnectorBase : IConnectorPort
             return null;
         }
 
-        var rawItems = await FetchCatalogAsync(connection, cancellationToken).ConfigureAwait(false);
-        var metadata = rawItems.FirstOrDefault(item => string.Equals(item.SourceId, sourceId, StringComparison.Ordinal));
-        if (metadata is null || !IsPermittedSource(metadata))
+        var metadata = await FetchMetadataAsync(connection, sourceId, cancellationToken).ConfigureAwait(false);
+        if (metadata is null
+            || !string.Equals(metadata.SourceId, sourceId, StringComparison.Ordinal)
+            || !IsPermittedSource(metadata)
+            || (expectedVersion is not null && !string.Equals(metadata.Version, expectedVersion, StringComparison.Ordinal)))
         {
             return null;
         }
 
-        // Revalidate ACL against the exact provider version before streaming content.
+        if (!IsConnectionValid(context, connection))
+        {
+            return null;
+        }
+
+        // Revalidate ACL against the exact provider version before downloading content.
         var versionCheck = await _authorizer
             .AuthorizeResourceAsync(context, ProviderId, sourceId, metadata.Version, cancellationToken)
             .ConfigureAwait(false);
@@ -219,13 +254,27 @@ public abstract class ReadOnlyConnectorBase : IConnectorPort
             return null;
         }
 
-        var content = await FetchContentAsync(connection, sourceId, cancellationToken).ConfigureAwait(false);
+        var content = await FetchContentAsync(connection, sourceId, metadata.Version, cancellationToken).ConfigureAwait(false);
         if (content is null || Encoding.UTF8.GetByteCount(content) > MaxDocumentBytes)
         {
             return null;
         }
 
-        return new ConnectorDocument(metadata, content, ComputeAclFingerprint(versionCheck.Entry));
+        // Revalidate live connection and exact-version ACL after download completes.
+        if (!IsConnectionValid(context, connection))
+        {
+            return null;
+        }
+
+        var postCheck = await _authorizer
+            .AuthorizeResourceAsync(context, ProviderId, sourceId, metadata.Version, cancellationToken)
+            .ConfigureAwait(false);
+        if (!postCheck.Allowed || postCheck.Entry is null)
+        {
+            return null;
+        }
+
+        return new ConnectorDocument(metadata, content, ComputeAclFingerprint(postCheck.Entry));
     }
 
     public ValueTask RevokeConnectionAsync(
@@ -251,18 +300,60 @@ public abstract class ReadOnlyConnectorBase : IConnectorPort
         ConnectorConnection connection,
         CancellationToken cancellationToken);
 
-    protected abstract ValueTask<string?> FetchContentAsync(
+    protected abstract ValueTask<ConnectorSourceMetadata?> FetchMetadataAsync(
         ConnectorConnection connection,
         string sourceId,
         CancellationToken cancellationToken);
 
-    protected async ValueTask<string?> GetBoundedTextAsync(Uri requestUri, CancellationToken cancellationToken)
+    protected abstract ValueTask<string?> FetchContentAsync(
+        ConnectorConnection connection,
+        string sourceId,
+        string expectedVersion,
+        CancellationToken cancellationToken);
+
+    protected static bool IsAllowedMimeType(string? mimeType) =>
+        !string.IsNullOrWhiteSpace(mimeType) && AllowedMimeTypes.Contains(mimeType);
+
+    protected async ValueTask<string?> GetBoundedTextAsync(
+        Uri requestUri,
+        CancellationToken cancellationToken,
+        string? ifMatchVersion = null,
+        string? expectedVersion = null,
+        bool requireAllowedContentType = false,
+        string? additionalVersionHeader = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
+        if (!string.IsNullOrWhiteSpace(ifMatchVersion))
+        {
+            request.Headers.TryAddWithoutValidation("If-Match", ifMatchVersion);
+        }
+
         using var response = await HttpClient
             .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(expectedVersion))
+        {
+            if (TryGetHeaderValue(response, "ETag", out var etag)
+                && !VersionTagEquals(etag, expectedVersion))
+            {
+                return null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(additionalVersionHeader)
+                && TryGetHeaderValue(response, additionalVersionHeader, out var rev)
+                && !VersionTagEquals(rev, expectedVersion))
+            {
+                return null;
+            }
+        }
+
+        if (requireAllowedContentType
+            && !IsAllowedMimeType(response.Content.Headers.ContentType?.MediaType))
         {
             return null;
         }
@@ -289,6 +380,41 @@ public abstract class ReadOnlyConnectorBase : IConnectorPort
         return Encoding.UTF8.GetString(memory.ToArray());
     }
 
+    private static bool TryGetHeaderValue(HttpResponseMessage response, string headerName, out string value)
+    {
+        if (response.Headers.TryGetValues(headerName, out var values))
+        {
+            var first = values.FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(first))
+            {
+                value = first;
+                return true;
+            }
+        }
+
+        value = string.Empty;
+        return false;
+    }
+
+    internal static bool VersionTagEquals(string actual, string expected) =>
+        string.Equals(NormalizeVersionTag(actual), NormalizeVersionTag(expected), StringComparison.Ordinal);
+
+    private static string NormalizeVersionTag(string value)
+    {
+        var trimmed = value.Trim();
+        if (trimmed.StartsWith("W/", StringComparison.Ordinal))
+        {
+            trimmed = trimmed[2..].Trim();
+        }
+
+        if (trimmed.Length >= 2 && trimmed[0] == '"' && trimmed[^1] == '"')
+        {
+            trimmed = trimmed[1..^1];
+        }
+
+        return trimmed;
+    }
+
     private bool IsConnectionValid(CustomerContext context, ConnectorConnection connection)
     {
         var now = _clock.GetUtcNow();
@@ -307,7 +433,7 @@ public abstract class ReadOnlyConnectorBase : IConnectorPort
         && !string.IsNullOrWhiteSpace(item.Version)
         && item.SizeBytes >= 0
         && item.SizeBytes <= MaxDocumentBytes
-        && AllowedMimeTypes.Contains(item.MimeType);
+        && IsAllowedMimeType(item.MimeType);
 
     internal static string ComputeAclFingerprint(ResourceAclEntry entry)
     {

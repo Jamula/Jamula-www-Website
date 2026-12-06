@@ -19,6 +19,9 @@ public sealed class ServiceDefaultsOptions
     public string HealthEndpointPath { get; set; } = "/health";
     public string AlivenessEndpointPath { get; set; } = "/alive";
     public string? OtlpEndpoint { get; set; }
+    public string? OtlpTracesEndpoint { get; set; }
+    public string? OtlpMetricsEndpoint { get; set; }
+    public string? OtlpLogsEndpoint { get; set; }
 }
 
 /// <summary>
@@ -125,6 +128,66 @@ public sealed class ContentSuppressingActivityProcessor : BaseProcessor<Activity
     }
 }
 
+/// <summary>
+/// Strips log bodies, formatted messages, exceptions, and non-allowlisted structured attributes
+/// from exported OpenTelemetry log records.
+/// </summary>
+public sealed class ContentSuppressingLogProcessor : BaseProcessor<LogRecord>
+{
+    private static readonly HashSet<string> AllowedAttributes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "outcome",
+        "operation",
+        "component",
+        "provider",
+        "status_code",
+        "http.request.method",
+        "http.response.status_code",
+        "error.type",
+        "exception.type"
+    };
+
+    public override void OnEnd(LogRecord data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+
+        var exceptionType = data.Exception?.GetType().Name;
+        data.Body = null;
+        data.FormattedMessage = null;
+        data.Exception = null;
+
+        List<KeyValuePair<string, object?>>? sanitized = null;
+        if (data.Attributes is not null)
+        {
+            foreach (var attribute in data.Attributes)
+            {
+                if (!IsAllowedAttribute(attribute.Key))
+                {
+                    continue;
+                }
+
+                var value = attribute.Value is string text
+                    ? ContentSuppressingActivityProcessor.StripQueryAndFragment(text)
+                    : attribute.Value;
+                sanitized ??= [];
+                sanitized.Add(new KeyValuePair<string, object?>(attribute.Key, value));
+            }
+        }
+
+        if (exceptionType is not null
+            && (sanitized is null || !sanitized.Any(pair => string.Equals(pair.Key, "exception.type", StringComparison.OrdinalIgnoreCase))))
+        {
+            sanitized ??= [];
+            sanitized.Add(new KeyValuePair<string, object?>("exception.type", exceptionType));
+        }
+
+        data.Attributes = sanitized;
+    }
+
+    public static bool IsAllowedAttribute(string key) =>
+        !string.IsNullOrWhiteSpace(key) && AllowedAttributes.Contains(key);
+}
+
 public static class ServiceDefaultsExtensions
 {
     public static TBuilder AddJamulaServiceDefaults<TBuilder>(
@@ -136,7 +199,10 @@ public static class ServiceDefaultsExtensions
 
         var options = new ServiceDefaultsOptions
         {
-            OtlpEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]
+            OtlpEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"],
+            OtlpTracesEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"],
+            OtlpMetricsEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"],
+            OtlpLogsEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"]
         };
         configure?.Invoke(options);
 
@@ -163,14 +229,39 @@ public static class ServiceDefaultsExtensions
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(options);
 
+        var commonEndpoint = ValidateOptionalOtlpEndpoint(
+            FirstNonEmpty(options.OtlpEndpoint, builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]),
+            "OTEL_EXPORTER_OTLP_ENDPOINT");
+        var tracesEndpoint = ResolveSignalEndpoint(
+            options.OtlpTracesEndpoint,
+            builder.Configuration["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"],
+            commonEndpoint,
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT");
+        var metricsEndpoint = ResolveSignalEndpoint(
+            options.OtlpMetricsEndpoint,
+            builder.Configuration["OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"],
+            commonEndpoint,
+            "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT");
+        var logsEndpoint = ResolveSignalEndpoint(
+            options.OtlpLogsEndpoint,
+            builder.Configuration["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"],
+            commonEndpoint,
+            "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT");
+
         builder.Logging.AddOpenTelemetry(logging =>
         {
-            // Keep prompt, document, and exception payloads out of exported telemetry logs.
+            // Keep prompt, document, query, and exception payloads out of exported telemetry logs.
             logging.IncludeFormattedMessage = false;
             logging.IncludeScopes = false;
+            logging.ParseStateValues = true;
+            logging.AddProcessor(new ContentSuppressingLogProcessor());
+            if (logsEndpoint is not null)
+            {
+                logging.AddOtlpExporter("logs", exporter => exporter.Endpoint = logsEndpoint);
+            }
         });
 
-        var otel = builder.Services.AddOpenTelemetry()
+        builder.Services.AddOpenTelemetry()
             .WithMetrics(metrics =>
             {
                 metrics
@@ -178,6 +269,10 @@ public static class ServiceDefaultsExtensions
                     .AddAspNetCoreInstrumentation()
                     .AddHttpClientInstrumentation()
                     .AddRuntimeInstrumentation();
+                if (metricsEndpoint is not null)
+                {
+                    metrics.AddOtlpExporter("metrics", exporter => exporter.Endpoint = metricsEndpoint);
+                }
             })
             .WithTracing(tracing =>
             {
@@ -195,21 +290,46 @@ public static class ServiceDefaultsExtensions
                     {
                         http.RecordException = false;
                     });
+                if (tracesEndpoint is not null)
+                {
+                    tracing.AddOtlpExporter("traces", exporter => exporter.Endpoint = tracesEndpoint);
+                }
             });
 
-        if (!string.IsNullOrWhiteSpace(options.OtlpEndpoint))
-        {
-            if (!Uri.TryCreate(options.OtlpEndpoint, UriKind.Absolute, out var endpoint)
-                || (endpoint.Scheme != Uri.UriSchemeHttps && !endpoint.IsLoopback))
-            {
-                throw new InvalidOperationException(
-                    "OTEL_EXPORTER_OTLP_ENDPOINT must be an absolute HTTPS URI or loopback URI.");
-            }
+        return builder;
+    }
 
-            otel.UseOtlpExporter();
+    private static string? FirstNonEmpty(string? primary, string? fallback) =>
+        !string.IsNullOrWhiteSpace(primary) ? primary : fallback;
+
+    private static Uri? ResolveSignalEndpoint(
+        string? configuredSignalEndpoint,
+        string? environmentSignalEndpoint,
+        Uri? commonEndpoint,
+        string settingName)
+    {
+        var signalEndpoint = ValidateOptionalOtlpEndpoint(
+            FirstNonEmpty(configuredSignalEndpoint, environmentSignalEndpoint),
+            settingName);
+        return signalEndpoint ?? commonEndpoint;
+    }
+
+    private static Uri? ValidateOptionalOtlpEndpoint(string? rawEndpoint, string settingName)
+    {
+        if (string.IsNullOrWhiteSpace(rawEndpoint))
+        {
+            return null;
         }
 
-        return builder;
+        if (!Uri.TryCreate(rawEndpoint, UriKind.Absolute, out var endpoint)
+            || (endpoint.Scheme != Uri.UriSchemeHttps
+                && !(endpoint.Scheme == Uri.UriSchemeHttp && endpoint.IsLoopback)))
+        {
+            throw new InvalidOperationException(
+                $"{settingName} must be an absolute HTTPS URI or HTTP loopback URI.");
+        }
+
+        return endpoint;
     }
 
     public static TBuilder AddDefaultHealthChecks<TBuilder>(this TBuilder builder)

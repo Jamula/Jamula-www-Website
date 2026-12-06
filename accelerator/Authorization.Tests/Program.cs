@@ -475,12 +475,76 @@ var tenantMismatchMem = await edgeAuthorizer.AuthorizeResourceAsync(liveCtx, "m3
 Check(!tenantMismatchMem.Allowed && tenantMismatchMem.Denial == ResourceAccessDenial.MembershipRevoked,
     "Tenant-mismatched live membership must deny.");
 
+// Context or membership expiring during the ACL store await must fail closed even for a fresh ACL.
+var aclStore = new TestResourceAclStore();
+var aclEdgeAuthorizer = new LiveResourceAuthorizer(store, aclStore, clock, TimeSpan.FromMinutes(15));
+
+store.Memberships = [Membership(until: now.AddMinutes(10), assignedRoles: [CustomerPolicies.Viewer])];
+aclStore.Entry = new ResourceAclEntry(
+    tenantId, "m365-graph", "doc-acl-race", "v1",
+    [userId], [CustomerPolicies.Viewer], false, liveCtx.ValidUntil, liveCtx.ValidUntil.AddHours(1));
+aclStore.OnGet = () => clock.Now = liveCtx.ValidUntil;
+var ctxExpiredDuringAcl = await aclEdgeAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-acl-race", "v1");
+Check(!ctxExpiredDuringAcl.Allowed && ctxExpiredDuringAcl.Denial == ResourceAccessDenial.ContextExpired,
+    "Context expiring during ACL lookup must fail closed with ContextExpired.");
+aclStore.OnGet = null;
+clock.Now = now;
+
+aclStore.Entry = new ResourceAclEntry(
+    tenantId, "m365-graph", "doc-acl-race", "v1",
+    [userId], [CustomerPolicies.Viewer], false, liveCtx.ValidFrom.AddSeconds(-5), now.AddHours(1));
+aclStore.OnGet = () => clock.Now = liveCtx.ValidFrom.AddTicks(-1);
+var ctxNotYetValidDuringAcl = await aclEdgeAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-acl-race", "v1");
+Check(!ctxNotYetValidDuringAcl.Allowed && ctxNotYetValidDuringAcl.Denial == ResourceAccessDenial.ContextExpired,
+    "Context becoming not-yet-valid during ACL lookup must fail closed with ContextExpired.");
+aclStore.OnGet = null;
+clock.Now = now;
+
+var shorterMembershipUntil = now.AddSeconds(10);
+store.Memberships = [Membership(from: now.AddSeconds(-5), until: shorterMembershipUntil, assignedRoles: [CustomerPolicies.Viewer])];
+aclStore.Entry = new ResourceAclEntry(
+    tenantId, "m365-graph", "doc-acl-race", "v1",
+    [userId], [CustomerPolicies.Viewer], false, shorterMembershipUntil, shorterMembershipUntil.AddHours(1));
+aclStore.OnGet = () => clock.Now = shorterMembershipUntil;
+var membershipExpiredDuringAcl = await aclEdgeAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-acl-race", "v1");
+Check(!membershipExpiredDuringAcl.Allowed && membershipExpiredDuringAcl.Denial == ResourceAccessDenial.MembershipRevoked,
+    "Membership expiring during ACL lookup must fail closed with MembershipRevoked.");
+aclStore.OnGet = null;
+clock.Now = now;
+
+aclStore.Entry = new ResourceAclEntry(
+    tenantId, "m365-graph", "doc-acl-race", "v1",
+    [userId], [CustomerPolicies.Viewer], false, now.AddSeconds(-10), now.AddHours(1));
+aclStore.OnGet = () => clock.Now = now.AddSeconds(-6);
+var membershipNotYetValidDuringAcl = await aclEdgeAuthorizer.AuthorizeResourceAsync(liveCtx, "m365-graph", "doc-acl-race", "v1");
+Check(!membershipNotYetValidDuringAcl.Allowed && membershipNotYetValidDuringAcl.Denial == ResourceAccessDenial.MembershipRevoked,
+    "Membership becoming not-yet-valid during ACL lookup must fail closed with MembershipRevoked.");
+aclStore.OnGet = null;
+clock.Now = now;
+
 Console.WriteLine("Customer identity, membership, resource ACL, and authorization tests passed.");
 
 internal sealed class TestClock(DateTimeOffset now) : TimeProvider
 {
     public DateTimeOffset Now { get; set; } = now;
     public override DateTimeOffset GetUtcNow() => Now;
+}
+
+internal sealed class TestResourceAclStore : IResourceAclStore
+{
+    public ResourceAclEntry? Entry { get; set; }
+    public Action? OnGet { get; set; }
+
+    public ValueTask<ResourceAclEntry?> GetAclAsync(
+        Guid tenantId,
+        string providerId,
+        string sourceId,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        OnGet?.Invoke();
+        return ValueTask.FromResult(Entry);
+    }
 }
 
 internal sealed class TestMembershipStore : ICustomerMembershipStore

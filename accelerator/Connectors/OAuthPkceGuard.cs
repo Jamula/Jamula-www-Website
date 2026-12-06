@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Security.Cryptography;
 using System.Text;
@@ -12,7 +13,8 @@ public sealed class OAuthProviderPolicy
         string issuer,
         string authorizationEndpoint,
         IEnumerable<string> allowedRedirectUris,
-        IEnumerable<string> allowedReadOnlyScopes)
+        IEnumerable<string> allowedReadOnlyScopes,
+        bool requireNonce = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
         ArgumentException.ThrowIfNullOrWhiteSpace(issuer);
@@ -46,6 +48,7 @@ public sealed class OAuthProviderPolicy
         AuthorizationEndpoint = authorizationEndpoint;
         AllowedRedirectUris = redirects;
         AllowedReadOnlyScopes = scopes;
+        RequireNonce = requireNonce;
     }
 
     public string ProviderId { get; }
@@ -53,6 +56,7 @@ public sealed class OAuthProviderPolicy
     public string AuthorizationEndpoint { get; }
     public IReadOnlySet<string> AllowedRedirectUris { get; }
     public IReadOnlySet<string> AllowedReadOnlyScopes { get; }
+    public bool RequireNonce { get; }
 
     internal static bool IsStrictHttpsUri(string value) =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri)
@@ -86,10 +90,74 @@ public sealed record ConnectorAuthorizationCallback(
     string Code,
     string CodeVerifier,
     string Issuer,
+    string RedirectUri);
+
+public sealed record OAuthTokenExchangeRequest(
+    OAuthProviderPolicy Policy,
+    string Code,
+    string CodeVerifier,
     string RedirectUri,
+    IReadOnlySet<string> RequestedScopes,
+    string ExpectedNonce);
+
+public sealed record OAuthTokenExchangeResult(
     string AccountId,
     IReadOnlyList<string> GrantedScopes,
-    DateTimeOffset AccessTokenExpiresAt);
+    DateTimeOffset AccessTokenExpiresAt,
+    string? Nonce = null);
+
+public interface IOAuthTokenExchanger
+{
+    ValueTask<OAuthTokenExchangeResult> ExchangeAuthorizationCodeAsync(
+        OAuthTokenExchangeRequest request,
+        CancellationToken cancellationToken = default);
+}
+
+public interface IPkceSessionStore
+{
+    void Store(PkceAuthorizationSession session);
+
+    bool TryConsume(
+        Guid tenantId,
+        Guid userId,
+        string providerId,
+        string state,
+        out PkceAuthorizationSession? session);
+}
+
+public sealed class InMemoryPkceSessionStore : IPkceSessionStore
+{
+    private readonly ConcurrentDictionary<string, PkceAuthorizationSession> _sessions = new(StringComparer.Ordinal);
+
+    public void Store(PkceAuthorizationSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var key = BuildKey(session.TenantId, session.UserId, session.ProviderId, session.State);
+        if (!_sessions.TryAdd(key, session))
+        {
+            throw new InvalidOperationException("PKCE authorization state has already been issued.");
+        }
+    }
+
+    public bool TryConsume(
+        Guid tenantId,
+        Guid userId,
+        string providerId,
+        string state,
+        out PkceAuthorizationSession? session)
+    {
+        if (string.IsNullOrWhiteSpace(providerId) || string.IsNullOrWhiteSpace(state))
+        {
+            session = null;
+            return false;
+        }
+
+        return _sessions.TryRemove(BuildKey(tenantId, userId, providerId, state), out session);
+    }
+
+    private static string BuildKey(Guid tenantId, Guid userId, string providerId, string state) =>
+        $"{tenantId:D}|{userId:D}|{providerId}|{state}";
+}
 
 public static class OAuthPkceGuard
 {
@@ -112,29 +180,10 @@ public static class OAuthPkceGuard
         return Base64UrlEncode(hash);
     }
 
-    public static bool IsValidCodeVerifier(string? verifier)
-    {
-        if (string.IsNullOrEmpty(verifier)
-            || verifier.Length < MinVerifierLength
-            || verifier.Length > MaxVerifierLength)
-        {
-            return false;
-        }
-
-        foreach (var ch in verifier)
-        {
-            var unreserved = (ch is >= 'A' and <= 'Z')
-                || (ch is >= 'a' and <= 'z')
-                || (ch is >= '0' and <= '9')
-                || ch is '-' or '.' or '_' or '~';
-            if (!unreserved)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    public static bool IsValidCodeVerifier(string? verifier) =>
+        !string.IsNullOrEmpty(verifier)
+        && verifier.Length is >= MinVerifierLength and <= MaxVerifierLength
+        && verifier.All(IsUnreservedChar);
 
     public static PkceAuthorizationSession ValidateAuthorizationStart(
         OAuthProviderPolicy policy,
@@ -198,7 +247,7 @@ public static class OAuthPkceGuard
             now.Add(SessionLifetime));
     }
 
-    public static ConnectorConnection ValidateCallback(
+    public static void ValidateCallbackRequest(
         OAuthProviderPolicy policy,
         PkceAuthorizationSession session,
         ConnectorAuthorizationCallback callback,
@@ -244,9 +293,9 @@ public static class OAuthPkceGuard
             throw new InvalidOperationException("OAuth state mismatch (login-CSRF defense).");
         }
 
-        if (string.IsNullOrWhiteSpace(callback.Code) || string.IsNullOrWhiteSpace(callback.AccountId))
+        if (string.IsNullOrWhiteSpace(callback.Code))
         {
-            throw new InvalidOperationException("Authorization code and provider account ID are required.");
+            throw new InvalidOperationException("Authorization code is required.");
         }
 
         if (!IsValidCodeVerifier(callback.CodeVerifier))
@@ -259,13 +308,46 @@ public static class OAuthPkceGuard
         {
             throw new InvalidOperationException("PKCE code_verifier does not match initiated code_challenge.");
         }
+    }
 
-        if (callback.GrantedScopes is null || callback.GrantedScopes.Count == 0)
+    public static ConnectorConnection ValidateTokenExchangeResult(
+        OAuthProviderPolicy policy,
+        PkceAuthorizationSession session,
+        OAuthTokenExchangeResult exchangeResult,
+        CustomerContext expectedContext,
+        TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(exchangeResult);
+        ArgumentNullException.ThrowIfNull(expectedContext);
+        ArgumentNullException.ThrowIfNull(clock);
+
+        var now = clock.GetUtcNow();
+        if (now < expectedContext.ValidFrom || now >= expectedContext.ValidUntil)
+        {
+            throw new InvalidOperationException("Customer context is expired.");
+        }
+
+        if (string.IsNullOrWhiteSpace(exchangeResult.AccountId))
+        {
+            throw new InvalidOperationException("Provider token exchange returned no account ID.");
+        }
+
+        if (policy.RequireNonce || exchangeResult.Nonce is not null)
+        {
+            if (!ConstantTimeEquals(exchangeResult.Nonce, session.Nonce))
+            {
+                throw new InvalidOperationException("Provider token exchange nonce mismatch.");
+            }
+        }
+
+        if (exchangeResult.GrantedScopes is null || exchangeResult.GrantedScopes.Count == 0)
         {
             throw new InvalidOperationException("Provider returned no granted scopes.");
         }
 
-        foreach (var scope in callback.GrantedScopes)
+        foreach (var scope in exchangeResult.GrantedScopes)
         {
             if (string.IsNullOrWhiteSpace(scope)
                 || !policy.AllowedReadOnlyScopes.Contains(scope)
@@ -275,7 +357,7 @@ public static class OAuthPkceGuard
             }
         }
 
-        if (callback.AccessTokenExpiresAt <= now)
+        if (exchangeResult.AccessTokenExpiresAt <= now)
         {
             throw new InvalidOperationException("Provider access token is already expired.");
         }
@@ -284,10 +366,65 @@ public static class OAuthPkceGuard
             expectedContext.TenantId,
             Guid.NewGuid().ToString("N"),
             policy.ProviderId,
-            callback.AccountId,
-            callback.GrantedScopes.ToFrozenSet(StringComparer.Ordinal),
-            callback.AccessTokenExpiresAt,
+            exchangeResult.AccountId,
+            exchangeResult.GrantedScopes.ToFrozenSet(StringComparer.Ordinal),
+            exchangeResult.AccessTokenExpiresAt,
             Revoked: false);
+    }
+
+    public static async ValueTask<ConnectorConnection> ExchangeAndCompleteAsync(
+        OAuthProviderPolicy policy,
+        IPkceSessionStore sessionStore,
+        IOAuthTokenExchanger tokenExchanger,
+        ConnectorAuthorizationCallback callback,
+        CustomerContext expectedContext,
+        TimeProvider clock,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(sessionStore);
+        ArgumentNullException.ThrowIfNull(tokenExchanger);
+        ArgumentNullException.ThrowIfNull(callback);
+        ArgumentNullException.ThrowIfNull(expectedContext);
+        ArgumentNullException.ThrowIfNull(clock);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var now = clock.GetUtcNow();
+        if (now < expectedContext.ValidFrom || now >= expectedContext.ValidUntil)
+        {
+            throw new InvalidOperationException("Customer context is expired.");
+        }
+
+        if (!sessionStore.TryConsume(
+                expectedContext.TenantId,
+                expectedContext.UserId,
+                policy.ProviderId,
+                callback.State,
+                out var session)
+            || session is null)
+        {
+            throw new InvalidOperationException("PKCE authorization session was not found or has already been consumed.");
+        }
+
+        ValidateCallbackRequest(policy, session, callback, expectedContext, clock);
+
+        var exchangeRequest = new OAuthTokenExchangeRequest(
+            policy,
+            callback.Code,
+            callback.CodeVerifier,
+            session.RedirectUri,
+            session.RequestedScopes,
+            session.Nonce);
+
+        var exchangeResult = await tokenExchanger
+            .ExchangeAuthorizationCodeAsync(exchangeRequest, cancellationToken)
+            .ConfigureAwait(false);
+        if (exchangeResult is null)
+        {
+            throw new InvalidOperationException("Provider token exchange returned no result.");
+        }
+
+        return ValidateTokenExchangeResult(policy, session, exchangeResult, expectedContext, clock);
     }
 
     private static bool IsStrongOpaqueToken(string? value) =>
@@ -295,27 +432,22 @@ public static class OAuthPkceGuard
         && value.Length >= MinEntropyTokenLength
         && !value.Any(char.IsWhiteSpace);
 
-    private static bool IsValidBase64UrlChallenge(string? challenge)
-    {
-        if (string.IsNullOrEmpty(challenge) || challenge.Length != 43)
-        {
-            return false;
-        }
+    private static bool IsUnreservedChar(char ch) =>
+        (ch is >= 'A' and <= 'Z')
+        || (ch is >= 'a' and <= 'z')
+        || (ch is >= '0' and <= '9')
+        || ch is '-' or '.' or '_' or '~';
 
-        foreach (var ch in challenge)
-        {
-            var allowed = (ch is >= 'A' and <= 'Z')
-                || (ch is >= 'a' and <= 'z')
-                || (ch is >= '0' and <= '9')
-                || ch is '-' or '_';
-            if (!allowed)
-            {
-                return false;
-            }
-        }
+    private static bool IsBase64UrlChar(char ch) =>
+        (ch is >= 'A' and <= 'Z')
+        || (ch is >= 'a' and <= 'z')
+        || (ch is >= '0' and <= '9')
+        || ch is '-' or '_';
 
-        return true;
-    }
+    private static bool IsValidBase64UrlChallenge(string? challenge) =>
+        !string.IsNullOrEmpty(challenge)
+        && challenge.Length == 43
+        && challenge.All(IsBase64UrlChar);
 
     private static string Base64UrlEncode(byte[] bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
