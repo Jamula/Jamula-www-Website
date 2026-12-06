@@ -221,6 +221,96 @@ export async function verifyProductionSite(env = process.env, options = {}) {
   append(env.GITHUB_STEP_SUMMARY, summary);
 }
 
+const VALID_OUTCOMES = new Set(["success", "failure", "skipped"]);
+const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const SHA_PATTERN = /^[0-9a-f]{40}$/;
+
+export function planDualSiteRecovery({
+  targetVersion,
+  targetSha,
+  previousVersion = null,
+  previousSha = null,
+  netOutcome,
+  comOutcome,
+  publishOutcome = "skipped",
+}) {
+  if (
+    !VERSION_PATTERN.test(targetVersion ?? "") ||
+    !SHA_PATTERN.test(targetSha ?? "")
+  ) {
+    throw new Error("Invalid target release identity for recovery planning.");
+  }
+  const hasPrevVersion = previousVersion !== null;
+  const hasPrevSha = previousSha !== null;
+  if (hasPrevVersion !== hasPrevSha) {
+    throw new Error(
+      "Previous release version and SHA must both be provided or both be null.",
+    );
+  }
+  if (
+    hasPrevVersion &&
+    (!VERSION_PATTERN.test(previousVersion) || !SHA_PATTERN.test(previousSha))
+  ) {
+    throw new Error("Invalid previous release identity for recovery planning.");
+  }
+  if (
+    !VALID_OUTCOMES.has(netOutcome) ||
+    !VALID_OUTCOMES.has(comOutcome) ||
+    !VALID_OUTCOMES.has(publishOutcome)
+  ) {
+    throw new Error("Invalid job outcome for dual-site recovery planning.");
+  }
+  const bothDeployed = netOutcome === "success" && comOutcome === "success";
+  if (publishOutcome === "success" && !bothDeployed) {
+    throw new Error(
+      "Release publication is prohibited when either production site did not succeed.",
+    );
+  }
+  const changeType = hasPrevVersion ? "fix" : "material";
+  if (bothDeployed && publishOutcome === "success") {
+    return {
+      status: "converged",
+      releasePublished: true,
+      failedApps: [],
+      recoveryAction: "none",
+      changeType: null,
+    };
+  }
+  if (bothDeployed) {
+    return {
+      status: "publish-interrupted",
+      releasePublished: false,
+      failedApps: [],
+      recoveryAction: "re-dispatch-exact-sha",
+      changeType,
+    };
+  }
+  const failedApps = [
+    ...(netOutcome !== "success" ? ["net"] : []),
+    ...(comOutcome !== "success" ? ["com"] : []),
+  ];
+  if (failedApps.length === 1) {
+    return {
+      status: "partial-drift",
+      releasePublished: false,
+      failedApps,
+      recoveryAction: hasPrevVersion
+        ? "re-dispatch-fix-or-revert"
+        : "retry-first-release-material",
+      changeType,
+    };
+  }
+  return {
+    status: "no-app-updated",
+    releasePublished: false,
+    failedApps,
+    recoveryAction: hasPrevVersion
+      ? "investigate-and-retry-or-retain-previous"
+      : "fix-preflight-and-retry-first-release",
+    changeType,
+  };
+}
+
 if (import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const action = process.argv[2];
   if (action === "verify") {

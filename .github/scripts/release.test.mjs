@@ -15,6 +15,7 @@ import {
   api,
   execute,
   verifyProductionSite,
+  planDualSiteRecovery,
   PRODUCTION_URLS,
 } from "./production-deployment.mjs";
 
@@ -1062,4 +1063,216 @@ test("publication fails before writing on stale identity, main or history", () =
       fs.rmSync(directory, { recursive: true, force: true });
     }
   }
+});
+
+test("dual-site recovery rehearsal covers partial failures, first-release recovery, interrupted publish, and rollback", () => {
+  // Converged first release
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      netOutcome: "success",
+      comOutcome: "success",
+      publishOutcome: "success",
+    }),
+    {
+      status: "converged",
+      releasePublished: true,
+      failedApps: [],
+      recoveryAction: "none",
+      changeType: null,
+    },
+  );
+
+  // Interrupted release after both apps succeeded, before tag/release publication (first release)
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      netOutcome: "success",
+      comOutcome: "success",
+      publishOutcome: "failure",
+    }),
+    {
+      status: "publish-interrupted",
+      releasePublished: false,
+      failedApps: [],
+      recoveryAction: "re-dispatch-exact-sha",
+      changeType: "material",
+    },
+  );
+
+  // Interrupted release after baseline exists uses fix reuse
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "success",
+      comOutcome: "success",
+      publishOutcome: "skipped",
+    }),
+    {
+      status: "publish-interrupted",
+      releasePublished: false,
+      failedApps: [],
+      recoveryAction: "re-dispatch-exact-sha",
+      changeType: "fix",
+    },
+  );
+
+  // First-release partial drift: net succeeds, com fails -> no tag/release, retry material re-selects 0.1.0
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      netOutcome: "success",
+      comOutcome: "failure",
+      publishOutcome: "skipped",
+    }),
+    {
+      status: "partial-drift",
+      releasePublished: false,
+      failedApps: ["com"],
+      recoveryAction: "retry-first-release-material",
+      changeType: "material",
+    },
+  );
+  // Confirm idempotent retry when no tag/release was created selects 0.1.0 again
+  assert.equal(selectRelease([], [], "material", sha).version, "0.1.0");
+
+  // First-release partial drift: net fails, com succeeds
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      netOutcome: "failure",
+      comOutcome: "success",
+      publishOutcome: "skipped",
+    }),
+    {
+      status: "partial-drift",
+      releasePublished: false,
+      failedApps: ["net"],
+      recoveryAction: "retry-first-release-material",
+      changeType: "material",
+    },
+  );
+
+  // Post-baseline partial drift: net succeeds, com fails -> re-dispatch fix or revert to last-known-good
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.1",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "success",
+      comOutcome: "failure",
+      publishOutcome: "skipped",
+    }),
+    {
+      status: "partial-drift",
+      releasePublished: false,
+      failedApps: ["com"],
+      recoveryAction: "re-dispatch-fix-or-revert",
+      changeType: "fix",
+    },
+  );
+  // Confirm post-baseline fix reuses previous published release version
+  assert.equal(
+    selectRelease([tag("0.1.0")], [release("0.1.0")], "fix", sha).version,
+    "0.1.0",
+  );
+
+  // Both apps failed before baseline vs. after baseline
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      netOutcome: "failure",
+      comOutcome: "failure",
+    }),
+    {
+      status: "no-app-updated",
+      releasePublished: false,
+      failedApps: ["net", "com"],
+      recoveryAction: "fix-preflight-and-retry-first-release",
+      changeType: "material",
+    },
+  );
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.1",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "failure",
+      comOutcome: "skipped",
+    }),
+    {
+      status: "no-app-updated",
+      releasePublished: false,
+      failedApps: ["net", "com"],
+      recoveryAction: "investigate-and-retry-or-retain-previous",
+      changeType: "fix",
+    },
+  );
+
+  // Guard invariants: never allow publish=success on partial deployment or invalid inputs
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        netOutcome: "success",
+        comOutcome: "failure",
+        publishOutcome: "success",
+      }),
+    /publication is prohibited/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "bad",
+        targetSha: sha,
+        netOutcome: "success",
+        comOutcome: "success",
+      }),
+    /Invalid target release identity/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        previousVersion: "0.1.0",
+        previousSha: null,
+        netOutcome: "success",
+        comOutcome: "success",
+      }),
+    /must both be provided or both be null/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        previousVersion: "bad",
+        previousSha: oldSha,
+        netOutcome: "success",
+        comOutcome: "success",
+      }),
+    /Invalid previous release identity/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        netOutcome: "cancelled",
+        comOutcome: "success",
+      }),
+    /Invalid job outcome/,
+  );
 });

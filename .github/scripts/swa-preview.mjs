@@ -209,6 +209,18 @@ export async function runPreviewGate({
   return selection;
 }
 
+export function formatManualCleanupSummary(prNumber, environment, reason) {
+  return [
+    "### Manual preview cleanup required",
+    `- PR: #${prNumber}`,
+    `- Preview environment: \`${environment}\` (\`https://ashy-beach-033c7d01e-${environment}.7.azurestaticapps.net\`)`,
+    `- Reason: ${reason}`,
+    "- Automatic `Azure/static-web-apps-deploy` `action: close` is intentionally blocked under `workflow_run` because Azure Static Web Apps rejects `workflow_run` close requests on named environments (`BadRequest: Request is missing the pull request id`).",
+    "- Production environments (`jamula.net` / `jamula.com`) were not modified.",
+    `- Operator cleanup: delete preview environment \`${environment}\` in Azure Portal (*Environments* tab) or run \`az staticwebapp environment delete --name <swa-net-app-name> --resource-group <resource-group> --environment-name ${environment}\` (see \`docs/operations/swa-preview-isolation-and-cleanup.md\`).`,
+  ].join("\n");
+}
+
 export async function runPreviewRecheck({
   github,
   context,
@@ -233,13 +245,20 @@ export async function runPreviewRecheck({
     pr.state === saved.pull_request.state;
   core.setOutput("deploy", current);
   if (current) {
-    core.setOutput(
-      "environment",
-      previewEnvironment(
-        { action, pr, sha: saved.pull_request.head.sha },
-        `${context.repo.owner}/${context.repo.repo}`,
-      ),
+    const environment = previewEnvironment(
+      { action, pr, sha: saved.pull_request.head.sha },
+      `${context.repo.owner}/${context.repo.repo}`,
     );
+    core.setOutput("environment", environment);
+    if (action === "close") {
+      const reason =
+        pr.state === "closed"
+          ? "Pull request is closed."
+          : "Deployable website changes were removed from the pull request.";
+      await core.summary
+        .addRaw(formatManualCleanupSummary(pr.number, environment, reason))
+        .write();
+    }
   } else {
     await core.summary
       .addRaw("Preview not changed: the PR changed after artifact selection.")
