@@ -904,9 +904,17 @@ test("recheck emits manual cleanup guidance for closed or non-site PRs and withh
   );
 
   // Explicit helper formatting contract.
-  const summary = formatManualCleanupSummary(202, "202", "Test reason.");
-  assert.match(summary, /#202/);
-  assert.match(summary, /ashy-beach-033c7d01e-202\.7\.azurestaticapps\.net/);
+  const summaryLines = formatManualCleanupSummary(
+    202,
+    "202",
+    "Test reason.",
+  ).split("\n");
+  assert.ok(summaryLines.includes("- PR: #202"));
+  assert.ok(
+    summaryLines.includes(
+      "- Preview environment: `202` (`https://ashy-beach-033c7d01e-202.7.azurestaticapps.net`)",
+    ),
+  );
 });
 
 test("last-minute PR recheck withholds deployment for every changed identity surface", async (t) => {
