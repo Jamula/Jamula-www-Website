@@ -222,6 +222,12 @@ export async function verifyProductionSite(env = process.env, options = {}) {
 }
 
 const VALID_OUTCOMES = new Set(["success", "failure", "skipped"]);
+const VALID_RELEASE_STATES = new Set([
+  "unknown",
+  "absent",
+  "orphan-tag",
+  "published",
+]);
 const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 
@@ -233,7 +239,7 @@ export function planDualSiteRecovery({
   netOutcome,
   comOutcome,
   publishOutcome = "skipped",
-  orphanedTag = false,
+  releaseState = "unknown",
 }) {
   if (
     !VERSION_PATTERN.test(targetVersion ?? "") ||
@@ -261,27 +267,31 @@ export function planDualSiteRecovery({
   ) {
     throw new Error("Invalid job outcome for dual-site recovery planning.");
   }
-  if (typeof orphanedTag !== "boolean") {
-    throw new Error(
-      "Invalid orphanedTag flag for dual-site recovery planning.",
-    );
+  if (!VALID_RELEASE_STATES.has(releaseState)) {
+    throw new Error("Invalid releaseState for dual-site recovery planning.");
   }
   const bothDeployed = netOutcome === "success" && comOutcome === "success";
-  if (publishOutcome === "success" && !bothDeployed) {
+  if (
+    (publishOutcome === "success" || releaseState === "published") &&
+    !bothDeployed
+  ) {
     throw new Error(
       "Release publication is prohibited when either production site did not succeed.",
     );
   }
-  if (orphanedTag && publishOutcome === "success") {
+  if (
+    publishOutcome === "success" &&
+    (releaseState === "orphan-tag" || releaseState === "absent")
+  ) {
     throw new Error(
-      "Orphaned tag conflict cannot coexist with a published release.",
+      "Observed release state contradicts a successful publish outcome.",
     );
   }
   const failedApps = [
     ...(netOutcome !== "success" ? ["net"] : []),
     ...(comOutcome !== "success" ? ["com"] : []),
   ];
-  if (orphanedTag) {
+  if (releaseState === "orphan-tag") {
     return {
       status: "orphan-tag-conflict",
       releasePublished: false,
@@ -305,6 +315,26 @@ export function planDualSiteRecovery({
   const changeType = isBaselineReuse ? "fix" : "material";
   const rollbackAction = hasPrevVersion ? "revert-main-and-dispatch-fix" : null;
   if (bothDeployed) {
+    if (releaseState === "published") {
+      return {
+        status: "published-with-post-check-failure",
+        releasePublished: true,
+        failedApps: [],
+        recoveryAction: "inspect-published-release-no-material-retry",
+        changeType: null,
+        rollbackAction,
+      };
+    }
+    if (releaseState === "unknown") {
+      return {
+        status: "publish-state-unknown",
+        releasePublished: null,
+        failedApps: [],
+        recoveryAction: "inspect-tags-and-releases-before-recovery",
+        changeType: null,
+        rollbackAction,
+      };
+    }
     return {
       status: "publish-interrupted",
       releasePublished: false,

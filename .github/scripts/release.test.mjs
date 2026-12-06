@@ -989,6 +989,11 @@ test("publication fails before writing on stale identity, main or history", () =
     ["stale main", { TEST_MAIN: oldSha }, [false, false]],
     ["changed history", { TEST_HISTORY: "1" }, [false, false]],
     ["release creation failure", { TEST_FAILURE: "1" }, [true, false]],
+    [
+      "main advanced after release creation",
+      { TEST_MAIN_AFTER_RELEASE: "1" },
+      [true, true],
+    ],
   ]) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "release-test-"));
     try {
@@ -1008,7 +1013,12 @@ test("publication fails before writing on stale identity, main or history", () =
         }
         gh() {
           case "$*" in
-            *git/ref/heads/main*) printf '%s\\n' "\${TEST_MAIN:-$DEPLOYMENT_SHA}" ;;
+            *git/ref/heads/main*)
+              if [[ -n "\${TEST_MAIN_AFTER_RELEASE:-}" && -f release-created ]]; then
+                printf '%s\\n' "$TEST_MAIN_HISTORY"
+              else
+                printf '%s\\n' "\${TEST_MAIN:-$DEPLOYMENT_SHA}"
+              fi ;;
             *tags?per_page=100*)
               if [[ -n "\${TEST_HISTORY:-}\${TEST_EXISTING:-}" ]]; then printf '[[{"name":"v0.1.0","commit":{"sha":"%s"}}]]' "$TEST_MAIN_HISTORY"; else printf '[[]]'; fi ;;
             *releases?per_page=100*)
@@ -1085,7 +1095,7 @@ test("dual-site recovery rehearsal covers partial failures, first-release recove
     },
   );
 
-  // Interrupted release after both apps succeeded, before tag/release publication (first release)
+  // Failed publish with uninspected tag/release state must not assume release is absent
   assert.deepEqual(
     planDualSiteRecovery({
       targetVersion: "0.1.0",
@@ -1093,6 +1103,49 @@ test("dual-site recovery rehearsal covers partial failures, first-release recove
       netOutcome: "success",
       comOutcome: "success",
       publishOutcome: "failure",
+    }),
+    {
+      status: "publish-state-unknown",
+      releasePublished: null,
+      failedApps: [],
+      recoveryAction: "inspect-tags-and-releases-before-recovery",
+      changeType: null,
+      rollbackAction: null,
+    },
+  );
+
+  // Failed publish after release was already created (e.g. final main check failed after gh release create)
+  // reports releasePublished: true and never recommends a material retry
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.1",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "success",
+      comOutcome: "success",
+      publishOutcome: "failure",
+      releaseState: "published",
+    }),
+    {
+      status: "published-with-post-check-failure",
+      releasePublished: true,
+      failedApps: [],
+      recoveryAction: "inspect-published-release-no-material-retry",
+      changeType: null,
+      rollbackAction: "revert-main-and-dispatch-fix",
+    },
+  );
+
+  // Interrupted release with confirmed absent tag/release (first release) retries as material
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      netOutcome: "success",
+      comOutcome: "success",
+      publishOutcome: "failure",
+      releaseState: "absent",
     }),
     {
       status: "publish-interrupted",
@@ -1114,6 +1167,7 @@ test("dual-site recovery rehearsal covers partial failures, first-release recove
       netOutcome: "success",
       comOutcome: "success",
       publishOutcome: "failure",
+      releaseState: "absent",
     }),
     {
       status: "publish-interrupted",
@@ -1135,6 +1189,7 @@ test("dual-site recovery rehearsal covers partial failures, first-release recove
       netOutcome: "success",
       comOutcome: "success",
       publishOutcome: "skipped",
+      releaseState: "absent",
     }),
     {
       status: "publish-interrupted",
@@ -1161,7 +1216,7 @@ test("dual-site recovery rehearsal covers partial failures, first-release recove
       netOutcome: "success",
       comOutcome: "success",
       publishOutcome: "failure",
-      orphanedTag: true,
+      releaseState: "orphan-tag",
     }),
     {
       status: "orphan-tag-conflict",
@@ -1181,7 +1236,7 @@ test("dual-site recovery rehearsal covers partial failures, first-release recove
       netOutcome: "success",
       comOutcome: "failure",
       publishOutcome: "skipped",
-      orphanedTag: true,
+      releaseState: "orphan-tag",
     }),
     {
       status: "orphan-tag-conflict",
@@ -1341,7 +1396,7 @@ test("dual-site recovery rehearsal covers partial failures, first-release recove
     },
   );
 
-  // Guard invariants: never allow publish=success on partial deployment, orphan conflicts, or invalid inputs
+  // Guard invariants: never allow publish=success on partial deployment, contradictory releaseState, or invalid inputs
   assert.throws(
     () =>
       planDualSiteRecovery({
@@ -1359,12 +1414,26 @@ test("dual-site recovery rehearsal covers partial failures, first-release recove
         targetVersion: "0.1.0",
         targetSha: sha,
         netOutcome: "success",
-        comOutcome: "success",
-        publishOutcome: "success",
-        orphanedTag: true,
+        comOutcome: "failure",
+        publishOutcome: "skipped",
+        releaseState: "published",
       }),
-    /cannot coexist with a published release/,
+    /publication is prohibited/,
   );
+  for (const contradictingState of ["orphan-tag", "absent"]) {
+    assert.throws(
+      () =>
+        planDualSiteRecovery({
+          targetVersion: "0.1.0",
+          targetSha: sha,
+          netOutcome: "success",
+          comOutcome: "success",
+          publishOutcome: "success",
+          releaseState: contradictingState,
+        }),
+      /contradicts a successful publish outcome/,
+    );
+  }
   assert.throws(
     () =>
       planDualSiteRecovery({
@@ -1372,9 +1441,9 @@ test("dual-site recovery rehearsal covers partial failures, first-release recove
         targetSha: sha,
         netOutcome: "success",
         comOutcome: "success",
-        orphanedTag: "yes",
+        releaseState: "draft",
       }),
-    /Invalid orphanedTag flag/,
+    /Invalid releaseState/,
   );
   assert.throws(
     () =>
