@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "manifestVersion": "2026-12-05.1",
+  "ownerApproval": {
+    "status": "approved",
+    "approver": "Cyrus Jamula",
+    "approvedDate": "2026-11-26",
+    "scope": "Approved baseline company metadata and published /tech/ notes on jamula.net; does not authorize unapproved claims, contact-address changes, or public MCP hosting."
+  },
+  "baseline": {
+    "id": "overview",
+    "name": "Jamula",
+    "operatorName": "Jamula, Inc.",
+    "founder": "Cyrus Jamula",
+    "title": "Jamula — AI Strategy, Custom Software & Cloud Consulting",
+    "pageTitle": "AI Strategy, Custom Software & Cloud Consulting",
+    "metaDescription": "Jamula works across AI strategy, custom software, and cloud consulting in a single engagement — so what we recommend is also what we build and run.",
+    "canonicalUrl": "https://jamula.net/",
+    "llmsIndexUrl": "https://jamula.net/llms.txt",
+    "llmsFullUrl": "https://jamula.net/llms-full.txt",
+    "inquiryEmail": "spam@jamula.net",
+    "publishedDate": "2026-11-02",
+    "summary": "Jamula, Inc. provides AI strategy, custom software, and cloud consulting in a single engagement.",
+    "overviewSummary": "Jamula, Inc. works across AI strategy, custom software, and cloud consulting in a single engagement.",
+    "body": "Organizations exploring AI often receive advice that stops before it reaches their systems. Jamula works across AI strategy, custom software, and cloud infrastructure in a single engagement, so what we recommend is also what we build and run. Founded by Cyrus Jamula. Direct inquiry: spam@jamula.net.",
+    "offeringLead": "Jamula works across AI strategy, custom software, and cloud consulting in a single engagement, so what we recommend is also what we build and run.",
+    "responsibleAiSummary": "Jamula starts by checking whether incomplete data, unclear objectives, or untested assumptions are the real problem. We do not claim AI is safe by default, and we do not claim any particular AI implementation is safe until we can evaluate it against something measurable.",
+    "disciplines": [
+      {
+        "name": "AI Strategy",
+        "highlights": [
+          "Evaluation of AI fit for a specific business problem",
+          "Identification of the right approach, tools, and level of investment",
+          "Honest characterization of limitations and conditions for success",
+          "A decision frame that survives scrutiny — internally and from customers"
+        ]
+      },
+      {
+        "name": "Custom Software",
+        "highlights": [
+          "Design and development of purpose-built applications and integrations",
+          "Architecture that separates your business logic from the platforms it runs on",
+          "Delivery with clear scope, a testable definition of done, and documented handoffs",
+          "Software built to be operated, maintained, and eventually replaced — not locked in"
+        ]
+      },
+      {
+        "name": "Cloud Consulting",
+        "highlights": [
+          "Infrastructure design and implementation for cloud-hosted software and AI workloads",
+          "Cost, reliability, and operations planning — including the assumptions behind each tradeoff",
+          "Documentation sufficient to run, audit, and transfer the infrastructure",
+          "A path that keeps your options open"
+        ]
+      }
+    ],
+    "corePages": [
+      {
+        "id": "home",
+        "title": "Home",
+        "canonicalUrl": "https://jamula.net/",
+        "summary": "Integrated AI strategy, custom software, and cloud consulting overview."
+      },
+      {
+        "id": "tech",
+        "title": "Technical notes",
+        "canonicalUrl": "https://jamula.net/tech/",
+        "summary": "Architecture and engineering notes from Jamula."
+      },
+      {
+        "id": "privacy",
+        "title": "Website analytics privacy",
+        "canonicalUrl": "https://jamula.net/privacy/",
+        "summary": "Optional consent-gated analytics notice and withdrawal controls."
+      },
+      {
+        "id": "llms-full",
+        "title": "Full text index",
+        "canonicalUrl": "https://jamula.net/llms-full.txt",
+        "summary": "Complete plain-text compilation of approved public pages and technical notes."
+      }
+    ]
+  },
+  "entries": [
+    {
+      "id": "evidence-gated-static-delivery",
+      "kind": "tech-note",
+      "sourcePath": "tech/evidence-gated-static-delivery.md",
+      "canonicalUrl": "https://jamula.net/tech/evidence-gated-static-delivery/",
+      "status": "published",
+      "publishedDate": "2026-11-26",
+      "sha256": "d163faacc6fb59aa166faaad1c6290926131bd5a285c55629cfdcb2b573fe1da",
+      "approval": {
+        "status": "approved",
+        "approver": "Cyrus Jamula",
+        "approvedDate": "2026-11-26",
+        "provenance": "PR #195 / M01.04 static Content Collection baseline"
+      }
+    }
+  ]
+}

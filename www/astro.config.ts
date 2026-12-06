@@ -1,15 +1,20 @@
 import { defineConfig } from "astro/config";
 import sitemap from "@astrojs/sitemap";
+import { loadApprovedPublicationManifest } from "./src/lib/publication-manifest.ts";
 
-const SITE_URL = "https://jamula.net";
+const manifest = loadApprovedPublicationManifest();
+const SITE_URL = manifest.baseline.canonicalUrl.replace(/\/$/, "");
 
 export default defineConfig({
   site: SITE_URL,
   output: "static",
   integrations: [
     sitemap({
-      // Exclude any Azure Static Web Apps system paths.
-      filter: (page) => !page.includes("/.auth/") && !page.includes("/api/"),
+      // Exclude Azure Static Web Apps system paths and any /tech/ route absent from the approved manifest.
+      filter: (page) =>
+        !page.includes("/.auth/") &&
+        !page.includes("/api/") &&
+        (!page.includes("/tech/") || manifest.allowedUrls.has(page)),
     }),
   ],
   build: {

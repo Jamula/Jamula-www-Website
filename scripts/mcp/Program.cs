@@ -24,11 +24,11 @@ public static class McpHost
         var writer = output ?? Console.Out;
         if (args.Length == 2 && args[0] == "--verify-corpus")
         {
-            var candidatePath = Directory.Exists(args[1])
+            var candidatePath = File.Exists(args[1]) || Directory.Exists(args[1])
                 ? args[1]
                 : Path.GetFullPath(Path.Join(Directory.GetCurrentDirectory(), "..", "..", args[1]));
             var corpus = PublicCorpus.LoadFromDirectory(candidatePath);
-            writer.WriteLine($"Verified {corpus.Entries.Count} public corpus entries ({corpus.ListTechNotes().Count} tech notes).");
+            writer.WriteLine($"Verified manifest {corpus.ManifestVersion}: {corpus.Entries.Count} public corpus entries ({corpus.ListTechNotes().Count} tech notes).");
             return 0;
         }
 
@@ -41,12 +41,12 @@ public static class McpHost
         }
         else if (args.Length != 0)
         {
-            Console.Error.WriteLine("Usage: dotnet run --project scripts/mcp/JamulaMcp.csproj [-- --port <0..65535> | --verify-corpus <tech-dir>]");
+            Console.Error.WriteLine("Usage: dotnet run --project scripts/mcp/JamulaMcp.csproj [-- --port <0..65535> | --verify-corpus <manifest-or-content-dir>]");
             return 2;
         }
 
-        var defaultCorpusDir = ResolveDefaultCorpusDirectory(Directory.GetCurrentDirectory());
-        await using var app = BuildLoopbackApp(defaultCorpusDir, port);
+        var defaultManifestPath = ResolveDefaultManifestPath(Directory.GetCurrentDirectory());
+        await using var app = BuildLoopbackApp(defaultManifestPath, port, McpGuardrailOptions.FromEnvironment());
         await app.StartAsync(CancellationToken.None);
         var boundAddress = app.Services.GetRequiredService<IServer>()
             .Features.Get<IServerAddressesFeature>()!.Addresses.Single().TrimEnd('/');
@@ -57,26 +57,34 @@ public static class McpHost
         return 0;
     }
 
-    public static string ResolveDefaultCorpusDirectory(string workingDirectory)
+    public static string ResolveDefaultManifestPath(string workingDirectory)
     {
-        var direct = Path.Join(workingDirectory, "www", "src", "content", "tech");
-        if (Directory.Exists(direct))
+        var direct = Path.Join(workingDirectory, "www", "src", "content", "publication-manifest.json");
+        if (File.Exists(direct))
         {
             return direct;
         }
 
-        return Path.GetFullPath(Path.Join(workingDirectory, "..", "..", "www", "src", "content", "tech"));
+        return Path.GetFullPath(Path.Join(workingDirectory, "..", "..", "www", "src", "content", "publication-manifest.json"));
     }
 
-    public static WebApplication BuildLoopbackApp(string techCorpusDirectory, int port = 0)
+    public static WebApplication BuildLoopbackApp(
+        string corpusOrManifestPath,
+        int port = 0,
+        McpGuardrailOptions? guardrailOptions = null,
+        TimeProvider? timeProvider = null)
     {
-        var corpus = PublicCorpus.LoadFromDirectory(techCorpusDirectory);
+        var corpus = PublicCorpus.LoadFromDirectory(corpusOrManifestPath);
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, port));
 
         builder.Services.AddSingleton(corpus);
         builder.Services.AddSingleton<McpTelemetry>();
+        builder.Services.AddSingleton(sp => new McpGuardrails(
+            guardrailOptions ?? new McpGuardrailOptions(),
+            timeProvider,
+            sp.GetRequiredService<McpTelemetry>()));
         builder.Services.AddSingleton<JamulaMcpTools>();
         builder.Services
             .AddMcpServer(options =>
@@ -91,6 +99,7 @@ public static class McpHost
             .WithTools<JamulaMcpTools>();
 
         var app = builder.Build();
+        var guardrails = app.Services.GetRequiredService<McpGuardrails>();
         app.Use(async (context, next) =>
         {
             context.Response.Headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'";
@@ -110,22 +119,69 @@ public static class McpHost
                 return;
             }
 
-            var protocolVersion = request.Headers["MCP-Protocol-Version"].ToString();
-            // ISO-dated legacy versions need inspection before the SDK selects legacy behavior.
-            if (HttpMethods.IsPost(request.Method) &&
-                request.Path.StartsWithSegments("/mcp") &&
-                request.HasJsonContentType() &&
-                string.CompareOrdinal(protocolVersion, FirstMetadataProtocolVersion) < 0)
+            if (request.Path.StartsWithSegments("/mcp"))
             {
-                await HandleLegacyMcpRequestAsync(context, next, protocolVersion);
+                try
+                {
+                    guardrails.EnsureHttpRequestAllowed("mcp_http");
+                }
+                catch (McpOperationDeniedException denied)
+                {
+                    if (denied.RetryAfterSeconds > 0)
+                    {
+                        context.Response.Headers["Retry-After"] =
+                            denied.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+                    }
+
+                    context.Response.StatusCode = denied.IsKillSwitch
+                        ? StatusCodes.Status503ServiceUnavailable
+                        : StatusCodes.Status429TooManyRequests;
+                    context.Response.ContentType = "application/json";
+                    var error = new JsonRpcError
+                    {
+                        Error = new JsonRpcErrorDetail
+                        {
+                            Code = denied.IsKillSwitch ? -32001 : -32029,
+                            Message = denied.Message
+                        }
+                    };
+                    await JsonSerializer.SerializeAsync(
+                        context.Response.Body,
+                        error,
+                        McpJsonUtilities.ProtocolOptions.GetTypeInfo<JsonRpcError>(),
+                        context.RequestAborted);
+                    return;
+                }
+
+                using var _ = guardrails.BeginHttpRequestScope();
+                var protocolVersion = request.Headers["MCP-Protocol-Version"].ToString();
+                // ISO-dated legacy versions need inspection before the SDK selects legacy behavior.
+                if (HttpMethods.IsPost(request.Method) &&
+                    request.HasJsonContentType() &&
+                    string.CompareOrdinal(protocolVersion, FirstMetadataProtocolVersion) < 0)
+                {
+                    await HandleLegacyMcpRequestAsync(context, next, protocolVersion);
+                    return;
+                }
+
+                await next();
                 return;
             }
 
             await next();
         });
 
-        app.MapGet("/health/ready", (PublicCorpus loaded) =>
-            Results.Json(new { status = "ready", entries = loaded.Entries.Count }));
+        app.MapGet("/health/ready", (PublicCorpus loaded, McpGuardrails activeGuardrails) =>
+            activeGuardrails.ServiceKillSwitch
+                ? Results.Json(
+                    new { status = "disabled", manifestVersion = loaded.ManifestVersion, entries = loaded.Entries.Count },
+                    statusCode: StatusCodes.Status503ServiceUnavailable)
+                : Results.Json(new
+                {
+                    status = "ready",
+                    manifestVersion = loaded.ManifestVersion,
+                    entries = loaded.Entries.Count
+                }));
         app.MapMcp("/mcp");
         return app;
     }

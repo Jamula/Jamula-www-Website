@@ -3,32 +3,53 @@
 A local Model Context Protocol (`MCP`) server and vendor-neutral
 `Microsoft.Extensions.AI` (`IChatClient`) seam targeting `.NET 11` (`net11.0`).
 
-## Scope and cost boundary
+## Scope, manifest boundary, and cost controls
 
 `JamulaMcp` binds strictly to `127.0.0.1`, rejects unexpected `Host`,
 `Origin`, and `Sec-Fetch-Site` headers with `403 Forbidden` before endpoint
-dispatch, and serves read-only, path-confined tools over
-Jamula's intended public corpus (`www/src/content/tech/*.md` plus baseline
-company overview) with content-suppressed `.NET 11` OpenTelemetry (`ActivitySource`
-and `Meter`) instrumentation. This is a local endpoint, not a publicly hosted
-service; public hosting and a hard zero-spend boundary have not been qualified.
-See the [current hosting assessment](../../docs/architecture/side-quests-feasibility.md).
+dispatch, and serves read-only, manifest-verified tools over Jamula's single
+owner-approved publication manifest (`www/src/content/publication-manifest.json`)
+with content-suppressed `.NET 11` OpenTelemetry (`ActivitySource` and `Meter`)
+instrumentation and per-window rate/quota kill switches. This is a local endpoint,
+not a publicly hosted service; public hosting and a hard zero-spend boundary
+have not been qualified. See the
+[current hosting assessment](../../docs/architecture/side-quests-feasibility.md)
+and the [MCP telemetry, quota, and transport runbook](../../docs/operations/mcp-telemetry-runbook.md).
 
-The server loads every Markdown file in the tech directory; it has no draft or
-owner-approval filter. Inclusion in the local corpus does not approve publication.
-Its registered tools are:
+`PublicCorpus` fails closed on missing or non-`approved` owner/entry approvals,
+normalized SHA-256 digest mismatches, missing files, frontmatter `draft: true`
+mismatches, symlinks/reparse points, and malformed manifests. Entries marked
+`draft` or `withdrawn`, as well as unlisted Markdown files in
+`www/src/content/tech/`, are excluded identically across Astro, `/llms.txt`,
+`/llms-full.txt`, sitemap, and MCP.
 
-- `get_jamula_overview` — baseline capabilities, canonical URLs, and inquiry path.
-- `list_tech_notes` — technical notes loaded from `www/src/content/tech/`.
+Its registered read-only tools are:
+
+- `get_jamula_overview` — approved baseline capabilities, canonical URLs, and
+  inquiry path loaded directly from `publication-manifest.json`.
+- `list_tech_notes` — approved published technical notes with canonical URLs,
+  dates, SHA-256 digests, and summaries.
 - `search_public_corpus` — deterministic ranked keyword search with bounded
   excerpts and canonical citation URLs.
+
+### Quotas and kill switches
+
+Operator controls are configured via environment variables (documented in
+`docs/operations/mcp-telemetry-runbook.md`):
+
+- `JAMULA_MCP_MAX_REQUESTS_PER_MINUTE` (default `120`) — returns HTTP `429` +
+  `Retry-After` + JSON-RPC `-32029` when exceeded.
+- `JAMULA_MCP_MAX_TOKENS_PER_WINDOW` (default `20000`) — caps optional
+  `GroundedAdvisor` model token usage without paid overflow.
+- `JAMULA_MCP_KILL_SWITCH=1` — halts `/mcp` and `/health/ready` with HTTP `503`.
+- `JAMULA_MCP_MODEL_KILL_SWITCH=1` — halts optional `GroundedAdvisor` model calls.
+- `JAMULA_MCP_DISABLED_TOOLS` — comma-separated tool names to disable individually.
 
 Modern MCP requests must include `MCP-Protocol-Version`; requests that identify
 themselves as modern without it, or carry mismatched version metadata, are
 rejected. Legacy and headerless requests remain supported, with a 1 MiB
 request-body limit. Duplicate keys directly in their `params` or `_meta`
-objects are rejected with a JSON-RPC invalid-request error. This local limit
-is not a general request, public traffic, or spend control.
+objects are rejected with a JSON-RPC invalid-request error.
 
 The registered tools make no model calls. An MCP client may bring its own model
 and incur inference charges; hosting, network, telemetry, and other infrastructure
@@ -37,7 +58,8 @@ may also incur costs. No total-cost or free-operation guarantee is implied.
 If server-side inference is later authorized (for example inside a client's
 own Azure tenant in `M05`), `GroundedAdvisor` demonstrates the separate vendor-neutral
 `Microsoft.Extensions.AI.IChatClient` pattern: ungrounded questions short-circuit
-without calling the model, and grounded responses record content-free
+without calling the model, kill switches/quotas/provider errors fail closed with
+explicit outcomes, and grounded responses record content-free
 `gen_ai.client.token.usage` counters without logging prompts or completions.
 `GroundedAdvisor` is not exposed as an MCP tool.
 
@@ -45,6 +67,6 @@ without calling the model, and grounded responses record content-free
 
 ```powershell
 dotnet run --project scripts\mcp\JamulaMcp.csproj --configuration Release -- --port 5180
-dotnet run --project scripts\mcp\JamulaMcp.csproj --configuration Release -- --verify-corpus www\src\content\tech
+dotnet run --project scripts\mcp\JamulaMcp.csproj --configuration Release -- --verify-corpus www\src\content\publication-manifest.json
 dotnet run --project scripts\mcp\tests\JamulaMcp.Tests.csproj --configuration Release
 ```

@@ -4,11 +4,14 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using JamulaMcp;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
 
 int passed = 0;
 
@@ -63,35 +66,301 @@ async Task ThrowsAsync<TException>(Func<Task> action, string expectedSubstring) 
 }
 
 var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", ".."));
-var realTechDir = Path.Combine(repoRoot, "www", "src", "content", "tech");
+var realContentDir = Path.Combine(repoRoot, "www", "src", "content");
+var realTechDir = Path.Combine(realContentDir, "tech");
+var realManifestPath = Path.Combine(realContentDir, "publication-manifest.json");
 
-Run("PublicCorpus_LoadsRealRepositoryTechNotesAndOverview", () =>
+string CreateManifestFixture(Action<string, string, JsonObject>? mutate = null)
 {
-    var corpus = PublicCorpus.LoadFromDirectory(realTechDir);
-    Check(corpus.Entries.Count >= 2, "expected baseline overview plus published tech notes");
-    var notes = corpus.ListTechNotes();
-    Check(notes.Any(n => n.Id == "evidence-gated-static-delivery"), "expected published architecture note");
-    var matches = corpus.Search("secretless preview CRC32 MCP", maxResults: 3);
-    Check(matches.Count >= 1 && matches[0].CanonicalUrl.StartsWith("https://jamula.net/", StringComparison.Ordinal), "expected canonical match");
+    var dir = Path.Combine(Path.GetTempPath(), "jamula-mcp-" + Guid.NewGuid().ToString("N"));
+    var techDir = Path.Combine(dir, "tech");
+    Directory.CreateDirectory(techDir);
+    File.Copy(
+        Path.Combine(realTechDir, "evidence-gated-static-delivery.md"),
+        Path.Combine(techDir, "evidence-gated-static-delivery.md"));
+    var manifestNode = JsonNode.Parse(File.ReadAllText(realManifestPath))!.AsObject();
+    mutate?.Invoke(dir, techDir, manifestNode);
+    File.WriteAllText(Path.Combine(dir, "publication-manifest.json"), manifestNode.ToJsonString());
+    return dir;
+}
+
+Run("PublicCorpus_LoadsRealRepositoryManifestAndMatchesLlmsOutputs", () =>
+{
+    var fromManifest = PublicCorpus.LoadFromManifest(realManifestPath);
+    var fromContentDir = PublicCorpus.LoadFromDirectory(realContentDir);
+    var fromTechDir = PublicCorpus.LoadFromDirectory(realTechDir);
+    var fromFileViaDirLoader = PublicCorpus.LoadFromDirectory(realManifestPath);
+
+    Check(fromManifest.ManifestVersion == fromContentDir.ManifestVersion &&
+          fromManifest.ManifestVersion == fromTechDir.ManifestVersion &&
+          fromManifest.ManifestVersion == fromFileViaDirLoader.ManifestVersion,
+        "manifest loaders must produce identical manifest version");
+    Check(fromManifest.OwnerApproval?.Status == "approved" && fromManifest.Baseline is not null,
+        "approved manifest must populate OwnerApproval and Baseline");
+    Check(fromManifest.Entries.Count >= 2, "expected baseline overview plus published tech notes");
+    var notes = fromManifest.ListTechNotes();
+    Check(notes.Any(n => n.Id == "evidence-gated-static-delivery" && n.Sha256 is not null && n.Approval?.Status == "approved"),
+        "expected published architecture note with digest and approval metadata");
+    var matches = fromManifest.Search("secretless preview CRC32 MCP", maxResults: 3);
+    Check(matches.Count >= 1 && matches[0].CanonicalUrl.StartsWith("https://jamula.net/", StringComparison.Ordinal),
+        "expected canonical match");
+
+    var llmsPath = Path.Combine(repoRoot, "www", "dist", "llms.txt");
+    var llmsFullPath = Path.Combine(repoRoot, "www", "dist", "llms-full.txt");
+    if (File.Exists(llmsPath) && File.Exists(llmsFullPath))
+    {
+        var llms = File.ReadAllText(llmsPath);
+        var llmsFull = File.ReadAllText(llmsFullPath);
+        Check(llms.Contains(fromManifest.Baseline!.InquiryEmail, StringComparison.Ordinal),
+            "llms.txt inquiry email must match MCP manifest baseline");
+        Check(llmsFull.Contains(fromManifest.Baseline.OperatorName, StringComparison.Ordinal),
+            "llms-full.txt operator must match MCP manifest baseline");
+        foreach (var note in notes)
+        {
+            Check(llms.Contains(note.CanonicalUrl, StringComparison.Ordinal) &&
+                  llmsFull.Contains($"URL: {note.CanonicalUrl}", StringComparison.Ordinal),
+                $"Astro llms outputs and MCP must include identical canonical URL for {note.Id}");
+        }
+    }
 });
 
-Run("PublicCorpus_RejectsInvalidDirectoriesMalformedFrontmatterAndUnsafeQueries", () =>
+Run("PublicCorpus_EnforcesManifestApprovalDigestsDraftExclusionAndFailClosedValidation", () =>
 {
     Throws<ArgumentNullException>(() => _ = new PublicCorpus(null!), "entries");
-    Throws<ArgumentException>(() => PublicCorpus.LoadFromDirectory(" "), "techDirectoryPath");
+    Throws<ArgumentException>(() => PublicCorpus.LoadFromDirectory(" "), "corpusOrManifestPath");
+    Throws<ArgumentException>(() => PublicCorpus.LoadFromManifest(" "), "manifestPath");
     Throws<DirectoryNotFoundException>(() => PublicCorpus.LoadFromDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))), "not found");
+    Throws<FileNotFoundException>(() => PublicCorpus.LoadFromManifest(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "manifest.json")), "not found");
 
-    var tempDir = Path.Combine(Path.GetTempPath(), "jamula-mcp-" + Guid.NewGuid().ToString("N"));
-    Directory.CreateDirectory(tempDir);
+    // Directory without publication-manifest.json fails closed
+    var bareDir = Path.Combine(Path.GetTempPath(), "jamula-mcp-bare-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(bareDir);
     try
     {
-        File.WriteAllText(Path.Combine(tempDir, "empty.md"), "");
-        Throws<InvalidDataException>(() => PublicCorpus.LoadFromDirectory(tempDir), "invalid byte length");
-        File.Delete(Path.Combine(tempDir, "empty.md"));
+        Throws<FileNotFoundException>(() => PublicCorpus.LoadFromDirectory(bareDir), "Approved publication manifest not found");
+    }
+    finally
+    {
+        Directory.Delete(bareDir, recursive: true);
+    }
+
+    // Multi-entry draft/withdrawn/unlisted exclusion, YAML block parsing, deterministic sorting, and withdrawal rebuild
+    var multiDir = CreateManifestFixture((_, techDir, manifest) =>
+    {
+        var longBody = string.Join(' ', Enumerable.Repeat("architecture", 80)) + " targetkeyword " + string.Join(' ', Enumerable.Repeat("verification", 80));
+        var longNote = $"---\n# YAML comment line\ntitle: 'Long''s Note'\ndescription: \"Desc\"\npublishedDate: '2026-11-26'\nsummary: >-\n  Detailed folded\n  summary text\n---\n{longBody}";
+        var literalNote = $"---\ntitle: \"Quoted \\\"Literal\\\" Note\"\ndescription: \"Desc\"\npublishedDate: 2026-11-26\nsummary: |-\n\tFirst line\n\tSecond line\n---\n{string.Join(' ', Enumerable.Repeat("bodyfiller", 60))}";
+        var draftNote = "---\ntitle: \"Unpublished Draft\"\ndescription: \"Draft\"\npublishedDate: \"2026-12-01\"\nsummary: \"Secret draft\"\ndraft: true\n---\nConfidential draft-canary-token.";
+        var strayNote = "---\ntitle: \"Unlisted Stray\"\ndescription: \"Stray\"\npublishedDate: \"2026-12-01\"\nsummary: \"Stray\"\n---\nConfidential stray-canary-token.";
+        File.WriteAllText(Path.Combine(techDir, "long-note.md"), longNote);
+        File.WriteAllText(Path.Combine(techDir, "literal-note.md"), literalNote);
+        File.WriteAllText(Path.Combine(techDir, "secret-draft.md"), draftNote);
+        File.WriteAllText(Path.Combine(techDir, "withdrawn-note.md"), longNote);
+        File.WriteAllText(Path.Combine(techDir, "unlisted-stray.md"), strayNote);
+
+        var entries = manifest["entries"]!.AsArray();
+        entries.Clear();
+        entries.Add(JsonNode.Parse($$"""
+        {
+          "id": "long-note",
+          "kind": "tech-note",
+          "sourcePath": "tech/long-note.md",
+          "canonicalUrl": "https://jamula.net/tech/long-note/",
+          "status": "published",
+          "publishedDate": "2026-11-26",
+          "sha256": "{{PublicCorpus.ComputeNormalizedSha256(longNote)}}",
+          "approval": { "status": "approved", "approver": "Cyrus Jamula", "approvedDate": "2026-11-26", "provenance": "Fixture" }
+        }
+        """));
+        entries.Add(JsonNode.Parse($$"""
+        {
+          "id": "literal-note",
+          "kind": "tech-note",
+          "sourcePath": "tech/literal-note.md",
+          "canonicalUrl": "https://jamula.net/tech/literal-note/",
+          "status": "published",
+          "publishedDate": "2026-11-26",
+          "sha256": "{{PublicCorpus.ComputeNormalizedSha256(literalNote)}}",
+          "approval": { "status": "approved", "approver": "Cyrus Jamula", "approvedDate": "2026-11-26", "provenance": "Fixture" }
+        }
+        """));
+        entries.Add(JsonNode.Parse($$"""
+        {
+          "id": "secret-draft",
+          "kind": "tech-note",
+          "sourcePath": "tech/secret-draft.md",
+          "canonicalUrl": "https://jamula.net/tech/secret-draft/",
+          "status": "draft",
+          "publishedDate": "2026-12-01",
+          "sha256": "{{PublicCorpus.ComputeNormalizedSha256(draftNote)}}",
+          "approval": { "status": "pending", "approver": "Cyrus Jamula", "approvedDate": "2026-12-01", "provenance": "Draft" }
+        }
+        """));
+        entries.Add(JsonNode.Parse($$"""
+        {
+          "id": "withdrawn-note",
+          "kind": "tech-note",
+          "sourcePath": "tech/withdrawn-note.md",
+          "canonicalUrl": "https://jamula.net/tech/withdrawn-note/",
+          "status": "withdrawn",
+          "publishedDate": "2026-11-26",
+          "sha256": "{{PublicCorpus.ComputeNormalizedSha256(longNote)}}",
+          "approval": { "status": "revoked", "approver": "Cyrus Jamula", "approvedDate": "2026-12-02", "provenance": "Withdrawn" }
+        }
+        """));
+    });
+    try
+    {
+        var valid = PublicCorpus.LoadFromDirectory(multiDir);
+        var notes = valid.ListTechNotes();
+        Check(notes.Count == 2 && notes[0].Id == "literal-note" && notes[1].Id == "long-note",
+            "same-date notes must sort deterministically by Id and exclude draft/withdrawn/unlisted files");
+        Check(valid.ExcludedEntryIds.SequenceEqual(["secret-draft", "withdrawn-note"]),
+            "excluded draft and withdrawn entry IDs must be tracked");
+        Check(valid.Search("draft-canary-token", 5).Count == 0 && valid.Search("stray-canary-token", 5).Count == 0,
+            "draft and unlisted files must be unreachable via search");
+        var parsedNote = notes.Single(n => n.Id == "long-note");
+        Check(parsedNote.Title == "Long's Note", "expected single-quoted title unescaping");
+        Check(parsedNote.Summary == "Detailed folded summary text", "expected folded YAML summary");
+        var literalNote = notes.Single(n => n.Id == "literal-note");
+        Check(literalNote.Title == "Quoted \"Literal\" Note", "expected double-quoted title unescaping");
+        Check(literalNote.Summary == "First line\nSecond line", "expected literal block YAML summary");
+        var titleOnlyMatch = valid.Search("Literal", 1);
+        Check(titleOnlyMatch.Count == 1 && titleOnlyMatch[0].Excerpt.EndsWith("...", StringComparison.Ordinal),
+            "expected fallback excerpt start when term matches title only");
+        var excerptMatch = valid.Search("targetkeyword", 1);
+        Check(excerptMatch.Count == 1 && excerptMatch[0].Excerpt.EndsWith("...", StringComparison.Ordinal),
+            "expected truncated excerpt");
+        Check(valid.Search("!", 1).Count == 0, "expected single-punctuation query to produce zero tokens");
+        Throws<ArgumentException>(() => valid.Search("  "), "non-empty");
+        Throws<ArgumentException>(() => valid.Search(new string('a', PublicCorpus.MaxQueryLength + 1)), "at most");
+        Throws<ArgumentOutOfRangeException>(() => valid.Search("jamula", 0), "between 1 and 10");
+        Throws<ArgumentOutOfRangeException>(() => valid.Search("jamula", 11), "between 1 and 10");
+
+        // Withdrawal + reload removes literal-note cleanly
+        var manifestFile = Path.Combine(multiDir, "publication-manifest.json");
+        var updated = JsonNode.Parse(File.ReadAllText(manifestFile))!.AsObject();
+        updated["entries"]![1]!["status"] = "withdrawn";
+        File.WriteAllText(manifestFile, updated.ToJsonString());
+        var reloaded = PublicCorpus.LoadFromManifest(manifestFile);
+        Check(reloaded.ListTechNotes().Select(n => n.Id).SequenceEqual(["long-note"]),
+            "withdrawing an entry must remove it on reload");
+    }
+    finally
+    {
+        Directory.Delete(multiDir, recursive: true);
+    }
+
+    // Fail-closed matrix for invalid manifest, digest mismatch, missing file, draft mismatch, bad YAML, and schema violations
+    var invalidCases = new (string Name, Action<string, string, JsonObject> Mutate, Type ExceptionType, string Message)[]
+    {
+        ("altered file digest mismatch", (_, techDir, _) => File.AppendAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), "\nTampered"), typeof(InvalidDataException), "SHA-256 digest"),
+        ("removed published file", (_, techDir, _) => File.Delete(Path.Combine(techDir, "evidence-gated-static-delivery.md")), typeof(FileNotFoundException), "missing"),
+        ("removed tech dir", (_, techDir, _) => Directory.Delete(techDir, recursive: true), typeof(FileNotFoundException), "tech directory not found"),
+        ("missing owner approval", (_, _, m) => m["ownerApproval"]!["status"] = "pending", typeof(InvalidDataException), "owner approval"),
+        ("published without approval", (_, _, m) => m["entries"]![0]!["approval"]!["status"] = "pending", typeof(InvalidDataException), "without explicit approval"),
+        ("frontmatter draft true", (_, techDir, m) =>
+        {
+            var raw = "---\ntitle: \"D\"\ndescription: \"D\"\npublishedDate: \"2026-11-26\"\nsummary: \"S\"\ndraft: true\n---\nBody";
+            File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), raw);
+            m["entries"]![0]!["sha256"] = PublicCorpus.ComputeNormalizedSha256(raw);
+        }, typeof(InvalidDataException), "flagged draft"),
+        ("frontmatter date mismatch", (_, techDir, m) =>
+        {
+            var raw = "---\ntitle: \"D\"\ndescription: \"D\"\npublishedDate: \"2026-11-25\"\nsummary: \"S\"\n---\nBody";
+            File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), raw);
+            m["entries"]![0]!["sha256"] = PublicCorpus.ComputeNormalizedSha256(raw);
+        }, typeof(InvalidDataException), "publishedDate mismatches"),
+        ("missing frontmatter", (_, techDir, m) =>
+        {
+            var raw = "plain markdown";
+            File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), raw);
+            m["entries"]![0]!["sha256"] = PublicCorpus.ComputeNormalizedSha256(raw);
+        }, typeof(InvalidDataException), "missing YAML frontmatter"),
+        ("unterminated frontmatter", (_, techDir, m) =>
+        {
+            var raw = "---\ntitle: \"T\"\nBody";
+            File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), raw);
+            m["entries"]![0]!["sha256"] = PublicCorpus.ComputeNormalizedSha256(raw);
+        }, typeof(InvalidDataException), "unterminated"),
+        ("malformed frontmatter line", (_, techDir, m) =>
+        {
+            var raw = "---\nmalformed-line\n---\nBody";
+            File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), raw);
+            m["entries"]![0]!["sha256"] = PublicCorpus.ComputeNormalizedSha256(raw);
+        }, typeof(InvalidDataException), "malformed frontmatter"),
+        ("missing metadata", (_, techDir, m) =>
+        {
+            var raw = "---\ntitle: \"Only title\"\n---\nBody";
+            File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), raw);
+            m["entries"]![0]!["sha256"] = PublicCorpus.ComputeNormalizedSha256(raw);
+        }, typeof(InvalidDataException), "missing required metadata"),
+        ("oversized entry file", (_, techDir, _) => File.WriteAllBytes(Path.Combine(techDir, "evidence-gated-static-delivery.md"), new byte[PublicCorpus.MaxFileBytes + 1]), typeof(InvalidDataException), "invalid byte length"),
+        ("empty entry file", (_, techDir, _) => File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), ""), typeof(InvalidDataException), "invalid byte length"),
+        ("bad schemaVersion", (_, _, m) => m["schemaVersion"] = 2, typeof(InvalidDataException), "schemaVersion"),
+        ("bad baseline canonicalUrl", (_, _, m) => m["baseline"]!["canonicalUrl"] = "https://jamula.net/sub/", typeof(InvalidDataException), "canonicalUrl must equal"),
+        ("non-canonical url", (_, _, m) => m["baseline"]!["llmsIndexUrl"] = "https://evil.example/llms.txt", typeof(InvalidDataException), "canonical origin"),
+        ("empty disciplines", (_, _, m) => m["baseline"]!["disciplines"] = new JsonArray(), typeof(InvalidDataException), "disciplines must be"),
+        ("empty discipline highlights", (_, _, m) => m["baseline"]!["disciplines"]![0]!["highlights"] = new JsonArray(), typeof(InvalidDataException), "highlights must be"),
+        ("blank discipline highlight", (_, _, m) => m["baseline"]!["disciplines"]![0]!["highlights"]![0] = " ", typeof(InvalidDataException), "highlights must contain"),
+        ("empty corePages", (_, _, m) => m["baseline"]!["corePages"] = new JsonArray(), typeof(InvalidDataException), "corePages must be"),
+        ("non-array entries", (_, _, m) => m["entries"] = new JsonObject(), typeof(InvalidDataException), "entries must be"),
+        ("unsafe slug", (_, _, m) => m["entries"]![0]!["id"] = "BAD_SLUG", typeof(InvalidDataException), "unsafe, reserved, or duplicate"),
+        ("unsupported kind", (_, _, m) => m["entries"]![0]!["kind"] = "page", typeof(InvalidDataException), "unsupported kind"),
+        ("bad sourcePath", (_, _, m) => m["entries"]![0]!["sourcePath"] = "../escape.md", typeof(InvalidDataException), "sourcePath must equal"),
+        ("bad entry canonicalUrl", (_, _, m) => m["entries"]![0]!["canonicalUrl"] = "https://jamula.net/tech/other/", typeof(InvalidDataException), "canonicalUrl must equal"),
+        ("bad sha256", (_, _, m) => m["entries"]![0]!["sha256"] = "short", typeof(InvalidDataException), "64 lowercase hex"),
+        ("bad status", (_, _, m) => m["entries"]![0]!["status"] = "archived", typeof(InvalidDataException), "unsupported publication status"),
+        ("bad approval status", (_, _, m) => m["entries"]![0]!["approval"]!["status"] = "assumed", typeof(InvalidDataException), "unsupported approval status"),
+        ("bad iso date", (_, _, m) => m["entries"]![0]!["publishedDate"] = "2026/11/26", typeof(InvalidDataException), "YYYY-MM-DD"),
+        ("non-object baseline", (_, _, m) => m["baseline"] = new JsonArray(), typeof(InvalidDataException), "must be a JSON object"),
+        ("missing string", (_, _, m) => m["manifestVersion"] = "  ", typeof(InvalidDataException), "non-empty string"),
+        ("non-object entry", (_, _, m) => m["entries"]![0] = "bad", typeof(InvalidDataException), "must be a JSON object")
+    };
+
+    foreach (var (name, mutate, exType, expectedMsg) in invalidCases)
+    {
+        var dir = CreateManifestFixture(mutate);
+        try
+        {
+            var manifestFile = Path.Combine(dir, "publication-manifest.json");
+            Exception? caught = null;
+            try
+            {
+                PublicCorpus.LoadFromManifest(manifestFile);
+            }
+            catch (Exception ex)
+            {
+                caught = ex;
+            }
+
+            Check(caught is not null && caught.GetType() == exType &&
+                  caught.Message.Contains(expectedMsg, StringComparison.OrdinalIgnoreCase),
+                $"expected {exType.Name} containing '{expectedMsg}' for case '{name}', got {caught?.GetType().Name}: {caught?.Message}");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    // Malformed JSON, empty manifest, non-object root, and symlink/junction rejection
+    var rawBadDir = Path.Combine(Path.GetTempPath(), "jamula-mcp-badjson-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(rawBadDir);
+    try
+    {
+        var emptyManifest = Path.Combine(rawBadDir, "empty.json");
+        File.WriteAllText(emptyManifest, "");
+        Throws<InvalidDataException>(() => PublicCorpus.LoadFromManifest(emptyManifest), "invalid byte length");
+
+        var malformedManifest = Path.Combine(rawBadDir, "bad.json");
+        File.WriteAllText(malformedManifest, "{broken");
+        Throws<InvalidDataException>(() => PublicCorpus.LoadFromManifest(malformedManifest), "malformed JSON");
 
         var linkTarget = Path.Combine(Path.GetTempPath(), "jamula-mcp-target-" + Guid.NewGuid().ToString("N"));
         var linkDir = Path.Combine(Path.GetTempPath(), "jamula-mcp-link-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(linkTarget);
+        File.Copy(realManifestPath, Path.Combine(linkTarget, "publication-manifest.json"));
         try
         {
             if (OperatingSystem.IsWindows())
@@ -113,6 +382,7 @@ Run("PublicCorpus_RejectsInvalidDirectoriesMalformedFrontmatterAndUnsafeQueries"
             if (Directory.Exists(linkDir))
             {
                 Throws<InvalidDataException>(() => PublicCorpus.LoadFromDirectory(linkDir), "symlink or reparse point");
+                Throws<InvalidDataException>(() => PublicCorpus.LoadFromManifest(Path.Combine(linkDir, "publication-manifest.json")), "symlink or reparse point");
             }
         }
         finally
@@ -120,60 +390,10 @@ Run("PublicCorpus_RejectsInvalidDirectoriesMalformedFrontmatterAndUnsafeQueries"
             if (Directory.Exists(linkDir)) Directory.Delete(linkDir);
             Directory.Delete(linkTarget, recursive: true);
         }
-        File.WriteAllText(Path.Combine(tempDir, "BAD_SLUG.md"), "---\ntitle: \"Bad\"\npublishedDate: \"2026-11-26\"\nsummary: \"Sum\"\n---\nBody");
-        Throws<InvalidDataException>(() => PublicCorpus.LoadFromDirectory(tempDir), "unsafe slug");
-        File.Delete(Path.Combine(tempDir, "BAD_SLUG.md"));
-
-        File.WriteAllText(Path.Combine(tempDir, "no-frontmatter.md"), "plain markdown");
-        Throws<InvalidDataException>(() => PublicCorpus.LoadFromDirectory(tempDir), "missing YAML frontmatter");
-        File.Delete(Path.Combine(tempDir, "no-frontmatter.md"));
-
-        File.WriteAllText(Path.Combine(tempDir, "unclosed.md"), "---\ntitle: \"Test\"\nBody");
-        Throws<InvalidDataException>(() => PublicCorpus.LoadFromDirectory(tempDir), "unterminated");
-        File.Delete(Path.Combine(tempDir, "unclosed.md"));
-
-        File.WriteAllText(Path.Combine(tempDir, "bad-line.md"), "---\nmalformed-line\n---\nBody");
-        Throws<InvalidDataException>(() => PublicCorpus.LoadFromDirectory(tempDir), "malformed frontmatter");
-        File.Delete(Path.Combine(tempDir, "bad-line.md"));
-
-        File.WriteAllText(Path.Combine(tempDir, "missing-fields.md"), "---\ntitle: \"Only title\"\n---\nBody");
-        Throws<InvalidDataException>(() => PublicCorpus.LoadFromDirectory(tempDir), "missing required metadata");
-        File.Delete(Path.Combine(tempDir, "missing-fields.md"));
-
-        File.WriteAllBytes(Path.Combine(tempDir, "oversized.md"), new byte[PublicCorpus.MaxFileBytes + 1]);
-        Throws<InvalidDataException>(() => PublicCorpus.LoadFromDirectory(tempDir), "invalid byte length");
-        File.Delete(Path.Combine(tempDir, "oversized.md"));
-
-        var longBody = string.Join(' ', Enumerable.Repeat("architecture", 80)) + " targetkeyword " + string.Join(' ', Enumerable.Repeat("verification", 80));
-        File.WriteAllText(
-            Path.Combine(tempDir, "long-note.md"),
-            $"---\n# YAML comment line\ntitle: 'Long''s Note'\npublishedDate: '2026-11-26'\nsummary: >-\n  Detailed folded\n  summary text\n---\n{longBody}");
-        File.WriteAllText(
-            Path.Combine(tempDir, "literal-note.md"),
-            $"---\ntitle: \"Quoted \\\"Literal\\\" Note\"\npublishedDate: 2026-11-26\nsummary: |-\n\tFirst line\n\tSecond line\n---\n{string.Join(' ', Enumerable.Repeat("bodyfiller", 60))}");
-        var valid = PublicCorpus.LoadFromDirectory(tempDir);
-        var notes = valid.ListTechNotes();
-        Check(notes[0].Id == "literal-note" && notes[1].Id == "long-note", "same-date notes must sort deterministically by Id");
-        var parsedNote = notes.Single(n => n.Id == "long-note");
-        Check(parsedNote.Title == "Long's Note", "expected single-quoted title unescaping");
-        Check(parsedNote.PublishedDate == "2026-11-26", "expected single-quoted date");
-        Check(parsedNote.Summary == "Detailed folded summary text", "expected folded YAML summary");
-        var literalNote = notes.Single(n => n.Id == "literal-note");
-        Check(literalNote.Title == "Quoted \"Literal\" Note", "expected double-quoted title unescaping");
-        Check(literalNote.Summary == "First line\nSecond line", "expected literal block YAML summary");
-        var titleOnlyMatch = valid.Search("Literal", 1);
-        Check(titleOnlyMatch.Count == 1 && titleOnlyMatch[0].Excerpt.EndsWith("...", StringComparison.Ordinal), "expected fallback excerpt start when term matches title only");
-        var excerptMatch = valid.Search("targetkeyword", 1);
-        Check(excerptMatch.Count == 1 && excerptMatch[0].Excerpt.EndsWith("...", StringComparison.Ordinal), "expected truncated excerpt");
-        Check(valid.Search("!", 1).Count == 0, "expected single-punctuation query to produce zero tokens");
-        Throws<ArgumentException>(() => valid.Search("  "), "non-empty");
-        Throws<ArgumentException>(() => valid.Search(new string('a', PublicCorpus.MaxQueryLength + 1)), "at most");
-        Throws<ArgumentOutOfRangeException>(() => valid.Search("jamula", 0), "between 1 and 10");
-        Throws<ArgumentOutOfRangeException>(() => valid.Search("jamula", 11), "between 1 and 10");
     }
     finally
     {
-        Directory.Delete(tempDir, recursive: true);
+        Directory.Delete(rawBadDir, recursive: true);
     }
 });
 
@@ -311,8 +531,8 @@ await RunAsync("McpHost_ServesReadyEndpointSecurityHeadersAndStreamableHttpMcpTo
     {
         Check(await McpHost.RunMainAsync(["--port", "0"], silentStartCts.Token, TextWriter.Null, onStarted: null) == 0, "RunMainAsync without onStarted callback must exit 0 on cancellation");
     }
-    Check(Directory.Exists(McpHost.ResolveDefaultCorpusDirectory(repoRoot)), "ResolveDefaultCorpusDirectory from repo root");
-    Check(Directory.Exists(McpHost.ResolveDefaultCorpusDirectory(Path.Join(repoRoot, "scripts", "mcp"))), "ResolveDefaultCorpusDirectory from project dir");
+    Check(File.Exists(McpHost.ResolveDefaultManifestPath(repoRoot)), "ResolveDefaultManifestPath from repo root");
+    Check(File.Exists(McpHost.ResolveDefaultManifestPath(Path.Join(repoRoot, "scripts", "mcp"))), "ResolveDefaultManifestPath from project dir");
 
     using var startupLog = new StringWriter();
     using var cts = new CancellationTokenSource();
@@ -902,8 +1122,385 @@ await RunAsync("McpHost_RejectsUntrustedHostOriginAndFetchSiteBeforeDispatch", a
     }
 });
 
+await RunAsync("McpGuardrails_EnforcesRateLimitsTokenQuotasKillSwitchesAndProviderFailures", async () =>
+{
+    var envValues = new Dictionary<string, string?>
+    {
+        ["JAMULA_MCP_MAX_REQUESTS_PER_MINUTE"] = "25",
+        ["JAMULA_MCP_MAX_TOKENS_PER_WINDOW"] = "1500",
+        ["JAMULA_MCP_KILL_SWITCH"] = "1",
+        ["JAMULA_MCP_MODEL_KILL_SWITCH"] = "true",
+        ["JAMULA_MCP_DISABLED_TOOLS"] = "search_public_corpus, list_tech_notes"
+    };
+    var parsedEnv = McpGuardrailOptions.FromEnvironment(key => envValues.GetValueOrDefault(key));
+    Check(parsedEnv.MaxRequestsPerWindow == 25 &&
+          parsedEnv.MaxTokensPerWindow == 1500 &&
+          parsedEnv.ServiceKillSwitch &&
+          parsedEnv.ModelKillSwitch &&
+          parsedEnv.DisabledTools!.Contains("search_public_corpus") &&
+          parsedEnv.DisabledTools.Contains("list_tech_notes"),
+        "FromEnvironment must parse positive limits, kill switches, and disabled tools");
+
+    var fallbackEnv = McpGuardrailOptions.FromEnvironment(key => key switch
+    {
+        "JAMULA_MCP_MAX_REQUESTS_PER_MINUTE" => "0",
+        "JAMULA_MCP_MAX_TOKENS_PER_WINDOW" => "-5",
+        "JAMULA_MCP_KILL_SWITCH" => "0",
+        "JAMULA_MCP_MODEL_KILL_SWITCH" => "false",
+        _ => null
+    });
+    Check(fallbackEnv.MaxRequestsPerWindow == 120 && fallbackEnv.MaxTokensPerWindow == 20_000 &&
+          !fallbackEnv.ServiceKillSwitch && !fallbackEnv.ModelKillSwitch && fallbackEnv.DisabledTools is null,
+        "FromEnvironment must fall back cleanly on invalid or absent values");
+
+    Throws<ArgumentOutOfRangeException>(() => _ = new McpGuardrails(new McpGuardrailOptions(MaxRequestsPerWindow: 0)), "MaxRequestsPerWindow");
+    Throws<ArgumentOutOfRangeException>(() => _ = new McpGuardrails(new McpGuardrailOptions(MaxTokensPerWindow: 0)), "MaxTokensPerWindow");
+    Throws<ArgumentOutOfRangeException>(() => _ = new McpGuardrails(new McpGuardrailOptions(WindowDuration: TimeSpan.Zero)), "WindowDuration");
+
+    var counters = new List<(string Instrument, long Value, KeyValuePair<string, object?>[] Tags)>();
+    using var meterListener = new MeterListener
+    {
+        InstrumentPublished = (instrument, listener) =>
+        {
+            if (instrument.Meter.Name == McpTelemetry.InstrumentationName)
+            {
+                listener.EnableMeasurementEvents(instrument);
+            }
+        }
+    };
+    meterListener.SetMeasurementEventCallback<long>((instrument, measurement, tags, _) =>
+        counters.Add((instrument.Name, measurement, tags.ToArray())));
+    meterListener.Start();
+
+    var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-05T12:00:00Z"));
+    using var telemetry = new McpTelemetry();
+    var corpus = PublicCorpus.LoadFromManifest(realManifestPath);
+    var guardrails = new McpGuardrails(
+        new McpGuardrailOptions(MaxRequestsPerWindow: 2, WindowDuration: TimeSpan.FromSeconds(30), MaxTokensPerWindow: 50),
+        clock,
+        telemetry);
+    var tools = new JamulaMcpTools(corpus, telemetry, guardrails);
+
+    // Per-window direct rate limit + recovery on window advance
+    Check(tools.GetJamulaOverview().Contains("spam@jamula.net", StringComparison.Ordinal), "1st call allowed");
+    Check(tools.ListTechNotes().Contains("evidence-gated-static-delivery", StringComparison.Ordinal), "2nd call allowed");
+    Throws<McpOperationDeniedException>(() => tools.SearchPublicCorpus("jamula", 2), "Rate limit exceeded");
+    clock.Advance(TimeSpan.FromSeconds(31));
+    Check(tools.SearchPublicCorpus("jamula", 2).Contains("matchCount", StringComparison.Ordinal), "call recovers after window advance");
+
+    // Per-tool kill switch
+    guardrails.SetToolDisabled("search_public_corpus", true);
+    Throws<McpOperationDeniedException>(() => tools.SearchPublicCorpus("jamula", 2), "disabled by operator policy");
+    guardrails.SetToolDisabled("search_public_corpus", false);
+
+    // Service kill switch on tools
+    guardrails.SetServiceKillSwitch(true);
+    Check(guardrails.ServiceKillSwitch, "ServiceKillSwitch getter reflects enabled state");
+    Throws<McpOperationDeniedException>(() => tools.GetJamulaOverview(), "operator kill switch");
+    guardrails.SetServiceKillSwitch(false);
+
+    // GroundedAdvisor: kill switches, token quota exhaustion, rate limit, and provider failures
+    var advisorGuardrails = new McpGuardrails(
+        new McpGuardrailOptions(MaxRequestsPerWindow: 5, WindowDuration: TimeSpan.FromSeconds(30), MaxTokensPerWindow: 50),
+        clock,
+        telemetry);
+    var countingClient = new FakeChatClient("Grounded reply.", 30, 25);
+    var advisor = new GroundedAdvisor(corpus, countingClient, telemetry, advisorGuardrails);
+
+    advisorGuardrails.SetServiceKillSwitch(true);
+    var serviceOff = await advisor.AskAsync("custom software secret-canary-999");
+    Check(!serviceOff.Answered && serviceOff.Status == "kill_switch" && countingClient.CallCount == 0,
+        "service kill switch must stop GroundedAdvisor before calling IChatClient");
+    advisorGuardrails.SetServiceKillSwitch(false);
+
+    advisorGuardrails.SetModelKillSwitch(true);
+    Check(advisorGuardrails.ModelKillSwitch, "ModelKillSwitch getter reflects enabled state");
+    var modelOff = await advisor.AskAsync("custom software");
+    Check(!modelOff.Answered && modelOff.Status == "kill_switch" && countingClient.CallCount == 0,
+        "model kill switch must stop GroundedAdvisor before calling IChatClient");
+    advisorGuardrails.SetModelKillSwitch(false);
+
+    // First grounded call succeeds and records 55 tokens (>= 50 ceiling)
+    var firstOk = await advisor.AskAsync("custom software");
+    Check(firstOk.Answered && firstOk.Status == "ok" && countingClient.CallCount == 1,
+        "first advisor call within quota must succeed");
+    var snap = advisorGuardrails.GetSnapshot();
+    Check(snap.WindowTokens == 55 && snap.WindowRequests == 1 && snap.MaxTokensPerWindow == 50,
+        "snapshot must report content-free window usage");
+
+    // Second call hits token quota ceiling without invoking provider
+    var quotaBlocked = await advisor.AskAsync("custom software");
+    Check(!quotaBlocked.Answered && quotaBlocked.Status == "quota_exceeded" && countingClient.CallCount == 1,
+        "token quota exhaustion must deny without paid overflow");
+
+    // Advance window -> quota resets; test rate limit on advisor
+    clock.Advance(TimeSpan.FromSeconds(31));
+    var tightRateGuardrails = new McpGuardrails(
+        new McpGuardrailOptions(MaxRequestsPerWindow: 1, WindowDuration: TimeSpan.FromSeconds(30), MaxTokensPerWindow: 1000),
+        clock,
+        telemetry);
+    var rateAdvisor = new GroundedAdvisor(corpus, new FakeChatClient("Ok", 5, 5), telemetry, tightRateGuardrails);
+    Check((await rateAdvisor.AskAsync("custom software")).Answered, "first advisor request allowed");
+    var rateLimited = await rateAdvisor.AskAsync("custom software");
+    Check(!rateLimited.Answered && rateLimited.Status == "rate_limited", "second advisor request rate limited");
+
+    // Provider failure modes: TimeoutException, HttpRequestException, caller CancellationToken
+    var timeoutAdvisor = new GroundedAdvisor(corpus, new FailingChatClient(new TimeoutException("upstream timeout")), telemetry);
+    var timedOut = await timeoutAdvisor.AskAsync("custom software");
+    Check(!timedOut.Answered && timedOut.Status == "provider_timeout", "TimeoutException must return explicit provider_timeout");
+
+    var outageAdvisor = new GroundedAdvisor(corpus, new FailingChatClient(new HttpRequestException("503 upstream")), telemetry);
+    var outage = await outageAdvisor.AskAsync("custom software");
+    Check(!outage.Answered && outage.Status == "provider_unavailable", "provider outage must return explicit provider_unavailable without fallback");
+
+    using var cancelCts = new CancellationTokenSource();
+    cancelCts.Cancel();
+    var cancelAdvisor = new GroundedAdvisor(corpus, new FailingChatClient(new OperationCanceledException(cancelCts.Token)), telemetry);
+    await ThrowsAsync<OperationCanceledException>(() => cancelAdvisor.AskAsync("custom software", cancelCts.Token), "");
+
+    // Verify telemetry recorded denials, kill switches, and provider errors without any secret canary leakage
+    Check(counters.Any(c => c.Instrument == "jamula.mcp.quota.denials" &&
+        c.Tags.Any(t => t.Key == "mcp.denial.reason" && (string?)t.Value == "rate_limit_exceeded")),
+        "expected rate_limit_exceeded quota denial counter");
+    Check(counters.Any(c => c.Instrument == "jamula.mcp.quota.denials" &&
+        c.Tags.Any(t => t.Key == "mcp.denial.reason" && (string?)t.Value == "token_quota_exceeded")),
+        "expected token_quota_exceeded quota denial counter");
+    Check(counters.Any(c => c.Instrument == "jamula.mcp.kill_switch.activations" &&
+        c.Tags.Any(t => t.Key == "mcp.kill_switch.scope" && (string?)t.Value == "service")),
+        "expected service kill-switch activation counter");
+    Check(counters.Any(c => c.Instrument == "jamula.mcp.kill_switch.activations" &&
+        c.Tags.Any(t => t.Key == "mcp.kill_switch.scope" && (string?)t.Value == "model")),
+        "expected model kill-switch activation counter");
+    Check(counters.Any(c => c.Instrument == "jamula.mcp.kill_switch.activations" &&
+        c.Tags.Any(t => t.Key == "mcp.kill_switch.scope" && (string?)t.Value == "tool")),
+        "expected tool kill-switch activation counter");
+    Check(counters.Any(c => c.Instrument == "jamula.mcp.provider.errors" &&
+        c.Tags.Any(t => t.Key == "mcp.error.category" && (string?)t.Value == "provider_timeout")),
+        "expected provider_timeout counter");
+    Check(counters.Any(c => c.Instrument == "jamula.mcp.provider.errors" &&
+        c.Tags.Any(t => t.Key == "mcp.error.category" && (string?)t.Value == "provider_unavailable")),
+        "expected provider_unavailable counter");
+    Check(counters.Any(c => c.Instrument == "jamula.mcp.provider.errors" &&
+        c.Tags.Any(t => t.Key == "mcp.error.category" && (string?)t.Value == "provider_cancelled")),
+        "expected provider_cancelled counter");
+    foreach (var (_, _, tags) in counters)
+    {
+        foreach (var tag in tags)
+        {
+            Check(!Convert.ToString(tag.Value)!.Contains("secret-canary-999", StringComparison.Ordinal),
+                "telemetry counter leaked sensitive query text");
+        }
+    }
+});
+
+await RunAsync("McpClient_ExternalHttpClientVerifiesToolsIsolationRateLimitAndKillSwitches", async () =>
+{
+    var fixtureDir = CreateManifestFixture((_, techDir, manifest) =>
+    {
+        var draftRaw = "---\ntitle: \"Private Draft\"\ndescription: \"Draft\"\npublishedDate: \"2026-12-01\"\nsummary: \"Unpublished\"\ndraft: true\n---\nqx9draftcanary77.";
+        File.WriteAllText(Path.Combine(techDir, "private-draft.md"), draftRaw);
+        File.WriteAllText(Path.Combine(techDir, "stray-secret.md"), draftRaw.Replace("qx9draftcanary77", "qx9straycanary88", StringComparison.Ordinal));
+        manifest["entries"]!.AsArray().Add(JsonNode.Parse($$"""
+        {
+          "id": "private-draft",
+          "kind": "tech-note",
+          "sourcePath": "tech/private-draft.md",
+          "canonicalUrl": "https://jamula.net/tech/private-draft/",
+          "status": "draft",
+          "publishedDate": "2026-12-01",
+          "sha256": "{{PublicCorpus.ComputeNormalizedSha256(draftRaw)}}",
+          "approval": { "status": "pending", "approver": "Cyrus Jamula", "approvedDate": "2026-12-01", "provenance": "Draft" }
+        }
+        """));
+    });
+
+    try
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-05T13:00:00Z"));
+        await using var app = McpHost.BuildLoopbackApp(
+            fixtureDir,
+            port: 0,
+            guardrailOptions: new McpGuardrailOptions(MaxRequestsPerWindow: 20, WindowDuration: TimeSpan.FromSeconds(60)),
+            timeProvider: clock);
+        await app.StartAsync();
+        try
+        {
+            var address = app.Services.GetRequiredService<IServer>()
+                .Features.Get<IServerAddressesFeature>()!.Addresses.Single().TrimEnd('/');
+            var transport = new HttpClientTransport(new HttpClientTransportOptions
+            {
+                Endpoint = new Uri($"{address}/mcp"),
+                Name = "external-http-integration-client"
+            });
+            await using var client = await McpClient.CreateAsync(transport);
+
+            var listedTools = await client.ListToolsAsync();
+            var toolNames = listedTools.Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+            Check(toolNames.SequenceEqual(["get_jamula_overview", "list_tech_notes", "search_public_corpus"]),
+                "external MCP client must discover all three approved read-only tools");
+
+            var overviewResult = await client.CallToolAsync("get_jamula_overview", new Dictionary<string, object?>());
+            var overviewText = overviewResult.Content.OfType<TextContentBlock>().Single().Text;
+            Check(overviewText.Contains("spam@jamula.net", StringComparison.Ordinal) &&
+                  overviewText.Contains("AI Strategy", StringComparison.Ordinal),
+                "external MCP client get_jamula_overview must match approved baseline");
+
+            var notesResult = await client.CallToolAsync("list_tech_notes", new Dictionary<string, object?>());
+            var notesText = notesResult.Content.OfType<TextContentBlock>().Single().Text;
+            Check(notesText.Contains("evidence-gated-static-delivery", StringComparison.Ordinal) &&
+                  !notesText.Contains("private-draft", StringComparison.Ordinal) &&
+                  !notesText.Contains("stray-secret", StringComparison.Ordinal),
+                "external MCP client list_tech_notes must isolate unpublished and unlisted notes");
+
+            var draftSearch = await client.CallToolAsync("search_public_corpus", new Dictionary<string, object?>
+            {
+                ["query"] = "qx9draftcanary77 qx9straycanary88",
+                ["maxResults"] = 5
+            });
+            var draftSearchText = draftSearch.Content.OfType<TextContentBlock>().Single().Text;
+            Check(draftSearchText.Contains("\"matchCount\":0", StringComparison.Ordinal),
+                "external MCP client search must never return draft or unlisted content");
+
+            // Per-tool kill switch via HTTP
+            var guardrails = app.Services.GetRequiredService<McpGuardrails>();
+            guardrails.SetToolDisabled("search_public_corpus", true);
+            var blockedToolResult = await client.CallToolAsync("search_public_corpus", new Dictionary<string, object?>
+            {
+                ["query"] = "jamula",
+                ["maxResults"] = 2
+            });
+            Check(blockedToolResult.IsError == true, "disabled tool must return explicit MCP tool error over HTTP");
+            guardrails.SetToolDisabled("search_public_corpus", false);
+
+            // Service kill switch via HTTP -> 503 on both /health/ready and /mcp
+            using var rawHttp = new HttpClient { BaseAddress = new Uri(address) };
+            guardrails.SetServiceKillSwitch(true);
+            using (var readyDisabled = await rawHttp.GetAsync("/health/ready"))
+            {
+                var readyBody = await readyDisabled.Content.ReadAsStringAsync();
+                Check(readyDisabled.StatusCode == HttpStatusCode.ServiceUnavailable &&
+                      readyBody.Contains("\"status\":\"disabled\"", StringComparison.Ordinal),
+                    "/health/ready must return 503 disabled when service kill switch is active");
+            }
+            using (var mcpDisabledReq = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+            {
+                Content = new StringContent("""{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}""", Encoding.UTF8, "application/json")
+            })
+            {
+                mcpDisabledReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                using var mcpDisabledResp = await rawHttp.SendAsync(mcpDisabledReq);
+                var disabledBody = await mcpDisabledResp.Content.ReadAsStringAsync();
+                Check(mcpDisabledResp.StatusCode == HttpStatusCode.ServiceUnavailable &&
+                      disabledBody.Contains("-32001", StringComparison.Ordinal),
+                    "/mcp must return 503 JSON-RPC error when service kill switch is active");
+            }
+            guardrails.SetServiceKillSwitch(false);
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+
+        // HTTP per-window rate limit -> 429 Too Many Requests + Retry-After, then recovery after window advance
+        var rateClock = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-05T14:00:00Z"));
+        await using var rateLimitedApp = McpHost.BuildLoopbackApp(
+            fixtureDir,
+            port: 0,
+            guardrailOptions: new McpGuardrailOptions(MaxRequestsPerWindow: 2, WindowDuration: TimeSpan.FromSeconds(45)),
+            timeProvider: rateClock);
+        await rateLimitedApp.StartAsync();
+        try
+        {
+            var address = rateLimitedApp.Services.GetRequiredService<IServer>()
+                .Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            using var http = new HttpClient { BaseAddress = new Uri(address) };
+
+            async Task<HttpResponseMessage> PostDiscoverAsync(int id)
+            {
+                var payload = JsonSerializer.Serialize(new
+                {
+                    jsonrpc = "2.0",
+                    id,
+                    method = "server/discover",
+                    @params = new
+                    {
+                        _meta = new Dictionary<string, object>
+                        {
+                            ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
+                            ["io.modelcontextprotocol/clientInfo"] = new { name = "rate-test", version = "1.0" },
+                            ["io.modelcontextprotocol/clientCapabilities"] = new { }
+                        }
+                    }
+                });
+                using var req = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+                {
+                    Content = new StringContent(payload, Encoding.UTF8, "application/json")
+                };
+                req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+                req.Headers.Add("MCP-Protocol-Version", "2026-07-28");
+                req.Headers.Add("Mcp-Method", "server/discover");
+                return await http.SendAsync(req);
+            }
+
+            using (var r1 = await PostDiscoverAsync(1)) Check(r1.StatusCode == HttpStatusCode.OK, "HTTP 1st request allowed");
+            using (var r2 = await PostDiscoverAsync(2)) Check(r2.StatusCode == HttpStatusCode.OK, "HTTP 2nd request allowed");
+            using (var r3 = await PostDiscoverAsync(3))
+            {
+                var body = await r3.Content.ReadAsStringAsync();
+                Check(r3.StatusCode == HttpStatusCode.TooManyRequests &&
+                      r3.Headers.Contains("Retry-After") &&
+                      body.Contains("-32029", StringComparison.Ordinal),
+                    "HTTP 3rd request must return 429 Too Many Requests with Retry-After and JSON-RPC -32029");
+            }
+
+            rateClock.Advance(TimeSpan.FromSeconds(46));
+            using (var r4 = await PostDiscoverAsync(4))
+            {
+                Check(r4.StatusCode == HttpStatusCode.OK, "HTTP request must recover after rate-limit window resets");
+            }
+        }
+        finally
+        {
+            await rateLimitedApp.StopAsync();
+        }
+    }
+    finally
+    {
+        Directory.Delete(fixtureDir, recursive: true);
+    }
+});
+
 Console.WriteLine($"{passed} deterministic offline MCP checks passed.");
 return 0;
+
+sealed class FakeTimeProvider(DateTimeOffset start) : TimeProvider
+{
+    private DateTimeOffset _now = start;
+    public override DateTimeOffset GetUtcNow() => _now;
+    public void Advance(TimeSpan delta) => _now += delta;
+}
+
+sealed class FailingChatClient(Exception exceptionToThrow) : IChatClient
+{
+    public ChatClientMetadata Metadata { get; } = new("failing-provider", null, "failing-model");
+
+    public Task<ChatResponse> GetResponseAsync(
+        IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromException<ChatResponse>(exceptionToThrow);
+
+    public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+        IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+    public void Dispose() { }
+}
 
 sealed class FakeChatClient(string? replyText, int? inputTokens, int? outputTokens) : IChatClient
 {

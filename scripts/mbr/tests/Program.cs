@@ -530,6 +530,155 @@ try
     }
     await File.WriteAllTextAsync(path, "{broken");
     Check((await Costs.ReadAsync(path, month, now)).Status == "invalid", "malformed cost file explicitly invalid");
+
+        // M03 public-only MCP operations evidence and coverage readiness tests
+        var opsPath = Path.Combine(directory, "mcp-ops.json");
+        var missingOps = await OperationsEvidence.ReadAsync(opsPath, month, now);
+        Check(missingOps.Status == "unknown" &&
+              missingOps.Scope == "public-only" &&
+              missingOps.HostingStatus == "local-only" &&
+              missingOps.TelemetryStatus == "unknown" &&
+              missingOps.QuotaControlStatus == "unknown" &&
+              missingOps.ComparablePeriodStatus == "unavailable" &&
+              missingOps.Coverage.Status == "unknown" &&
+              missingOps.Evidence is null,
+            "McpOps_MissingFile_StaysUnknownNeverZeroOrPass");
+        Check((observed with { McpOperations = missingOps }).ExitCode == 0,
+            "McpOps_UnknownDoesNotFailSnapshotExitCode");
+
+        var commitSha = "0123456789abcdef0123456789abcdef01234567";
+        var validOps = new McpOpsImport(
+            Repo: GitHub.Repo,
+            Month: month.Value,
+            Scope: "public-only",
+            HostingStatus: "local-only",
+            Source: "Offline M03 MCP readiness and coverage gate evidence",
+            AsOf: now,
+            CoveredFrom: month.Start,
+            CoveredThrough: now,
+            TelemetryStatus: "verified-offline",
+            QuotaControlStatus: "verified-offline",
+            ComparablePeriodStatus: "unavailable",
+            Coverage: new CoverageEvidence(commitSha, 960, 1000, 185, 200, 9, 9));
+        async Task<McpOperationsResult> ReadOpsAsync(McpOpsImport value)
+        {
+            await File.WriteAllTextAsync(opsPath, JsonSerializer.Serialize(value, options));
+            return await OperationsEvidence.ReadAsync(opsPath, month, now);
+        }
+
+        var importedOps = await ReadOpsAsync(validOps);
+        Check(importedOps.Status == "imported" &&
+              importedOps.HostingStatus == "local-only" &&
+              importedOps.TelemetryStatus == "verified-offline" &&
+              importedOps.QuotaControlStatus == "verified-offline" &&
+              importedOps.Coverage.Status == "pass" &&
+              importedOps.Coverage.MeetsGate == true &&
+              importedOps.Coverage.LinePercent == 96 &&
+              importedOps.Coverage.BranchPercent == 92.5 &&
+              importedOps.Evidence?.ToolInvocations is null,
+            "McpOps_ValidLocalOnlyEvidence_ImportsCoverageAndKeepsLiveSignalsUnknown");
+
+        var liveOps = await ReadOpsAsync(validOps with
+        {
+            HostingStatus = "hosted-verified",
+            ToolInvocations = 42,
+            QuotaDenials = 1,
+            KillSwitchActivations = 0,
+            ProviderErrors = 0,
+            InputTokens = 100,
+            OutputTokens = 50,
+            LatencyP95Ms = 12.5,
+            SampleSize = 42,
+            TelemetryStatus = "verified-live",
+            QuotaControlStatus = "verified-live",
+            ComparablePeriodStatus = "equal-duration-prior-month",
+            Coverage = null
+        });
+        Check(liveOps.Status == "imported" &&
+              liveOps.HostingStatus == "hosted-verified" &&
+              liveOps.TelemetryStatus == "verified-live" &&
+              liveOps.ComparablePeriodStatus == "equal-duration-prior-month" &&
+              liveOps.Coverage.Status == "unknown" &&
+              liveOps.Evidence?.ToolInvocations == 42,
+            "McpOps_HostedVerifiedEvidence_ImportsSanitizedAggregatesAndNullCoverage");
+
+        var minimalOps = await ReadOpsAsync(validOps with
+        {
+            TelemetryStatus = null,
+            QuotaControlStatus = null,
+            ComparablePeriodStatus = null,
+            Coverage = new CoverageEvidence(commitSha, 949, 1000, 180, 200, 9, 8)
+        });
+        Check(minimalOps.Status == "imported" &&
+              minimalOps.TelemetryStatus == "unknown" &&
+              minimalOps.QuotaControlStatus == "unknown" &&
+              minimalOps.ComparablePeriodStatus == "unavailable" &&
+              minimalOps.Coverage.Status == "fail" &&
+              minimalOps.Coverage.MeetsGate == false,
+            "McpOps_NullControlStatusesDefaultToUnknownAndSubthresholdCoverageFailsGate");
+
+        foreach (var (label, badOps) in new (string, McpOpsImport)[]
+        {
+            ("WrongRepo", validOps with { Repo = "other/repo" }),
+            ("WrongMonth", validOps with { Month = "2026-10" }),
+            ("PrivatePortalScope", validOps with { Scope = "private-portal" }),
+            ("BadHostingStatus", validOps with { HostingStatus = "unverified" }),
+            ("BlankSource", validOps with { Source = "  " }),
+            ("LongSource", validOps with { Source = new string('s', 501) }),
+            ("FutureAsOf", validOps with { AsOf = now.AddMinutes(1) }),
+            ("BeforeMonth", validOps with { CoveredFrom = month.Start.AddHours(-1) }),
+            ("AfterMonth", validOps with { CoveredThrough = month.End.AddHours(1) }),
+            ("AfterNow", validOps with { CoveredThrough = now.AddMinutes(1), AsOf = now }),
+            ("ReversedWindow", validOps with { CoveredFrom = now, CoveredThrough = month.Start }),
+            ("AsOfBeforeCoveredThrough", validOps with { AsOf = now.AddMinutes(-1) }),
+            ("NegativeInvocations", validOps with { ToolInvocations = -1 }),
+            ("NegativeDenials", validOps with { QuotaDenials = -1 }),
+            ("NegativeKillSwitches", validOps with { KillSwitchActivations = -1 }),
+            ("NegativeProviderErrors", validOps with { ProviderErrors = -1 }),
+            ("NegativeInputTokens", validOps with { InputTokens = -1 }),
+            ("NegativeOutputTokens", validOps with { OutputTokens = -1 }),
+            ("NegativeSampleSize", validOps with { SampleSize = -1 }),
+            ("NegativeLatency", validOps with { LatencyP95Ms = -0.1 }),
+            ("LocalClaimsLiveTelemetry", validOps with { HostingStatus = "local-only", TelemetryStatus = "verified-live" }),
+            ("LocalClaimsLiveQuota", validOps with { HostingStatus = "local-only", QuotaControlStatus = "verified-live" }),
+            ("BadTelemetryStatus", validOps with { TelemetryStatus = "green" }),
+            ("BadComparableStatus", validOps with { ComparablePeriodStatus = "mtd-vs-full" }),
+            ("BadCommitSha", validOps with { Coverage = new CoverageEvidence("short", 95, 100, 90, 100, 1, 1) }),
+            ("ZeroLinesValid", validOps with { Coverage = new CoverageEvidence(commitSha, 0, 0, 90, 100, 1, 1) }),
+            ("LinesExceedValid", validOps with { Coverage = new CoverageEvidence(commitSha, 101, 100, 90, 100, 1, 1) }),
+            ("ZeroBranchesValid", validOps with { Coverage = new CoverageEvidence(commitSha, 95, 100, 0, 0, 1, 1) }),
+            ("BranchesExceedValid", validOps with { Coverage = new CoverageEvidence(commitSha, 95, 100, 101, 100, 1, 1) }),
+            ("ZeroComponents", validOps with { Coverage = new CoverageEvidence(commitSha, 95, 100, 90, 100, 0, 0) }),
+            ("PassingExceedsComponents", validOps with { Coverage = new CoverageEvidence(commitSha, 95, 100, 90, 100, 2, 3) })
+        })
+        {
+            var rejected = await ReadOpsAsync(badOps);
+            Check(rejected.Status == "invalid" && rejected.Coverage.Status == "unknown",
+                $"McpOps_{label}_IsRejected");
+        }
+
+        // Raw JSON checks: unexpected raw prompt field, null document, malformed JSON, locked file
+        foreach (var (label, rawJson) in new[]
+        {
+            ("RawPromptField", $$"""{"repo":"{{GitHub.Repo}}","month":"2026-11","scope":"public-only","hostingStatus":"local-only","source":"Test","asOf":"2026-11-02T03:00:00Z","coveredFrom":"2026-11-01T00:00:00Z","coveredThrough":"2026-11-02T03:00:00Z","rawPrompts":["secret"]}"""),
+            ("NullJson", "null"),
+            ("MalformedJson", "{broken")
+        })
+        {
+            await File.WriteAllTextAsync(opsPath, rawJson);
+            var rejected = await OperationsEvidence.ReadAsync(opsPath, month, now);
+            Check(rejected.Status == "invalid", $"McpOps_{label}_IsRejected");
+            Check((observed with { McpOperations = rejected }).ExitCode == 1,
+                $"McpOps_{label}_FailsSnapshotExitCode");
+        }
+
+        await File.WriteAllTextAsync(opsPath, "{}");
+        await using (var lockedOps = new FileStream(opsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var lockedResult = await OperationsEvidence.ReadAsync(opsPath, month, now);
+            Check(lockedResult.Status == "invalid", "McpOps_LockedFile_IsRejected");
+        }
+        File.Delete(opsPath);
 }
 finally
 {

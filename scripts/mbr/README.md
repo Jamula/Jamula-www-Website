@@ -242,6 +242,28 @@ Free hosting configuration is not proof of a measured $0 bill. Actions elapsed
 job minutes are not billable runner minutes: OS/runner multipliers, rounding,
 retries, matrices, included allowances and billing terms may differ.
 
+## M03 public-only MCP operations evidence (`mcp-ops-YYYY-MM.json`)
+
+The MBR snapshot (`Snapshot.McpOperations`) also supports an optional, local,
+repository-scoped `.local\mcp-ops-YYYY-MM.json` file for the monthly
+[Side-quest operations review](../../docs/operations/side-quest-operations-review.md).
+
+- **Scope:** Strictly `"public-only"` (never revives retired private portal
+  metrics).
+- **Unknown-never-zero semantics:** When no file is present, `status` is
+  `"unknown"`, `hostingStatus` is `"local-only"`, and all live telemetry,
+  quota, coverage, and comparable-period metrics stay `"unknown"` / `null` —
+  never zero or pass.
+- **Privacy and schema enforcement:** Unmapped fields (such as raw prompts,
+  queries, passages, or user identities), wrong repository/month scope,
+  out-of-window timestamps, negative counts, or a `"local-only"` host claiming
+  `"verified-live"` telemetry reject the entire import as `"invalid"` and cause
+  the snapshot CLI to exit nonzero.
+- **Coverage readiness:** Optional exact-revision `coverage` accepts 40-hex
+  `commitSha`, summed `linesCovered`/`linesValid`, `branchesCovered`/`branchesValid`,
+  and `componentCount`/`componentsPassing`, computing `meetsGate` strictly from
+  exact integer counts (>=95% line, >=90% branch, all components passing).
+
 ## Verify offline
 
 From the repository root:

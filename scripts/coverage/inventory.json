@@ -14,6 +14,7 @@
         "www/public/analytics-consent.js",
         "www/astro.config.ts",
         "www/src/content.config.ts",
+        "www/src/lib/publication-manifest.ts",
         "www/src/pages/llms.txt.ts",
         "www/src/pages/llms-full.txt.ts",
         "www/scripts/measure-local-performance.mjs",
@@ -23,6 +24,7 @@
         "www/public/analytics-consent.js": "website/cobertura-coverage.xml",
         "www/astro.config.ts": "astro-config/cobertura-coverage.xml",
         "www/src/content.config.ts": "astro-config/cobertura-coverage.xml",
+        "www/src/lib/publication-manifest.ts": "astro-config/cobertura-coverage.xml",
         "www/src/pages/llms.txt.ts": "astro-config/cobertura-coverage.xml",
         "www/src/pages/llms-full.txt.ts": "astro-config/cobertura-coverage.xml",
         "www/scripts/measure-local-performance.mjs": "website-scripts/cobertura-coverage.xml",
@@ -145,6 +147,7 @@
         "scripts/mbr/Costs.cs",
         "scripts/mbr/GitHub.cs",
         "scripts/mbr/Metrics.cs",
+        "scripts/mbr/OperationsEvidence.cs",
         "scripts/mbr/Program.cs",
         "scripts/mbr/wwwroot/dashboard.js"
       ],
@@ -152,6 +155,7 @@
         "scripts/mbr/Costs.cs": "mbr-dotnet.cobertura.xml",
         "scripts/mbr/GitHub.cs": "mbr-dotnet.cobertura.xml",
         "scripts/mbr/Metrics.cs": "mbr-dotnet.cobertura.xml",
+        "scripts/mbr/OperationsEvidence.cs": "mbr-dotnet.cobertura.xml",
         "scripts/mbr/Program.cs": "mbr-dotnet.cobertura.xml",
         "scripts/mbr/wwwroot/dashboard.js": "mbr-ui/cobertura-coverage.xml"
       }
@@ -204,6 +208,7 @@
       "sources": [
         "scripts/mcp/GroundedAdvisor.cs",
         "scripts/mcp/JamulaMcpTools.cs",
+        "scripts/mcp/McpGuardrails.cs",
         "scripts/mcp/McpTelemetry.cs",
         "scripts/mcp/Program.cs",
         "scripts/mcp/PublicCorpus.cs"
@@ -211,6 +216,7 @@
       "sourceReports": {
         "scripts/mcp/GroundedAdvisor.cs": "mcp.cobertura.xml",
         "scripts/mcp/JamulaMcpTools.cs": "mcp.cobertura.xml",
+        "scripts/mcp/McpGuardrails.cs": "mcp.cobertura.xml",
         "scripts/mcp/McpTelemetry.cs": "mcp.cobertura.xml",
         "scripts/mcp/Program.cs": "mcp.cobertura.xml",
         "scripts/mcp/PublicCorpus.cs": "mcp.cobertura.xml"

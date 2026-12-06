@@ -10,6 +10,7 @@ const reportDirectory = await mkdtemp(path.join(tmpdir(), "jamula-astro-config-c
 const MEASURED_SOURCES = [
   "astro.config.ts",
   "src/content.config.ts",
+  "src/lib/publication-manifest.ts",
   "src/pages/llms.txt.ts",
   "src/pages/llms-full.txt.ts",
 ];

@@ -3,12 +3,17 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 const distUrl = (relativePath) => new URL(`../dist/${relativePath}`, import.meta.url);
+const manifest = JSON.parse(
+  await readFile(new URL("../src/content/publication-manifest.json", import.meta.url), "utf8")
+);
 
-test("static /llms.txt and /llms-full.txt expose canonical pages and published tech notes", async () => {
+test("static /llms.txt and /llms-full.txt expose canonical pages and published tech notes in parity with publication manifest", async () => {
   const llms = await readFile(distUrl("llms.txt"), "utf8");
   const llmsFull = await readFile(distUrl("llms-full.txt"), "utf8");
+  const sitemapXml = await readFile(distUrl("sitemap-0.xml"), "utf8");
 
-  assert.match(llms, /^# Jamula\n/m);
+  assert.match(llms, new RegExp(`^# ${manifest.baseline.name}\\n`, "m"));
+  assert.ok(llms.includes(`Direct inquiry: mailto:${manifest.baseline.inquiryEmail}`));
   assert.ok(
     llms.includes("\n- [Technical notes](https://jamula.net/tech/): "),
     "llms.txt must link the canonical /tech/ index"
@@ -25,12 +30,27 @@ test("static /llms.txt and /llms-full.txt expose canonical pages and published t
   );
 
   assert.match(llmsFull, /^# Jamula — Full Public Reference\n/m);
+  assert.ok(llmsFull.includes(`Operator: ${manifest.baseline.operatorName}`));
+  assert.ok(llmsFull.includes(`Founder: ${manifest.baseline.founder}`));
+  assert.ok(llmsFull.includes(`Direct inquiry: ${manifest.baseline.inquiryEmail}`));
   assert.ok(
     llmsFull.includes("\nURL: https://jamula.net/tech/evidence-gated-static-delivery/\n"),
     "llms-full.txt must include the exact canonical article URL line"
   );
   assert.match(llmsFull, /caller-brings-model/i);
   assert.doesNotMatch(llmsFull, /<script\b/i);
+
+  const publishedEntries = manifest.entries.filter(
+    (entry) => entry.status === "published" && entry.approval?.status === "approved"
+  );
+  const sitemapTechUrls = [
+    ...sitemapXml.matchAll(/<loc>(https:\/\/jamula\.net\/tech\/[^<]+)<\/loc>/g),
+  ].map(([, url]) => url);
+  assert.deepEqual(
+    sitemapTechUrls.sort(),
+    publishedEntries.map((entry) => entry.canonicalUrl).sort(),
+    "sitemap /tech/ article URLs must exactly match approved published manifest entries"
+  );
 });
 
 test("Astro Content Collection renders /tech/ index and article static pages", async () => {

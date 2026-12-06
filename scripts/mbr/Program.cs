@@ -21,11 +21,13 @@ async Task<Snapshot> Refresh(string value, CancellationToken cancellationToken)
     var now = DateTimeOffset.UtcNow;
     var costs = await Costs.ReadAsync(Path.Join(dataDirectory, $"costs-{month.Value}.json"), month, now, cancellationToken);
     costs = await Costs.CollectAsync(costs, month, now, cancellationToken);
+    var mcpOperations = await OperationsEvidence.ReadAsync(
+        Path.Join(dataDirectory, $"mcp-ops-{month.Value}.json"), month, now, cancellationToken);
     var snapshot = new Snapshot(GitHub.Repo, month.Value, month.Start, month.End, started, now,
         month.Start > now ? "Future period; no delivery observations yet" :
         month.End > now ? "Month to date (UTC)" : "Past UTC month; latest state, not an archived month-end snapshot",
         pullsTask.Result, issuesTask.Result, Metrics.Summarize(pullsTask.Result, month, now, true),
-        Metrics.Summarize(issuesTask.Result, month, now, false), costs);
+        Metrics.Summarize(issuesTask.Result, month, now, false), costs, mcpOperations);
     var path = Path.Join(dataDirectory, $"snapshot-{month.Value}.json");
     await snapshot.SaveAsync(path, json, cancellationToken);
     return snapshot;
@@ -102,12 +104,14 @@ return 0;
 /// <summary>A persisted, repository-only observation with explicit source health.</summary>
 public sealed record Snapshot(string Repo, string Month, DateTimeOffset PeriodStart, DateTimeOffset PeriodEnd,
     DateTimeOffset RefreshStartedAt, DateTimeOffset ObservedAt, string Coverage,
-    SourceResult PullsSource, SourceResult IssuesSource, WorkSummary Pulls, WorkSummary Issues, CostResult Costs)
+    SourceResult PullsSource, SourceResult IssuesSource, WorkSummary Pulls, WorkSummary Issues, CostResult Costs,
+    McpOperationsResult? McpOperations = null)
 {
     /// <summary>Missing automatic sources and invalid evidence make CLI collection incomplete.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public int ExitCode => PullsSource.Status == "ok" && IssuesSource.Status == "ok" &&
-        Costs.Status != "invalid" && Costs.ActionsStatus != "unavailable" ? 0 : 1;
+        Costs.Status != "invalid" && Costs.ActionsStatus != "unavailable" &&
+        McpOperations?.Status != "invalid" ? 0 : 1;
 
     /// <summary>Keeps the observed file readable while another collector atomically replaces its name.</summary>
     public static FileStream OpenRead(string path) =>

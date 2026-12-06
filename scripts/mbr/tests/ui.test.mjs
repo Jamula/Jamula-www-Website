@@ -752,3 +752,95 @@ test("explicit October review remains pinned when the current UTC month changes"
   assert.equal(get("month-title").textContent, "October 2026");
   assert.equal(get("coverage").textContent, "Full month / repository activity");
 });
+test("public M03 MCP operations readiness keeps unmeasured live signals unknown and surfaces invalid imports", async () => {
+  const unknownData = fixture();
+  unknownData.mcpOperations = {
+    scope: "public-only",
+    status: "unknown",
+    hostingStatus: "local-only",
+    coverage: { status: "unknown" },
+  };
+  const unknownView = await page([unknownData]);
+  assert.equal(unknownView.get("mcp-ops-row").hidden, false);
+  assert.equal(
+    unknownView.get("mcp-ops").textContent,
+    "Local-only; live signals unknown",
+  );
+  assert.equal(unknownView.get("status").dataset.error, "false");
+
+  const localPassing = fixture();
+  localPassing.mcpOperations = {
+    scope: "public-only",
+    status: "imported",
+    hostingStatus: "local-only",
+    coverage: { status: "pass" },
+  };
+  const localPassingView = await page([localPassing]);
+  assert.equal(
+    localPassingView.get("mcp-ops").textContent,
+    "Local-only; live signals unknown; coverage gate passed",
+  );
+
+  const localFailing = fixture();
+  localFailing.mcpOperations = {
+    scope: "public-only",
+    status: "imported",
+    hostingStatus: "local-only",
+    coverage: { status: "fail" },
+  };
+  const localFailingView = await page([localFailing]);
+  assert.equal(
+    localFailingView.get("mcp-ops").textContent,
+    "Local-only; live signals unknown; coverage gate failed",
+  );
+
+  const liveWithCalls = fixture();
+  liveWithCalls.mcpOperations = {
+    scope: "public-only",
+    status: "imported",
+    hostingStatus: "hosted-verified",
+    coverage: { status: "unknown" },
+    evidence: { toolInvocations: 12 },
+  };
+  const liveWithCallsView = await page([liveWithCalls]);
+  assert.equal(
+    liveWithCallsView.get("mcp-ops").textContent,
+    "Public MCP verified; 12 calls; coverage unknown",
+  );
+
+  const liveUnknownCalls = fixture();
+  liveUnknownCalls.mcpOperations = {
+    scope: "public-only",
+    status: "imported",
+    hostingStatus: "hosted-verified",
+    coverage: { status: "pass" },
+    evidence: { toolInvocations: null },
+  };
+  const liveUnknownCallsView = await page([liveUnknownCalls]);
+  assert.equal(
+    liveUnknownCallsView.get("mcp-ops").textContent,
+    "Public MCP verified; calls unknown; coverage gate passed",
+  );
+
+  const invalidOps = fixture();
+  invalidOps.issues.active = [];
+  invalidOps.mcpOperations = {
+    scope: "public-only",
+    status: "invalid",
+    hostingStatus: "local-only",
+    coverage: { status: "unknown" },
+  };
+  const invalidView = await page([invalidOps]);
+  assert.equal(
+    invalidView.get("mcp-ops").textContent,
+    "Operations evidence invalid",
+  );
+  assert.equal(invalidView.get("status").dataset.error, "true");
+  assert.ok(
+    invalidView
+      .attention()
+      .includes(
+        "Operations evidence: Correct the M03 MCP operations import; live signals remain unverified.",
+      ),
+  );
+});

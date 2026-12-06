@@ -6,21 +6,28 @@
  * contact path while moving their order into the approved crossing composition.
  */
 import BaseLayout from "../layouts/BaseLayout.astro";
+import { loadApprovedPublicationManifest } from "../lib/publication-manifest.ts";
+
+const { baseline } = loadApprovedPublicationManifest();
+const [aiDiscipline, softwareDiscipline, cloudDiscipline] = baseline.disciplines;
+if (!aiDiscipline || !softwareDiscipline || !cloudDiscipline) {
+  throw new Error("Approved baseline manifest must define all three consulting disciplines.");
+}
 
 const organizationStructuredData = {
   "@context": "https://schema.org",
   "@type": "Organization",
-  "@id": "https://jamula.net/#organization",
-  name: "Jamula",
-  url: "https://jamula.net/",
-  logo: "https://jamula.net/apple-touch-icon.png",
+  "@id": `${baseline.canonicalUrl}#organization`,
+  name: baseline.name,
+  url: baseline.canonicalUrl,
+  logo: `${baseline.canonicalUrl}apple-touch-icon.png`,
 };
 ---
 
 <BaseLayout
-  title="AI Strategy, Custom Software & Cloud Consulting"
-  description="Jamula works across AI strategy, custom software, and cloud consulting in a single engagement — so what we recommend is also what we build and run."
-  canonicalUrl="https://jamula.net/"
+  title={baseline.pageTitle}
+  description={baseline.metaDescription}
+  canonicalUrl={baseline.canonicalUrl}
   structuredData={organizationStructuredData}
 >
   <div class="home">
@@ -80,7 +87,7 @@ const organizationStructuredData = {
     <div class="services" id="services">
       <section class="service service--ai" aria-labelledby="offer-ai">
         <h2 id="offer-ai" class="service__heading">
-          AI Strategy
+          {aiDiscipline.name}
         </h2>
         <div class="service__body">
           <p class="service__sequence">One of three</p>
@@ -96,17 +103,16 @@ const organizationStructuredData = {
           </p>
           <p class="service__includes">What this engagement includes</p>
           <ul class="service__list" role="list">
-            <li>Evaluation of AI fit for a specific business problem</li>
-            <li>Identification of the right approach, tools, and level of investment</li>
-            <li>Honest characterization of limitations and conditions for success</li>
-            <li>A decision frame that survives scrutiny &mdash; internally and from customers</li>
+            {aiDiscipline.highlights.map((item) => (
+              <li>{item}</li>
+            ))}
           </ul>
         </div>
       </section>
 
       <section class="service service--software" aria-labelledby="offer-software">
         <h2 id="offer-software" class="service__heading">
-          Custom Software
+          {softwareDiscipline.name}
         </h2>
         <div class="service__body">
           <p class="service__sequence">Two of three</p>
@@ -122,22 +128,16 @@ const organizationStructuredData = {
           </p>
           <p class="service__includes">What this engagement includes</p>
           <ul class="service__list" role="list">
-            <li>Design and development of purpose-built applications and integrations</li>
-            <li>Architecture that separates your business logic from the platforms it runs on</li>
-            <li>
-              Delivery with clear scope, a testable definition of done, and documented handoffs
-            </li>
-            <li>
-              Software built to be operated, maintained, and eventually replaced &mdash; not locked
-              in
-            </li>
+            {softwareDiscipline.highlights.map((item) => (
+              <li>{item}</li>
+            ))}
           </ul>
         </div>
       </section>
 
       <section class="service service--cloud" aria-labelledby="offer-cloud">
         <h2 id="offer-cloud" class="service__heading">
-          Cloud Consulting
+          {cloudDiscipline.name}
         </h2>
         <div class="service__body">
           <p class="service__sequence">Three of three</p>
@@ -148,15 +148,9 @@ const organizationStructuredData = {
           </p>
           <p class="service__includes">What this engagement includes</p>
           <ul class="service__list" role="list">
-            <li>
-              Infrastructure design and implementation for cloud-hosted software and AI workloads
-            </li>
-            <li>
-              Cost, reliability, and operations planning &mdash; including the assumptions behind
-              each tradeoff
-            </li>
-            <li>Documentation sufficient to run, audit, and transfer the infrastructure</li>
-            <li>A path that keeps your options open</li>
+            {cloudDiscipline.highlights.map((item) => (
+              <li>{item}</li>
+            ))}
           </ul>
         </div>
       </section>
@@ -192,7 +186,9 @@ const organizationStructuredData = {
         About Jamula
       </h2>
       <div class="passage__body">
-        <p class="passage__lede">Cyrus Jamula founded Jamula.</p>
+        <p class="passage__lede">
+          {baseline.founder} founded {baseline.name}.
+        </p>
       </div>
     </section>
 
@@ -215,13 +211,13 @@ const organizationStructuredData = {
           <a href="#synthesis">Re-read how the three disciplines combine</a>
         </p>
         <p class="next__action">
-          <a href="mailto:spam@jamula.net" data-analytics-contact>
-            Contact Jamula, Inc.
+          <a href={`mailto:${baseline.inquiryEmail}`} data-analytics-contact>
+            Contact {baseline.operatorName}
           </a>
         </p>
         <p>
           If the email link does not open your mail app, copy this address:{" "}
-          <span class="next__email">spam@jamula.net</span>
+          <span class="next__email">{baseline.inquiryEmail}</span>
         </p>
       </div>
     </section>
