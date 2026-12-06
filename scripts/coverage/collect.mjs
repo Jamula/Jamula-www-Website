@@ -282,6 +282,86 @@ async function collectAll(reportsDir) {
     "--configuration",
     "Release",
   ]);
+
+  runCommand(dotnetCoverage, [
+    "collect",
+    "--output",
+    path.join(reportsDir, "accelerator-service-defaults.cobertura.xml"),
+    "--output-format",
+    "cobertura",
+    "--include-files",
+    "**/JamulaAccelerator.ServiceDefaults.dll",
+    "dotnet",
+    "run",
+    "--project",
+    "accelerator/ServiceDefaults.Tests/JamulaAccelerator.ServiceDefaults.Tests.csproj",
+    "--configuration",
+    "Release",
+  ]);
+
+  runCommand(dotnetCoverage, [
+    "collect",
+    "--output",
+    path.join(reportsDir, "accelerator-connectors.cobertura.xml"),
+    "--output-format",
+    "cobertura",
+    "--include-files",
+    "**/JamulaAccelerator.Connectors.dll",
+    "dotnet",
+    "run",
+    "--project",
+    "accelerator/Connectors.Tests/JamulaAccelerator.Connectors.Tests.csproj",
+    "--configuration",
+    "Release",
+  ]);
+
+  runCommand(dotnetCoverage, [
+    "collect",
+    "--output",
+    path.join(reportsDir, "accelerator-rag.cobertura.xml"),
+    "--output-format",
+    "cobertura",
+    "--include-files",
+    "**/JamulaAccelerator.Rag.dll",
+    "dotnet",
+    "run",
+    "--project",
+    "accelerator/Rag.Tests/JamulaAccelerator.Rag.Tests.csproj",
+    "--configuration",
+    "Release",
+  ]);
+
+  runCommand(dotnetCoverage, [
+    "collect",
+    "--output",
+    path.join(reportsDir, "accelerator-api.cobertura.xml"),
+    "--output-format",
+    "cobertura",
+    "--include-files",
+    "**/JamulaAccelerator.Api.dll",
+    "dotnet",
+    "run",
+    "--project",
+    "accelerator/Api.Tests/JamulaAccelerator.Api.Tests.csproj",
+    "--configuration",
+    "Release",
+  ]);
+
+  runCommand(dotnetCoverage, [
+    "collect",
+    "--output",
+    path.join(reportsDir, "accelerator-apphost.cobertura.xml"),
+    "--output-format",
+    "cobertura",
+    "--include-files",
+    "**/JamulaAccelerator.AppHost.dll",
+    "dotnet",
+    "run",
+    "--project",
+    "accelerator/AppHost.Tests/JamulaAccelerator.AppHost.Tests.csproj",
+    "--configuration",
+    "Release",
+  ]);
 }
 
 const args = process.argv.slice(2);

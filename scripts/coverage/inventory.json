@@ -187,11 +187,13 @@
       "reports": ["accelerator-authorization.cobertura.xml"],
       "sources": [
         "accelerator/Authorization/CustomerPolicies.cs",
-        "accelerator/Authorization/CustomerContext.cs"
+        "accelerator/Authorization/CustomerContext.cs",
+        "accelerator/Authorization/ResourceAcl.cs"
       ],
       "sourceReports": {
         "accelerator/Authorization/CustomerPolicies.cs": "accelerator-authorization.cobertura.xml",
-        "accelerator/Authorization/CustomerContext.cs": "accelerator-authorization.cobertura.xml"
+        "accelerator/Authorization/CustomerContext.cs": "accelerator-authorization.cobertura.xml",
+        "accelerator/Authorization/ResourceAcl.cs": "accelerator-authorization.cobertura.xml"
       }
     },
     {
@@ -200,6 +202,68 @@
       "sources": ["accelerator/Telemetry/OperationTelemetry.cs"],
       "sourceReports": {
         "accelerator/Telemetry/OperationTelemetry.cs": "accelerator-telemetry.cobertura.xml"
+      }
+    },
+    {
+      "id": "accelerator-service-defaults",
+      "reports": ["accelerator-service-defaults.cobertura.xml"],
+      "sources": ["accelerator/ServiceDefaults/ServiceDefaultsExtensions.cs"],
+      "sourceReports": {
+        "accelerator/ServiceDefaults/ServiceDefaultsExtensions.cs": "accelerator-service-defaults.cobertura.xml"
+      }
+    },
+    {
+      "id": "accelerator-connectors",
+      "reports": ["accelerator-connectors.cobertura.xml"],
+      "sources": [
+        "accelerator/Connectors/ConnectorPort.cs",
+        "accelerator/Connectors/OAuthPkceGuard.cs",
+        "accelerator/Connectors/ProviderConnectors.cs"
+      ],
+      "sourceReports": {
+        "accelerator/Connectors/ConnectorPort.cs": "accelerator-connectors.cobertura.xml",
+        "accelerator/Connectors/OAuthPkceGuard.cs": "accelerator-connectors.cobertura.xml",
+        "accelerator/Connectors/ProviderConnectors.cs": "accelerator-connectors.cobertura.xml"
+      }
+    },
+    {
+      "id": "accelerator-rag",
+      "reports": ["accelerator-rag.cobertura.xml"],
+      "sources": [
+        "accelerator/Rag/CitedRagService.cs",
+        "accelerator/Rag/GroundedCitationVerifier.cs",
+        "accelerator/Rag/PromptInjectionGuard.cs",
+        "accelerator/Rag/QuotaKillSwitch.cs"
+      ],
+      "sourceReports": {
+        "accelerator/Rag/CitedRagService.cs": "accelerator-rag.cobertura.xml",
+        "accelerator/Rag/GroundedCitationVerifier.cs": "accelerator-rag.cobertura.xml",
+        "accelerator/Rag/PromptInjectionGuard.cs": "accelerator-rag.cobertura.xml",
+        "accelerator/Rag/QuotaKillSwitch.cs": "accelerator-rag.cobertura.xml"
+      }
+    },
+    {
+      "id": "accelerator-api",
+      "reports": ["accelerator-api.cobertura.xml"],
+      "sources": [
+        "accelerator/Api/AcceleratorApiHost.cs",
+        "accelerator/Api/AcceleratorMcpTools.cs",
+        "accelerator/Api/Program.cs",
+        "accelerator/Api/SingleTenantEntraOptions.cs"
+      ],
+      "sourceReports": {
+        "accelerator/Api/AcceleratorApiHost.cs": "accelerator-api.cobertura.xml",
+        "accelerator/Api/AcceleratorMcpTools.cs": "accelerator-api.cobertura.xml",
+        "accelerator/Api/Program.cs": "accelerator-api.cobertura.xml",
+        "accelerator/Api/SingleTenantEntraOptions.cs": "accelerator-api.cobertura.xml"
+      }
+    },
+    {
+      "id": "accelerator-apphost",
+      "reports": ["accelerator-apphost.cobertura.xml"],
+      "sources": ["accelerator/AppHost/Program.cs"],
+      "sourceReports": {
+        "accelerator/AppHost/Program.cs": "accelerator-apphost.cobertura.xml"
       }
     },
     {
@@ -231,6 +295,26 @@
     {
       "path": "accelerator/Authorization.Tests/Program.cs",
       "reason": "Offline authorization fixture runner and assertions, not application behavior."
+    },
+    {
+      "path": "accelerator/ServiceDefaults.Tests/Program.cs",
+      "reason": "Offline ServiceDefaults fixture runner and assertions, not application behavior."
+    },
+    {
+      "path": "accelerator/Connectors.Tests/Program.cs",
+      "reason": "Offline Connectors fixture runner and assertions, not application behavior."
+    },
+    {
+      "path": "accelerator/Rag.Tests/Program.cs",
+      "reason": "Offline RAG fixture runner and assertions, not application behavior."
+    },
+    {
+      "path": "accelerator/Api.Tests/Program.cs",
+      "reason": "Offline API and MCP integration fixture runner and assertions, not application behavior."
+    },
+    {
+      "path": "accelerator/AppHost.Tests/Program.cs",
+      "reason": "Offline Aspire AppHost topology fixture runner and assertions, not application behavior."
     },
     {
       "path": "scripts/coverage/collect.mjs",

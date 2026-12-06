@@ -1,7 +1,17 @@
 <Solution>
   <Folder Name="/accelerator/">
+    <Project Path="accelerator/Api/JamulaAccelerator.Api.csproj" />
+    <Project Path="accelerator/Api.Tests/JamulaAccelerator.Api.Tests.csproj" />
+    <Project Path="accelerator/AppHost/JamulaAccelerator.AppHost.csproj" />
+    <Project Path="accelerator/AppHost.Tests/JamulaAccelerator.AppHost.Tests.csproj" />
     <Project Path="accelerator/Authorization/JamulaAccelerator.Authorization.csproj" />
     <Project Path="accelerator/Authorization.Tests/JamulaAccelerator.Authorization.Tests.csproj" />
+    <Project Path="accelerator/Connectors/JamulaAccelerator.Connectors.csproj" />
+    <Project Path="accelerator/Connectors.Tests/JamulaAccelerator.Connectors.Tests.csproj" />
+    <Project Path="accelerator/Rag/JamulaAccelerator.Rag.csproj" />
+    <Project Path="accelerator/Rag.Tests/JamulaAccelerator.Rag.Tests.csproj" />
+    <Project Path="accelerator/ServiceDefaults/JamulaAccelerator.ServiceDefaults.csproj" />
+    <Project Path="accelerator/ServiceDefaults.Tests/JamulaAccelerator.ServiceDefaults.Tests.csproj" />
     <Project Path="accelerator/Telemetry/JamulaAccelerator.Telemetry.csproj" />
     <Project Path="accelerator/Telemetry.Tests/JamulaAccelerator.Telemetry.Tests.csproj" />
   </Folder>
