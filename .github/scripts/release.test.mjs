@@ -1335,6 +1335,27 @@ test("dual-site recovery rehearsal covers partial failures, first-release recove
       rollbackAction: "revert-main-and-dispatch-fix",
     },
   );
+  // Published baseline reuse with releaseState: "published" returns partial-drift with changeType: "fix"
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "success",
+      comOutcome: "failure",
+      publishOutcome: "skipped",
+      releaseState: "published",
+    }),
+    {
+      status: "partial-drift",
+      releasePublished: true,
+      failedApps: ["com"],
+      recoveryAction: "re-dispatch-fix",
+      changeType: "fix",
+      rollbackAction: "revert-main-and-dispatch-fix",
+    },
+  );
   // Confirm post-baseline fix reuses previous published release version
   assert.equal(
     selectRelease([tag("0.1.0")], [release("0.1.0")], "fix", sha).version,
@@ -1395,6 +1416,26 @@ test("dual-site recovery rehearsal covers partial failures, first-release recove
       rollbackAction: "revert-main-and-dispatch-fix",
     },
   );
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      netOutcome: "failure",
+      comOutcome: "failure",
+      publishOutcome: "skipped",
+      releaseState: "published",
+    }),
+    {
+      status: "unverified-live-state",
+      releasePublished: true,
+      failedApps: ["net", "com"],
+      recoveryAction: "inspect-both-apps-before-recovery",
+      changeType: "fix",
+      rollbackAction: "revert-main-and-dispatch-fix",
+    },
+  );
 
   // Guard invariants: never allow publish=success on partial deployment, contradictory releaseState, or invalid inputs
   assert.throws(
@@ -1413,6 +1454,34 @@ test("dual-site recovery rehearsal covers partial failures, first-release recove
       planDualSiteRecovery({
         targetVersion: "0.1.0",
         targetSha: sha,
+        previousVersion: "0.1.0",
+        previousSha: oldSha,
+        netOutcome: "success",
+        comOutcome: "failure",
+        publishOutcome: "success",
+        releaseState: "published",
+      }),
+    /publication is prohibited/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: sha,
+        netOutcome: "success",
+        comOutcome: "failure",
+        publishOutcome: "skipped",
+        releaseState: "published",
+      }),
+    /publication is prohibited/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.1",
+        targetSha: sha,
+        previousVersion: "0.1.0",
+        previousSha: oldSha,
         netOutcome: "success",
         comOutcome: "failure",
         publishOutcome: "skipped",
