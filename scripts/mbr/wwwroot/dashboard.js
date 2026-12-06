@@ -73,11 +73,25 @@ function render(data) {
   text("recorded-spend", moneyKeys.flatMap((key, index) => measures.has(key)
     ? [`${moneyLabels[index]}: ${value(key, true)}`] : []).join("; "));
 
+  const mcpOps = data.mcpOperations;
+  $("mcp-ops-row").hidden = !mcpOps;
+  if (mcpOps) {
+    const coverageLabel = mcpOps.coverage?.status === "pass" ? "coverage gate passed"
+      : mcpOps.coverage?.status === "fail" ? "coverage gate failed" : "coverage unknown";
+    text("mcp-ops", mcpOps.status === "invalid" ? "Operations evidence invalid"
+      : mcpOps.status === "unknown" ? "Local-only; live signals unknown"
+      : mcpOps.hostingStatus === "hosted-verified"
+        ? `Public MCP verified; ${mcpOps.evidence?.toolInvocations == null ? "calls unknown" : `${number.format(mcpOps.evidence.toolInvocations)} calls`}; ${coverageLabel}`
+        : `Local-only; live signals unknown; ${coverageLabel}`);
+  }
+
   const attention = [];
   if (contactPathOpen) attention.push(["Commercial readiness",
     "Confirm the approved contact path, then publish it."]);
   if (data.pullsSource.status !== "ok" || !issuesKnown) attention.push(["Review coverage",
     "Restore repository data and refresh before assessing progress."]);
+  if (mcpOps?.status === "invalid") attention.push(["Operations evidence",
+    "Correct the M03 MCP operations import; live signals remain unverified."]);
   if (data.costs.status === "invalid") attention.push(["Cost control",
     "Correct the cost import; spend cannot be verified."]);
   else if (!measures.has("aiUsd") || !measures.has("actionsUsd")) attention.push(["Cost control",
@@ -101,7 +115,8 @@ function render(data) {
 
 function showStatus(refreshed) {
   const partial = snapshot.pullsSource.status !== "ok" || snapshot.issuesSource.status !== "ok" ||
-    snapshot.costs.status === "invalid" || snapshot.costs.actionsStatus === "unavailable";
+    snapshot.costs.status === "invalid" || snapshot.costs.actionsStatus === "unavailable" ||
+    snapshot.mcpOperations?.status === "invalid";
   const stale = Date.now() - new Date(snapshot.observedAt).getTime() >= 86400000;
   $("status").dataset.error = String(partial || stale || refreshFailed);
   text("status", refreshFailed ? "Refresh failed. Showing the saved review; retry Refresh."

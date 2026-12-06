@@ -5,8 +5,10 @@ using ModelContextProtocol.Server;
 namespace JamulaMcp;
 
 [McpServerToolType]
-public sealed class JamulaMcpTools(PublicCorpus corpus, McpTelemetry telemetry)
+public sealed class JamulaMcpTools(PublicCorpus corpus, McpTelemetry telemetry, McpGuardrails? guardrails = null)
 {
+    private readonly McpGuardrails _guardrails = guardrails ?? new McpGuardrails(telemetry: telemetry);
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = false
@@ -22,16 +24,21 @@ public sealed class JamulaMcpTools(PublicCorpus corpus, McpTelemetry telemetry)
     public string GetJamulaOverview() =>
         telemetry.ExecuteTool("get_jamula_overview", () =>
         {
-            var overview = corpus.Entries.First(entry => entry.Id == "overview");
+            _guardrails.EnsureToolAllowed("get_jamula_overview");
+            var baseline = corpus.Baseline
+                ?? throw new InvalidOperationException("Approved baseline metadata is required.");
             return JsonSerializer.Serialize(new
             {
-                name = "Jamula",
-                operatorName = "Jamula, Inc.",
-                canonicalUrl = overview.CanonicalUrl,
-                llmsIndexUrl = "https://jamula.net/llms.txt",
-                inquiryEmail = "spam@jamula.net",
-                disciplines = new[] { "AI Strategy", "Custom Software", "Cloud Consulting" },
-                summary = overview.Summary
+                manifestVersion = corpus.ManifestVersion,
+                name = baseline.Name,
+                operatorName = baseline.OperatorName,
+                founder = baseline.Founder,
+                canonicalUrl = baseline.CanonicalUrl,
+                llmsIndexUrl = baseline.LlmsIndexUrl,
+                llmsFullUrl = baseline.LlmsFullUrl,
+                inquiryEmail = baseline.InquiryEmail,
+                disciplines = baseline.Disciplines.Select(d => d.Name).ToArray(),
+                summary = baseline.OverviewSummary
             }, JsonOptions);
         });
 
@@ -41,10 +48,11 @@ public sealed class JamulaMcpTools(PublicCorpus corpus, McpTelemetry telemetry)
         Destructive = false,
         Idempotent = true,
         OpenWorld = false)]
-    [Description("Lists published technical notes on jamula.net with canonical URLs, dates, and summaries.")]
+    [Description("Lists approved published technical notes on jamula.net with canonical URLs, dates, digests, and summaries.")]
     public string ListTechNotes() =>
         telemetry.ExecuteTool("list_tech_notes", () =>
         {
+            _guardrails.EnsureToolAllowed("list_tech_notes");
             var notes = corpus.ListTechNotes()
                 .Select(note => new
                 {
@@ -52,10 +60,16 @@ public sealed class JamulaMcpTools(PublicCorpus corpus, McpTelemetry telemetry)
                     title = note.Title,
                     canonicalUrl = note.CanonicalUrl,
                     publishedDate = note.PublishedDate,
+                    sha256 = note.Sha256,
                     summary = note.Summary
                 })
                 .ToArray();
-            return JsonSerializer.Serialize(new { count = notes.Length, notes }, JsonOptions);
+            return JsonSerializer.Serialize(new
+            {
+                manifestVersion = corpus.ManifestVersion,
+                count = notes.Length,
+                notes
+            }, JsonOptions);
         });
 
     [McpServerTool(
@@ -72,9 +86,11 @@ public sealed class JamulaMcpTools(PublicCorpus corpus, McpTelemetry telemetry)
             "search_public_corpus",
             () =>
             {
+                _guardrails.EnsureToolAllowed("search_public_corpus");
                 var matches = corpus.Search(query, maxResults);
                 return (Matches: matches, Payload: JsonSerializer.Serialize(new
                 {
+                    manifestVersion = corpus.ManifestVersion,
                     matchCount = matches.Count,
                     matches
                 }, JsonOptions));

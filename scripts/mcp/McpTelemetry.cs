@@ -17,6 +17,9 @@ public sealed class McpTelemetry : IDisposable
     private readonly Counter<long> _invocations;
     private readonly Histogram<double> _durationMs;
     private readonly Counter<long> _tokenUsage;
+    private readonly Counter<long> _quotaDenials;
+    private readonly Counter<long> _killSwitchActivations;
+    private readonly Counter<long> _providerErrors;
 
     public McpTelemetry()
     {
@@ -32,6 +35,18 @@ public sealed class McpTelemetry : IDisposable
             "gen_ai.client.token.usage",
             unit: "{token}",
             description: "Content-free input and output token counts from optional IChatClient calls.");
+        _quotaDenials = _meter.CreateCounter<long>(
+            "jamula.mcp.quota.denials",
+            unit: "{denial}",
+            description: "Count of rate-limit, token-quota, and kill-switch denials.");
+        _killSwitchActivations = _meter.CreateCounter<long>(
+            "jamula.mcp.kill_switch.activations",
+            unit: "{activation}",
+            description: "Count of requests stopped by service, model, or tool kill switches.");
+        _providerErrors = _meter.CreateCounter<long>(
+            "jamula.mcp.provider.errors",
+            unit: "{error}",
+            description: "Count of content-free provider error categories for optional IChatClient calls.");
     }
 
     public T ExecuteTool<T>(string toolName, Func<T> operation, Func<T, string>? classifyOutcome = null)
@@ -45,6 +60,14 @@ public sealed class McpTelemetry : IDisposable
             var outcome = classifyOutcome?.Invoke(result) ?? "ok";
             RecordCompletion(activity, toolName, outcome, start);
             return result;
+        }
+        catch (McpOperationDeniedException denied)
+        {
+            activity?.SetStatus(ActivityStatusCode.Error);
+            activity?.SetTag("mcp.denial.reason", denied.Reason);
+            var outcome = denied.IsKillSwitch ? "kill_switch" : denied.IsRateLimit ? "rate_limited" : "quota_exceeded";
+            RecordCompletion(activity, toolName, outcome, start);
+            throw;
         }
         catch
         {
@@ -85,6 +108,36 @@ public sealed class McpTelemetry : IDisposable
         {
             _tokenUsage.Add(outputTokens.Value, new KeyValuePair<string, object?>("gen_ai.token.type", "output"));
         }
+    }
+
+    public void RecordQuotaDenial(string operationName, string reason)
+    {
+        var tags = new TagList
+        {
+            { "mcp.operation", operationName },
+            { "mcp.denial.reason", reason }
+        };
+        _quotaDenials.Add(1, tags);
+    }
+
+    public void RecordKillSwitchActivation(string scope, string operationName)
+    {
+        var tags = new TagList
+        {
+            { "mcp.kill_switch.scope", scope },
+            { "mcp.operation", operationName }
+        };
+        _killSwitchActivations.Add(1, tags);
+    }
+
+    public void RecordProviderError(string operationName, string category)
+    {
+        var tags = new TagList
+        {
+            { "mcp.operation", operationName },
+            { "mcp.error.category", category }
+        };
+        _providerErrors.Add(1, tags);
     }
 
     private void RecordCompletion(Activity? activity, string toolName, string outcome, long startTimestamp)

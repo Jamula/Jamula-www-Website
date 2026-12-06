@@ -85,6 +85,20 @@ Do not create a parallel markdown report or copy source datasets. This runbook
 defines the process only and does not itself authorize telemetry, product
 changes, issue creation, or decision approval.
 
+## M03 public-only operations readiness check (2026-12-05 UTC)
+
+This worktree implemented and verified repository-side M03 public-only controls
+without authorizing public MCP hosting, remote telemetry export, or production
+deployment:
+
+| Evidence area | Verified repository-side status | Live production / hosting limitation |
+| --- | --- | --- |
+| Publication manifest (#207) | Single owner-approved `www/src/content/publication-manifest.json` enforces normalized SHA-256 digests, draft/withdrawal exclusion, and shared baseline metadata across Astro, `/llms.txt`, `/llms-full.txt`, sitemap, and `JamulaMcp`. | Does not approve new public claims or authorize public MCP hosting. |
+| Content-suppressed OTel & quotas (#115) | `McpTelemetry` and `McpGuardrails` emit content-free `ActivitySource`/`Meter` counters (`jamula.mcp.tool.invocations`, `jamula.mcp.tool.duration`, `gen_ai.client.token.usage`, `jamula.mcp.quota.denials`, `jamula.mcp.kill_switch.activations`, `jamula.mcp.provider.errors`) and enforce per-window rate/token caps and kill switches offline (`docs/operations/mcp-telemetry-runbook.md`). | Live traffic volume, latency, quota exhaustion, and external exporter behavior remain **unknown** (never zero or pass) because `JamulaMcp` is local-only (`127.0.0.1`) pending [#108](https://github.com/Jamula/Jamula-www-Website/issues/108) and [#120](https://github.com/Jamula/Jamula-www-Website/issues/120). |
+| External MCP client & isolation (#116) | Official `ModelContextProtocol.Client` (`HttpClientTransport`) integration tests verify `tools/list`, `tools/call`, HTTP `429` rate limits, HTTP `503` kill switches, and isolation of draft/withdrawn/unlisted Markdown locally. | Public client transport and production hosting readiness remain **unknown** until #108/#120 close. |
+| MBR public-only evidence (#119) | `scripts/mbr/OperationsEvidence.cs` validates optional `.local/mcp-ops-YYYY-MM.json` imports (`scope: "public-only"`), rejects raw-content/unmapped fields and `"local-only"` live claims, computes exact-count coverage gate readiness (>=95% line / >=90% branch), and defaults missing live signals to **unknown**. | Live monthly collection was not run in this isolated worktree; comparable-period trends remain **unavailable**. |
+| Consent-gated public analytics (#95) & SEO (#94) | Preserved in M01 with zero coupling to operational MCP telemetry. | Tracked separately under #94 and #95. |
+
 ## M03 collector dry run (2026-11-28 UTC)
 
 The read-only MBR collector was run for November 2026, with window

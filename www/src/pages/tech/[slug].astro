@@ -1,9 +1,14 @@
 ---
 import { getCollection, render } from "astro:content";
 import BaseLayout from "../../layouts/BaseLayout.astro";
+import {
+  loadApprovedPublicationManifest,
+  selectApprovedCollectionNotes,
+} from "../../lib/publication-manifest.ts";
 
 export async function getStaticPaths() {
-  const notes = await getCollection("tech");
+  const manifest = loadApprovedPublicationManifest();
+  const notes = selectApprovedCollectionNotes(await getCollection("tech"), manifest);
   return notes.map((note) => ({
     params: { slug: note.id },
     props: { note },
