@@ -271,8 +271,10 @@ export function planDualSiteRecovery({
     throw new Error("Invalid releaseState for dual-site recovery planning.");
   }
   const bothDeployed = netOutcome === "success" && comOutcome === "success";
+  const isBaselineReuse = hasPrevVersion && targetVersion === previousVersion;
   if (
-    (publishOutcome === "success" || releaseState === "published") &&
+    (publishOutcome === "success" ||
+      (releaseState === "published" && !isBaselineReuse)) &&
     !bothDeployed
   ) {
     throw new Error(
@@ -311,7 +313,6 @@ export function planDualSiteRecovery({
       rollbackAction: null,
     };
   }
-  const isBaselineReuse = hasPrevVersion && targetVersion === previousVersion;
   const changeType = isBaselineReuse ? "fix" : "material";
   const rollbackAction = hasPrevVersion ? "revert-main-and-dispatch-fix" : null;
   if (bothDeployed) {
@@ -344,10 +345,11 @@ export function planDualSiteRecovery({
       rollbackAction,
     };
   }
+  const releasePublished = isBaselineReuse && releaseState === "published";
   if (failedApps.length === 1) {
     return {
       status: "partial-drift",
-      releasePublished: false,
+      releasePublished,
       failedApps,
       recoveryAction: isBaselineReuse
         ? "re-dispatch-fix"
@@ -360,7 +362,7 @@ export function planDualSiteRecovery({
   }
   return {
     status: "unverified-live-state",
-    releasePublished: false,
+    releasePublished,
     failedApps,
     recoveryAction: "inspect-both-apps-before-recovery",
     changeType,
