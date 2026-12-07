@@ -11,6 +11,8 @@ runner.Run("Governance_MalformedJson_Fails", GovernanceMalformedJsonFails);
 runner.Run("Governance_MalformedVscodeJson_Fails", GovernanceMalformedVscodeJsonFails);
 runner.Run("Governance_MissingRequiredFile_Fails", GovernanceMissingRequiredFileFails);
 runner.Run("Governance_MissingLocalSkillLink_Fails", GovernanceMissingLocalSkillLinkFails);
+runner.Run("Governance_ValidMarkdownLinksAndIgnoredConstructs_Pass", GovernanceValidMarkdownLinksPass);
+runner.Run("Governance_BrokenRelativeMarkdownLinks_Fail", GovernanceBrokenMarkdownLinksFail);
 runner.Run("Governance_EnvironmentFileIgnoreBoundary_IsEnforced", GovernanceIgnoreBoundaryIsEnforced);
 runner.Run("Governance_PrepareJobSecret_IsRejected", () => GovernanceWorkflowMutationFails(
     "  prepare:\n    steps: []", "  prepare:\n    env:\n      TOKEN: ${{ secrets.TEST_TOKEN }}\n    steps: []", "The PR prepare job"));
@@ -125,14 +127,77 @@ void GovernanceMissingLocalSkillLinkFails()
     Throws<InvalidOperationException>(() => GovernanceValidator.ValidateMicrosoftSkillLinks(fixture.Root), "Microsoft skill references are missing");
 }
 
+void GovernanceValidMarkdownLinksPass()
+{
+    using var fixture = new GovernanceFixture();
+    File.WriteAllText(Path.Combine(fixture.Root, "README.md"), """
+        # Root
+        - [Docs](docs/README.md#overview)
+        - [Angle](<./LICENSE>)
+        - [Titled](CONTRIBUTING.md "Contributing guide")
+        - [Empty angle](<>)
+        - [HTTPS](https://jamula.net/)
+        - [HTTP](http://jamula.net/)
+        - [Mail](mailto:spam@jamula.net)
+        - [Anchor](#local-heading)
+        - Inline code `[ignored](does-not-exist.md)` is skipped.
+        ```markdown
+        [fenced-backtick](missing-in-backticks.md)
+        ```
+        ~~~text
+        [fenced-tilde](missing-in-tildes.md)
+        ~~~
+        """);
+    File.WriteAllText(Path.Combine(fixture.Root, "docs", "README.md"), """
+        # Docs
+        - [Repo root](..)
+        - [Plan](planning/evaluation-plan.md?view=raw#scope)
+        """);
+    GovernanceValidator.ValidateMarkdownLinks(fixture.Root);
+}
+
+void GovernanceBrokenMarkdownLinksFail()
+{
+    using var parent = new TemporaryDirectory();
+    File.WriteAllText(Path.Combine(parent.Root, "outside.md"), "outside");
+    var nestedRoot = Path.Combine(parent.Root, "repo");
+    Directory.CreateDirectory(nestedRoot);
+    using var fixture = new GovernanceFixture(nestedRoot);
+
+    File.WriteAllText(Path.Combine(fixture.Root, "README.md"), "Broken [missing](./missing-root.md) and [unclosed](<./unclosed.md)");
+    File.WriteAllText(Path.Combine(fixture.Root, "CONTRIBUTING.md"), "Query [bad](?only=query) and [rooted](/LICENSE)");
+    File.WriteAllText(Path.Combine(fixture.Root, "docs", "README.md"), "Escape [outside](../../outside.md)");
+
+    var error = Throws<InvalidOperationException>(
+        () => GovernanceValidator.ValidateMarkdownLinks(fixture.Root),
+        "Broken relative Markdown links found");
+    Check(error.Message.Contains("README.md -> ./missing-root.md", StringComparison.Ordinal), "missing-root-link-reported");
+    Check(error.Message.Contains("README.md -> <./unclosed.md", StringComparison.Ordinal), "unclosed-angle-link-reported");
+    Check(error.Message.Contains("CONTRIBUTING.md -> ?only=query", StringComparison.Ordinal), "query-only-link-reported");
+    Check(error.Message.Contains("CONTRIBUTING.md -> /LICENSE", StringComparison.Ordinal), "rooted-link-reported");
+    Check(error.Message.Contains("docs/README.md -> ../../outside.md", StringComparison.Ordinal), "escaped-root-link-reported");
+}
+
 void GovernanceIgnoreBoundaryIsEnforced()
 {
     using var fixture = new GovernanceFixture();
     File.WriteAllText(Path.Combine(fixture.Root, ".gitignore"), "!.env.example\n");
     Throws<InvalidOperationException>(() => GovernanceValidator.ValidateGitignore(fixture.Root), ".env.local");
+
     File.WriteAllText(Path.Combine(fixture.Root, ".gitignore"), ".env.*\n");
     Throws<InvalidOperationException>(() => GovernanceValidator.ValidateGitignore(fixture.Root), ".env.example");
+
     File.WriteAllText(Path.Combine(fixture.Root, ".gitignore"), ".env.*\n!.env.example\n");
+    File.WriteAllText(Path.Combine(fixture.Root, "www", ".gitignore"), "dist/\n.astro/\n");
+    Throws<InvalidOperationException>(() => GovernanceValidator.ValidateGitignore(fixture.Root), "www/node_modules/pkg");
+
+    File.WriteAllText(Path.Combine(fixture.Root, "www", ".gitignore"), "node_modules/\n.astro/\n");
+    Throws<InvalidOperationException>(() => GovernanceValidator.ValidateGitignore(fixture.Root), "www/dist/index.html");
+
+    File.WriteAllText(Path.Combine(fixture.Root, "www", ".gitignore"), "dist/\nnode_modules/\n");
+    Throws<InvalidOperationException>(() => GovernanceValidator.ValidateGitignore(fixture.Root), "www/.astro/data.json");
+
+    File.WriteAllText(Path.Combine(fixture.Root, "www", ".gitignore"), "dist/\nnode_modules/\n.astro/\n");
     GovernanceValidator.ValidateGitignore(fixture.Root);
 }
 
@@ -713,16 +778,26 @@ sealed class TemporaryDirectory : IDisposable
 
 sealed class GovernanceFixture : IDisposable
 {
-    private readonly TemporaryDirectory _directory = new();
-    public string Root => _directory.Root;
+    private readonly TemporaryDirectory? _ownedDirectory;
+    public string Root { get; }
 
-    public GovernanceFixture()
+    public GovernanceFixture(string? existingRoot = null)
     {
+        if (existingRoot is null)
+        {
+            _ownedDirectory = new TemporaryDirectory();
+            Root = _ownedDirectory.Root;
+        }
+        else
+        {
+            Root = existingRoot;
+        }
+
         foreach (var required in new[]
         {
             "LICENSE", "LICENSE_SCOPE.md", "TRADEMARKS.md", "CONTRIBUTING.md", "THIRD_PARTY_NOTICES.md",
             "docs/README.md", "docs/planning/evaluation-plan.md", "docs/legal/license-inventory.md",
-            ".github/skills/cloud-solution-architect/references/source.md"
+            ".github/skills/cloud-solution-architect/references/source.md", "README.md"
         })
         {
             Write(required, "fixture");
@@ -731,6 +806,7 @@ sealed class GovernanceFixture : IDisposable
         Write(".copilot/settings.json", "{}");
         Write(".vscode/settings.json", "{}");
         Write(".gitignore", ".env.*\n!.env.example\n");
+        Write("www/.gitignore", "dist/\nnode_modules/\n.astro/\n");
         Write(".github/workflows/azure-static-web-apps.yml", BuildWorkflow.Replace("\r\n", "\n", StringComparison.Ordinal));
         Write(".github/workflows/azure-static-web-apps-preview.yml", PreviewWorkflow.Replace("\r\n", "\n", StringComparison.Ordinal));
         RunGit("init", "-q");
@@ -765,7 +841,7 @@ sealed class GovernanceFixture : IDisposable
         process.WaitForExit();
         if (process.ExitCode != 0) throw new InvalidOperationException("Temporary git fixture initialization failed.");
     }
-    public void Dispose() => _directory.Dispose();
+    public void Dispose() => _ownedDirectory?.Dispose();
 
     private const string BuildWorkflow = """
         on:

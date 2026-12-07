@@ -1,6 +1,6 @@
 # Side-Quest Component Release Contract
 
-**Status:** Proposal for #111; not an approved hosting topology or live deployment design
+**Status:** Historical proposal for retired `#111`; superseded for active delivery—not an approved hosting topology or live deployment design
 **Scope:** Version identity, compatibility, independent releases, collective
 manifests, and partial-failure recovery for future side-quest components
 
@@ -12,12 +12,14 @@ remain separate feasibility and approval gates. No new paid service, automatic
 billable overflow, or provider-specific deployment mechanism is authorized by
 this proposal.
 
-The offline [artifact/process experiment](../../scripts/spikes/sidequest-artifacts/README.md)
-exercises one-section publishing by default and an explicit all-sections local
+The historical offline artifact/process experiment (retired in PR [#195](https://github.com/Jamula/Jamula-www-Website/pull/195); no longer present in the active source tree)
+exercised one-section publishing by default and an explicit all-sections local
 demonstration. Its separately built versioned directories and byte snapshots
-are mechanism evidence only; they do **not** implement this production contract's
+were mechanism evidence only; they did **not** implement this production contract's
 descriptors, reviewed-source binding, compatibility/fencing or authorized release
-controls. Independent Data review is still required.
+controls. Independent Data review is still required if multi-component routing is ever revisited.
+
+For the active public-manifest boundary (`#207`), dual-site SWA release recovery (`#205`), and current `M01`–`M05` scope, see [current architecture and trust boundaries](current-architecture.md), [dual-site release recovery](../operations/dual-site-release-recovery.md), and the [current delivery roadmap](../roadmap/current-roadmap.md). This historical contract does not reinstate retired multi-process CMS or portal work.
 
 ## Release identities
 

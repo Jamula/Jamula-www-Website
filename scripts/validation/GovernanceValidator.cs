@@ -16,8 +16,33 @@ public static class GovernanceValidator
         "docs/README.md",
         "docs/planning/evaluation-plan.md",
         "docs/legal/license-inventory.md",
-        ".github/skills/cloud-solution-architect/SKILL.md"
+        ".github/skills/cloud-solution-architect/SKILL.md",
+        "README.md"
     ];
+
+    private static readonly string[] RequiredIgnoredPaths =
+    [
+        ".env.local",
+        "www/node_modules/pkg",
+        "www/dist/index.html",
+        "www/.astro/data.json"
+    ];
+
+    private static readonly Regex FencedCodeBlock = new(
+        @"(?m)^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|\z)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex InlineCodeSpan = new(
+        @"(`+)[^`\n]*?\1",
+        RegexOptions.Compiled);
+
+    private static readonly Regex MarkdownLink = new(
+        @"!?\[(?:[^\[\]\\]|\\.)*\]\(\s*([^)\r\n]+?)\s*\)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex IgnoredLinkTarget = new(
+        @"^(?:#|https?://|mailto:)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static void Validate(string root)
     {
@@ -25,6 +50,7 @@ public static class GovernanceValidator
         ValidateJson(fullRoot);
         ValidateRequiredFiles(fullRoot);
         ValidateMicrosoftSkillLinks(fullRoot);
+        ValidateMarkdownLinks(fullRoot);
         ValidateGitignore(fullRoot);
         ValidateDeploymentBoundary(fullRoot);
     }
@@ -70,11 +96,75 @@ public static class GovernanceValidator
         }
     }
 
+    public static void ValidateMarkdownLinks(string root)
+    {
+        var fullRoot = Path.GetFullPath(root)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var rootPrefix = fullRoot + Path.DirectorySeparatorChar;
+
+        var markdownFiles = new[]
+            {
+                Path.Combine(fullRoot, "README.md"),
+                Path.Combine(fullRoot, "CONTRIBUTING.md")
+            }
+            .Concat(Directory.EnumerateFiles(Path.Combine(fullRoot, "docs"), "*.md", SearchOption.AllDirectories)
+                .OrderBy(path => path, StringComparer.Ordinal));
+
+        var broken = new List<string>();
+        foreach (var file in markdownFiles)
+        {
+            var normalized = File.ReadAllText(file).Replace("\r\n", "\n", StringComparison.Ordinal);
+            var stripped = InlineCodeSpan.Replace(FencedCodeBlock.Replace(normalized, ""), "");
+            var relativeDoc = Path.GetRelativePath(fullRoot, file).Replace('\\', '/');
+            var fileDir = Path.GetDirectoryName(file)!;
+
+            foreach (Match match in MarkdownLink.Matches(stripped))
+            {
+                var rawTarget = match.Groups[1].Value;
+                var unwrapped = rawTarget.StartsWith('<') && rawTarget.EndsWith('>')
+                    ? rawTarget[1..^1].Trim()
+                    : rawTarget.Split([' ', '\t'], 2)[0];
+
+                if (unwrapped.Length == 0 || IgnoredLinkTarget.IsMatch(unwrapped))
+                {
+                    continue;
+                }
+
+                var relativePath = Uri.UnescapeDataString(unwrapped.Split(['#', '?'], 2)[0]);
+                if (relativePath.Length == 0 || Path.IsPathRooted(relativePath))
+                {
+                    broken.Add($"{relativeDoc} -> {rawTarget}");
+                    continue;
+                }
+
+                var resolved = Path.GetFullPath(
+                    Path.Combine(fileDir, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+                var insideRoot = resolved.Equals(fullRoot, StringComparison.Ordinal) ||
+                    resolved.StartsWith(rootPrefix, StringComparison.Ordinal);
+
+                if (!insideRoot || !Path.Exists(resolved))
+                {
+                    broken.Add($"{relativeDoc} -> {rawTarget}");
+                }
+            }
+        }
+
+        if (broken.Count != 0)
+        {
+            throw new InvalidOperationException(
+                $"Broken relative Markdown links found: {string.Join(", ", broken)}");
+        }
+    }
+
     public static void ValidateGitignore(string root)
     {
-        if (CheckIgnore(root, ".env.local") != 0)
+        var unignored = RequiredIgnoredPaths
+            .Where(path => CheckIgnore(root, path) != 0)
+            .ToArray();
+        if (unignored.Length != 0)
         {
-            throw new InvalidOperationException(".env.local and other environment variants must be ignored");
+            throw new InvalidOperationException(
+                $"Required gitignore rules are missing for: {string.Join(", ", unignored)}");
         }
 
         if (CheckIgnore(root, ".env.example") == 0)

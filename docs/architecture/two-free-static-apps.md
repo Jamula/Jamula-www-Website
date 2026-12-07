@@ -6,6 +6,8 @@ Cyrus approved two Free apps in Azure subscription `Jamula-Website`
 This is the approved configuration; verify live DNS, TLS, and response behavior
 independently before claiming operational success.
 
+Active dual-site recovery planning (`planDualSiteRecovery`, `#205`) and Free-tier preview cleanup (`#206`) are documented in [dual-site release recovery](../operations/dual-site-release-recovery.md) and [SWA preview isolation and cleanup](../operations/swa-preview-isolation-and-cleanup.md); see [current architecture and trust boundaries](current-architecture.md) and the [current delivery roadmap](../roadmap/current-roadmap.md) for overall release sequencing and human gates.
+
 | App                 | Hostnames                  | Azure hostname                                   |
 | ------------------- | -------------------------- | ------------------------------------------------ |
 | swa-jamula-web-prod | jamula.net, www.jamula.net | victorious-ocean-0d4abea1e.3.azurestaticapps.net |

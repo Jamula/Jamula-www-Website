@@ -1,8 +1,10 @@
 # Architecture Recommendation
 
-**Status:** Historical proposal (2026-08-25); not the current implementation plan
+**Status:** Historical proposal (2026-08-25); superseded as an active delivery plan—not the current implementation plan
 **Evidence date:** 2026-08-25
 **Decision scope:** What to do next, not which platform to buy or build
+
+For the active `M01`–`M05` roadmap, implemented `main` topology, and human/live release boundaries, see [current architecture and trust boundaries](current-architecture.md) and the [current delivery roadmap](../roadmap/current-roadmap.md).
 
 ## Recommendation
 
