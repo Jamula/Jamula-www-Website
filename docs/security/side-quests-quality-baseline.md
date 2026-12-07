@@ -1,7 +1,7 @@
 # Quality, coverage, test-performance, and route-measurement baseline
 
 **Evidence date:** 2026-12-07 UTC
-**Measured source baseline:** `main` commit `2ba69032d8350a3f7c5e5eceec0f3d04133d943e`
+**Measured source baseline:** Reconciled to `main` commit `db39aa518cd99aa126f3b15a144abfdb2aba2dcf` (14-component Cobertura gate re-verified at `e753976bed605d3a59a1d971a57ff6f678e43a37` after PR #217, with docs/devDependency merges `#220`, `#216`, and `#211` altering zero measured first-party sources; 6-run suite timings and 50-sample container lab runs collected at `2ba69032d8350a3f7c5e5eceec0f3d04133d943e`)
 **Status:** All 14 first-party executable components and the overall aggregate pass `>=95.00%` line and `>=90.00%` branch Cobertura gates (`99.30%` lines, `96.46%` branches; exit code `0`); containerized `--network=none` WCAG 2.2 AA and CLS checks pass across all 5 built routes; live production field Core Web Vitals and `M02.99` (`#191`) owner sign-off remain explicitly gated.
 **Related work:** [#109](https://github.com/Jamula/Jamula-www-Website/issues/109) (`M02.03`), [#185](https://github.com/Jamula/Jamula-www-Website/issues/185) (`M02.03.01`), [#192](https://github.com/Jamula/Jamula-www-Website/issues/192) (`M02.03.02`), [#190](https://github.com/Jamula/Jamula-www-Website/issues/190) (`M02.04`), [#191](https://github.com/Jamula/Jamula-www-Website/issues/191) (`M02.99`), [#94](https://github.com/Jamula/Jamula-www-Website/issues/94), [#95](https://github.com/Jamula/Jamula-www-Website/issues/95), and [#183](https://github.com/Jamula/Jamula-www-Website/issues/183).
 
@@ -20,9 +20,9 @@ Earlier revisions of this document (`2026-11-08` through `2026-11-15`) recorded 
 
 ## 1. First-party executable component inventory and coverage boundaries
 
-[`scripts/coverage/inventory.json`](../../scripts/coverage/inventory.json) classifies every tracked executable, template, metadata, and workflow source in the repository across **14 first-party executable components** (`41` measured source files), **14 declarative guarded sources**, **1 assembly-metadata guarded source**, and **34 test/collector support exclusions**. `CoverageGate_InventoryClassifiesTrackedExecutableSources` in [`scripts/coverage/gate.test.mjs`](../../scripts/coverage/gate.test.mjs) enumerates `git ls-files --cached` across `*.{cjs,mjs,js,cs,ts,astro,ps1,sh}` and `.github/workflows/*.y(a)ml` and fails closed if any tracked file is unclassified, duplicated, stale, or marked `unmeasured`.
+[`scripts/coverage/inventory.json`](../../scripts/coverage/inventory.json) classifies every tracked executable, template, metadata, and workflow source in the repository across **14 first-party executable components** (`48` measured source files), **14 declarative guarded sources**, **1 assembly-metadata guarded source**, and **34 test/collector support exclusions**. `CoverageGate_InventoryClassifiesTrackedExecutableSources` in [`scripts/coverage/gate.test.mjs`](../../scripts/coverage/gate.test.mjs) enumerates `git ls-files --cached` across `*.{cjs,mjs,js,cs,ts,astro,ps1,sh}` and `.github/workflows/*.y(a)ml` and fails closed if any tracked file is unclassified, duplicated, stale, or marked `unmeasured`.
 
-### 1.1 Measured executable components (`14` components, `41` source files)
+### 1.1 Measured executable components (`14` components, `48` source files)
 
 | # | Component ID | Runtime / role | Bound Cobertura report(s) | Measured first-party sources | Guarded non-Cobertura sources |
 |---:|---|---|---|---|---|
@@ -43,10 +43,10 @@ Earlier revisions of this document (`2026-11-08` through `2026-11-15`) recorded 
 
 ### 1.2 Declarative, metadata, and test-support boundary guards
 
-[`scripts/coverage/gate.mjs`](../../scripts/coverage/gate.mjs) enforces narrow, fail-closed guards so declarative templates and non-executable metadata never invent fabricated coverage numerators/denominators and never conceal executable logic:
+[`scripts/coverage/gate.mjs`](../../scripts/coverage/gate.mjs) enforces narrow, fail-closed structural guards so files that lack truthful source-line Cobertura attribution never invent fabricated coverage numerators/denominators, while explicitly separating contract validation from Cobertura line/branch measurement:
 
-- **`validatedDeclarative` (`astro-template`, 9 files in `website-browser`):** `www/src/components/{AnalyticsConsent,SiteFooter,SiteHeader}.astro`, `www/src/layouts/BaseLayout.astro`, `www/src/pages/{404,index,privacy}.astro`, and `www/src/pages/tech/{[slug],index}.astro`. On every gate run, `isValidAstroTemplateContent` inspects the raw `.astro` source from the repository checkout and rejects any `<script>` or `</script>` element except the external module reference `<script is:inline type="module" src="/analytics-consent.js"></script>` (measured directly in `website/cobertura-coverage.xml`) and the non-executable structured-data tag `<script type="application/ld+json" set:html={structuredDataJson} />`. Rendered HTML, CSS contrast, canonicals, structured data, and WCAG/CLS behavior are verified against `www/dist` by [`www/scripts/test_built_site.mjs`](../../www/scripts/test_built_site.mjs) and [`www/scripts/verify-wcag-cls.mjs`](../../www/scripts/verify-wcag-cls.mjs).
-- **`validatedDeclarative` (`github-actions-workflow`, 5 files in `github-automation`):** `.github/workflows/{azure-static-web-apps-preview,azure-static-web-apps,governance-validation,required-pr-validation,uptime-apex-monitor}.yml`. `isValidWorkflowDeclarativeContent` validates workflow structure (`name:`, `on:`, `jobs:`), while `GovernanceValidator.ValidateDeploymentBoundary` (`validation-tool`), `.github/scripts/release.test.mjs`, `.github/scripts/swa-preview.test.mjs`, `.github/scripts/uptime-alert.test.mjs`, and `scripts/coverage/gate.test.mjs` verify job isolation, secretless PR boundaries, SLSA `attest` gating, and step ordering. All imperative release, preview, HTTP/CSP, and alert logic lives in measured `.github/scripts/*.mjs` and `.NET 11` modules.
+- **`validatedDeclarative` (`astro-template`, 9 files in `website-browser`):** `www/src/components/{AnalyticsConsent,SiteFooter,SiteHeader}.astro`, `www/src/layouts/BaseLayout.astro`, `www/src/pages/{404,index,privacy}.astro`, and `www/src/pages/tech/{[slug],index}.astro`. On every gate run, `isValidAstroTemplateContent` inspects the raw `.astro` source from the repository checkout and checks only that the file is non-empty and contains no `<script` or `</script` markup except the external module reference `<script is:inline type="module" src="/analytics-consent.js"></script>` (measured directly in `website/cobertura-coverage.xml`) and the non-executable structured-data tag `<script type="application/ld+json" set:html={structuredDataJson} />`. This guard blocks unmeasured inline browser `<script>` blocks, not build-time frontmatter or template expressions: Astro frontmatter and server-rendered expressions (such as `getStaticPaths()` and `render(note)` in `www/src/pages/tech/[slug].astro`, collection selection in `www/src/pages/tech/index.astro`, and conditional/JSON-LD expressions in `BaseLayout.astro` and `SiteFooter.astro`) remain permitted and are not Cobertura-instrumented because Astro source-map remapping falsely counts static HTML/CSS lines as covered (see [`scripts/coverage/README.md`](../../scripts/coverage/README.md)). Reusable manifest and filtering logic is extracted into Cobertura-measured `www/src/lib/publication-manifest.ts`, whereas the `.astro` templates themselves are verified through built-output contract validation against `www/dist` ([`www/scripts/test_built_site.mjs`](../../www/scripts/test_built_site.mjs), [`www/tests/tech-and-llms.test.mjs`](../../www/tests/tech-and-llms.test.mjs), and [`www/scripts/verify-wcag-cls.mjs`](../../www/scripts/verify-wcag-cls.mjs)) rather than Cobertura line/branch coverage.
+- **`validatedDeclarative` (`github-actions-workflow`, 5 files in `github-automation`):** `.github/workflows/{azure-static-web-apps-preview,azure-static-web-apps,governance-validation,required-pr-validation,uptime-apex-monitor}.yml`. `isValidWorkflowDeclarativeContent` checks only that each workflow file is non-empty and contains top-level `name:`, `on:`, and `jobs:` markers; it does not inspect `run:` shell blocks or GitHub Actions expressions and therefore does not prove the absence of inline executable logic. Complex release, preview, HTTP/CSP, and alert logic is extracted into Cobertura-measured `.github/scripts/*.mjs` and `.NET 11` modules, while workflow `run:` steps, `if:` conditions, job isolation, secretless PR boundaries, SLSA `attest` gating, and step ordering are verified by static governance and contract tests (`GovernanceValidator.ValidateDeploymentBoundary` in `validation-tool`, `.github/scripts/release.test.mjs`, `.github/scripts/swa-preview.test.mjs`, `.github/scripts/uptime-alert.test.mjs`, and `scripts/coverage/gate.test.mjs`) rather than Cobertura measurement.
 - **`validatedMetadata` (`monitor-friend-assembly`, 1 file in `monitor`):** `scripts/monitor/InternalsVisibleTo.cs` contains no executable IL for Cobertura to instrument. `gate.mjs` matches its exact contents against `using System.Runtime.CompilerServices;` plus `[assembly: InternalsVisibleTo("JamulaMonitor.Tests")]` and fails closed on any comment, directive, additional attribute, or executable statement; `AssemblyMetadata_GrantsInternalsOnlyToMonitorTests` verifies that the compiled assembly exposes internals solely to `JamulaMonitor.Tests` while keeping `Monitor` non-public.
 - **`excludedSources` (34 test-only and collector-driver files; zero production exclusions):**
   - **`.NET 11` offline test runners (`13` files):** `accelerator/{Telemetry,Authorization,ServiceDefaults,Connectors,Rag,Api,AppHost}.Tests/Program.cs`, `scripts/mbr/tests/{Program,MbrIntegrationTests}.cs`, `scripts/monitor/tests/{Program,SelfTests}.cs`, `scripts/mcp/tests/Program.cs`, `scripts/validation.tests/Program.cs`, and `scripts/validation.cli.tests/Program.cs`.
@@ -62,11 +62,19 @@ In GitHub Actions, [`.github/workflows/required-pr-validation.yml`](../../.githu
 
 ```sh
 npm --prefix www ci
+dotnet tool install --tool-path "$RUNNER_TEMP/dotnet-tools" dotnet-coverage --version 18.12.0
+export DOTNET_COVERAGE_BIN="$RUNNER_TEMP/dotnet-tools/dotnet-coverage"
 dotnet run --project scripts/validation/JamulaValidation.csproj --configuration Release -- validate-governance .
 node scripts/coverage/collect.mjs artifacts/coverage && node scripts/coverage/gate.mjs artifacts/coverage artifacts/coverage/summary.json
 ```
 
-On Windows developer workstations (especially when parallel worktrees build `.NET 11` projects concurrently), disable reusable `MSBuild` and shared `VBCSCompiler` server nodes so profiler pipes close deterministically after each `dotnet-coverage` session:
+On Windows developer workstations, [`scripts/coverage/collect.mjs`](../../scripts/coverage/collect.mjs) invokes `$env:DOTNET_COVERAGE_BIN` or `dotnet-coverage` on `PATH` directly and never installs it automatically. Before running collection locally, install pinned `dotnet-coverage` `18.12.0` (see [`scripts/coverage/README.md`](../../scripts/coverage/README.md#collecting-reports)) and ensure `$HOME\.dotnet\tools` is on `PATH`—or install to an isolated `--tool-path` and set `$env:DOTNET_COVERAGE_BIN` to that executable:
+
+```powershell
+dotnet tool install --global dotnet-coverage --version 18.12.0
+```
+
+When running collection on Windows (especially when parallel worktrees build `.NET 11` projects concurrently), also disable reusable `MSBuild` and shared `VBCSCompiler` server nodes so profiler pipes close deterministically after each `dotnet-coverage` session:
 
 ```powershell
 $env:MSBUILDDISABLENODEREUSE = "1"
@@ -80,7 +88,7 @@ node scripts/coverage/collect.mjs artifacts/coverage; if ($LASTEXITCODE -ne 0) {
 node scripts/coverage/gate.mjs artifacts/coverage artifacts/coverage/summary.json
 ```
 
-### 2.1 Exact Cobertura counts across all 14 components (`main` `2ba69032d8350a3f7c5e5eceec0f3d04133d943e`)
+### 2.1 Exact Cobertura counts across all 14 components (`main` `e753976bed605d3a59a1d971a57ff6f678e43a37` / `db39aa518cd99aa126f3b15a144abfdb2aba2dcf`)
 
 Collected with `c8` `11.0.0` (from `www/package-lock.json`) and `dotnet-coverage` `18.12.0` (`[win-arm64 - .NET 11.0.0]`, SDK `11.0.100`) and evaluated by [`scripts/coverage/gate.mjs`](../../scripts/coverage/gate.mjs) (`lineThresholdPercent: 95`, `branchThresholdPercent: 90`; integer cross-multiplication prevents sub-threshold rounding):
 
@@ -157,7 +165,7 @@ All **17** offline test suites (**5** Node.js TAP suites and **12** `.NET 11` te
 | `accelerator-apphost-tests` | `dotnet run --no-build --configuration Release --project accelerator/AppHost.Tests/JamulaAccelerator.AppHost.Tests.csproj` | `1` assertion suite | `1,114.7` | `3,647.5` | `0 / 0` |
 | **Total (`17` suites)** | **`5` Node.js TAP suites (`337`) + `12` `.NET 11` projects (`355`)** | **`692` reported checks** | **`52,567.0` (wall)** | **`12,925.0` (wall)** | **`0 / 0` (`0.00%`)** |
 
-*Counting note:* The `7` `JamulaAccelerator.*.Tests` projects execute top-level deterministic `Check(...)` / `ExpectThrows(...)` programs that exit `0` with one summary line each (counted as `1` suite unit above rather than inflating runner counts), and `Required PR Validation` additionally reruns `test_built_site.mjs` (`55`) and `www/tests/*.test.mjs` (`116`) against the versionless preview build (`PUBLIC_RELEASE_VERSION=""`, `EXPECT_NO_RELEASE="1"`), adding `171` versionless checks (`863` total runner checks in CI when `www/` changes).
+*Counting note:* **`692`** is the single-pass 17-suite local benchmark tally above (`3` passes = `2,076` checks per mode in §4.2), where the `7` `JamulaAccelerator.*.Tests` projects execute top-level deterministic `Check(...)` / `ExpectThrows(...)` programs that exit `0` with one summary line each (`1` suite unit each rather than inflated assertion counts). In CI ([`.github/workflows/required-pr-validation.yml`](../../.github/workflows/required-pr-validation.yml)), **`171`** is only the additional versionless-preview website pass (`55` in `test_built_site.mjs` + `116` in `www/tests/*.test.mjs` with `PUBLIC_RELEASE_VERSION=""` and `EXPECT_NO_RELEASE="1"`), not total CI executions: the workflow runs a standalone `scripts/coverage/gate.test.mjs` pre-check (`34`), conditional release (`171`) and versionless (`171`) website passes plus containerized `verify-wcag-cls.mjs` (`10` route/viewport checks) when `www/` changes, conditional `JamulaMonitor --self-test` (`62`) when `scripts/monitor/`, `global.json`, or `Directory.Build.props` changes, `validate-governance .`, and `scripts/coverage/collect.mjs` (`685` coverage-instrumented runner checks: `116` in `www/tests/*.test.mjs`, `7` in `collect-astro-config-coverage.mjs`, `41` in `measure-local-performance.test.mjs` + `verify-wcag-cls.test.mjs`, `103` in `.github/scripts/*.test.mjs`, `29` in `scripts/mbr/tests/ui.test.mjs`, `34` in `scripts/coverage/gate.test.mjs`, and `355` across the `12` `.NET 11` test projects) — totaling `719` runner-reported test checks on base runs, `1,061` when `www/` changes, and `1,123` when both `www/` and monitor inputs change.
 
 ### 4.2 Multi-run wall-clock comparison, parallel speedup, and flake rate
 
@@ -169,14 +177,14 @@ All **17** offline test suites (**5** Node.js TAP suites and **12** `.NET 11` te
 
 All 17 suites use isolated temporary directories, ephemeral `127.0.0.1:0` loopback ports, and injected `TimeProvider` / fake clocks, so process-level parallel execution achieved a **`4.07x` median speedup** bounded by the longest single suite (`validation-tests`, which spawns `git check-ignore` subprocesses across governance fixtures at `12.17–13.13 s`).
 
-### 4.3 Provisional baseline-backed CI duration and regression budgets
+### 4.3 Baseline-backed local suite budgets and unestablished full-job CI budget
 
-Per `#109`, numeric duration and regression budgets are set from observed baselines and remain **provisional** pending a multi-week distribution of GitHub-hosted `ubuntu-latest` CI runs:
+Per `#109`, numeric duration and regression gates are established **only** where comparable baseline timings have been recorded:
 
-- **Prebuilt parallel suite budget (local / multi-core benchmark):** target **`<= 30 s`**, investigation threshold **`<= 45 s`** (`~2.3x–3.5x` the `12.93 s` 12-core local median to account for 4-vCPU `ubuntu-latest` runner scheduling contention).
-- **Prebuilt sequential suite budget:** target **`<= 90 s`**, investigation threshold **`<= 120 s`** (`~1.7x–2.3x` the `52.57 s` local median).
-- **Full `Required PR Validation` CI job budget** (including verified `npm` install, `npm --prefix www ci`, dual release + versionless Astro builds, `--network=none` Docker Playwright WCAG/CLS verification, `.NET 11` SDK + `dotnet-coverage` setup, cold Release compilation, and sequential 14-component Cobertura collection + `gate.mjs`): provisional target **`<= 8 minutes`**, investigation ceiling **`<= 12 minutes`** on `ubuntu-latest`.
-- **Per-suite regression trigger & zero-flake rule:** Investigate any PR that increases an individual prebuilt suite's median runtime by **`> 25%` and `> 2.0 s`** without proportionate new test scope. Security, authorization, tenant-isolation, artifact-validation, and coverage-gate suites maintain a **0% flake budget** (flaky checks are treated as defects, never retried-to-green).
+- **Prebuilt parallel suite budget (local / multi-core benchmark, baseline-backed from §4.2):** provisional target **`<= 30 s`**, investigation threshold **`<= 45 s`** (`~2.3x–3.5x` the observed `12.93 s` 12-core `win-arm64` median).
+- **Prebuilt sequential suite budget (local / `--no-build` benchmark, baseline-backed from §4.2):** provisional target **`<= 90 s`**, investigation threshold **`<= 120 s`** (`~1.7x–2.3x` the observed `52.57 s` local median).
+- **Full `Required PR Validation` CI job budget (`ubuntu-latest`): UNESTABLISHED.** The §4.1–§4.2 timings measure warm, prebuilt (`--no-build` / prebuilt `www/dist`) suites on a 12-core `win-arm64` workstation and do **not** measure the end-to-end GitHub-hosted `ubuntu-latest` job (verified `npm` install, `npm --prefix www ci`, dual release + versionless Astro builds, `--network=none` Docker Playwright WCAG/CLS verification, `.NET 11` SDK + `dotnet-coverage` setup, cold Release compilation, conditional `JamulaMonitor --self-test`, and sequential 14-component Cobertura collection + `gate.mjs`). No numeric full-job `ubuntu-latest` duration budget is claimed until repeated full-path (`website=true` and `monitor=true`) `ubuntu-latest` CI runs on `main` are recorded and summarized.
+- **Per-suite regression trigger & zero-flake rule:** Investigate any PR that increases an individual prebuilt suite's median runtime by **`> 25%` and `> 2.0 s`** on the same benchmark host without proportionate new test scope. Security, authorization, tenant-isolation, artifact-validation, and coverage-gate suites maintain a **0% flake budget** (flaky checks are treated as defects, never retried-to-green).
 - **Environment caveats:** Local measurements ran on warm OS/NuGet caches with `--no-build` on 12-core `win-arm64` hardware; `collect.mjs` runs `c8` and `dotnet-coverage` sequentially with CLR profiler instrumentation overhead; and concurrent Windows worktrees must pass `--disable-build-servers` / `UseSharedCompilation=false` / `MSBUILDDISABLENODEREUSE=1` to avoid cross-worktree `VBCSCompiler` and `MSBuild` node contention.
 
 ---
@@ -216,7 +224,104 @@ Observed result (`2026-12-07 UTC`, Chromium `159.0.8154.6`, Playwright `1.65.1`,
 
 ### 5.3 Containerized `--network=none` 50-sample lab route measurements and built payload sizes
 
-Using the same `--network=none` container (`verifyKernelNetworkNone()` verified, cache disabled via CDP, service workers blocked, fresh browser context per sample, consent unsettled/default-off, `500 ms` post-`load` settle window) and the repository's `installPerformanceObservers` / `extractPerformanceMetrics` collectors across all **5** built routes (`5` cold-context samples × `5` routes × `2` viewports = **`50` samples**, `0` external requests; values below show **`median [min, max]`**):
+Reproducible containerized 50-sample invocation importing `VIEWPORTS` (`desktop` `1365×768` DPR `1`; `mobile` `390×844` DPR `2` with `isMobile: true, hasTouch: true`), `discoverRoutes`, `startDistServer`, and `verifyKernelNetworkNone` from [`www/scripts/verify-wcag-cls.mjs`](../../www/scripts/verify-wcag-cls.mjs) alongside `installPerformanceObservers` and `extractPerformanceMetrics` from [`www/scripts/measure-local-performance.mjs`](../../www/scripts/measure-local-performance.mjs) (`5` cold-context samples × `5` routes × `2` viewports = **`50` samples**, `serviceWorkers: "block"`, CDP `Network.setCacheDisabled({ cacheDisabled: true })`, `waitUntil: "load"`, `500 ms` post-`load` settle window, `0` external requests, and sorted 5-sample **`median` (`sorted[2]`) `[min` (`sorted[0]`), `max` (`sorted[4]`)]`** aggregation):
+
+```sh
+PUBLIC_RELEASE_VERSION=0.1.0 npm --prefix www run build
+docker run --rm -i --network=none --cap-drop=ALL --security-opt=no-new-privileges \
+  -v "$PWD:/work:ro" -w /work/www \
+  mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 \
+  node --input-type=module - <<'EOF'
+import { stat } from "node:fs/promises";
+import path from "node:path";
+import { chromium } from "/work/www/node_modules/playwright/index.mjs";
+import {
+  discoverRoutes,
+  startDistServer,
+  verifyKernelNetworkNone,
+  VIEWPORTS,
+} from "/work/www/scripts/verify-wcag-cls.mjs";
+import {
+  installPerformanceObservers,
+  extractPerformanceMetrics,
+} from "/work/www/scripts/measure-local-performance.mjs";
+
+const summarizeFive = (values) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return { median: sorted[2], min: sorted[0], max: sorted[4] };
+};
+
+await verifyKernelNetworkNone();
+const distRoot = "/work/www/dist";
+const routes = await discoverRoutes(distRoot);
+const server = await startDistServer(distRoot);
+const externalRequests = [];
+const cells = [];
+let browser;
+
+try {
+  browser = await chromium.launch({ headless: true });
+  for (const route of routes) {
+    const htmlRel = route === "/404.html" ? "404.html" : `${route.slice(1)}index.html`;
+    const { size: htmlBytes } = await stat(path.join(distRoot, htmlRel));
+    for (const viewport of VIEWPORTS) {
+      const samples = [];
+      for (let sample = 1; sample <= 5; sample++) {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          isMobile: viewport.isMobile,
+          hasTouch: viewport.hasTouch,
+          deviceScaleFactor: viewport.deviceScaleFactor,
+          serviceWorkers: "block",
+        });
+        try {
+          context.on("request", (request) => {
+            if (!request.url().startsWith(`${server.origin}/`)) {
+              externalRequests.push(request.url());
+            }
+          });
+          await context.addInitScript(installPerformanceObservers);
+          const page = await context.newPage();
+          const cdp = await context.newCDPSession(page);
+          await cdp.send("Network.enable");
+          await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+          await page.goto(`${server.origin}${route}`, { waitUntil: "load" });
+          await page.waitForTimeout(500);
+          const metrics = await page.evaluate(extractPerformanceMetrics);
+          if (metrics.lcp == null || metrics.fcp == null || metrics.ttfb == null) {
+            throw new Error(`Missing timing sample for ${viewport.name} ${route} (#${sample})`);
+          }
+          const totalTransferEstimate =
+            (metrics.documentTransfer ?? 0) +
+            metrics.resources.reduce((sum, entry) => sum + (entry.transferSize ?? 0), 0);
+          samples.push({ ...metrics, totalTransferEstimate });
+        } finally {
+          await context.close();
+        }
+      }
+      cells.push({
+        route,
+        htmlBytes,
+        loopbackTransferBytes: summarizeFive(samples.map((s) => s.totalTransferEstimate)),
+        viewport: `${viewport.name} (${viewport.width}x${viewport.height}, DPR ${viewport.deviceScaleFactor})`,
+        samples: samples.length,
+        lcpMs: summarizeFive(samples.map((s) => s.lcp)),
+        fcpMs: summarizeFive(samples.map((s) => s.fcp)),
+        ttfbMs: summarizeFive(samples.map((s) => s.ttfb)),
+        cls: summarizeFive(samples.map((s) => s.cls)),
+      });
+    }
+  }
+  if (externalRequests.length !== 0) {
+    throw new Error(`Unexpected external requests: ${externalRequests.join(", ")}`);
+  }
+  console.log(JSON.stringify({ externalRequests: externalRequests.length, cells }, null, 2));
+} finally {
+  await browser?.close();
+  await server.close();
+}
+EOF
+```
 
 | Route | HTML file bytes (`<=75 KiB`) | Loopback transfer sum (`<=900 KiB`) | Viewport | Samples | LCP ms (lab `<=2,500`) | FCP ms (lab `<=1,800`) | TTFB ms (lab `<=800`) | CLS (`<=0.1`) |
 |---|---:|---:|---|---:|---:|---:|---:|---:|
@@ -251,7 +356,7 @@ Built static asset inventory in `www/dist` (`PUBLIC_RELEASE_VERSION=0.1.0`):
 
 ## 6. M02.99 (`#191`) exact-HEAD verification summary
 
-| `M02` requirement | Evidence in current `main` (`2ba69032d8350a3f7c5e5eceec0f3d04133d943e`) | Disposition |
+| `M02` requirement | Evidence in current `main` (`db39aa518cd99aa126f3b15a144abfdb2aba2dcf`) | Disposition |
 |---|---|---|
 | `M02.01` (`#110`) Python script retirement | Zero `.py` files in repository; `scripts/validation/` (`.NET 11`) passes `52` unit + `7` CLI offline checks and `validate-governance .`. | Verified |
 | `M02.02` `.NET 11` (`net11.0`) & ESM toolchain | [`global.json`](../../global.json) (`11.0.100`), [`Directory.Build.props`](../../Directory.Build.props) (`net11.0`), [`Jamula.slnx`](../../Jamula.slnx) (`19` projects), and native `.mjs`/`.ts` scripts build and pass with `TreatWarningsAsErrors=true`. | Verified |
