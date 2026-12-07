@@ -428,6 +428,76 @@ Check(GroundedCitationVerifier.Verify(
     "NONCE123").Answered,
     "Single-noun coordination ('Alpha and Beta') must merge cleanly into its clause and pass.");
 
+// Comma-coordinated role swap, single-target negation binding, negated-repo modifier, and negated-CJK visibility regressions.
+var commaRoleDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("m365-graph", "sp-comma", "CommaRoles.md", "v1", "https://contoso.sharepoint.com/CommaRoles.md", "text/markdown", 140, now),
+    "Admin users are allowed kill-switch updates, viewer users are denied kill-switch updates.",
+    "FP-COMMA");
+var commaRoleMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = commaRoleDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "Admin users are denied kill-switch updates, viewer users are allowed kill-switch updates [source:src-1].",
+    commaRoleMap,
+    "NONCE123").Answered,
+    "Comma-coordinated role grant inversion must fail closed.");
+Check(GroundedCitationVerifier.Verify(
+    "Admin users are allowed kill-switch updates, viewer users are denied kill-switch updates [source:src-1].",
+    commaRoleMap,
+    "NONCE123").Answered,
+    "Comma-coordinated role grants matching each subject's polarity must pass.");
+
+var kvNotAllowPublicDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("google-drive", "gd-kv-pub", "KvAccess.md", "v1", "https://drive.google.com/file/d/gd-kv-pub/view", "text/markdown", 100, now),
+    "Key Vault does not allow public access.",
+    "FP-KVPUB");
+var kvNotAllowPublicMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = kvNotAllowPublicDoc };
+Check(GroundedCitationVerifier.Verify(
+    "Key Vault denies public access [source:src-1].",
+    kvNotAllowPublicMap,
+    "NONCE123").Answered,
+    "'Key Vault denies public access' must pass against 'Key Vault does not allow public access' without flipping 'public'.");
+Check(!GroundedCitationVerifier.Verify(
+    "Key Vault denies private access [source:src-1].",
+    kvNotAllowPublicMap,
+    "NONCE123").Answered,
+    "'Key Vault denies private access' must fail closed against 'Key Vault does not allow public access'.");
+
+var neverStoredEncryptedDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("box", "box-enc", "RepoSecrets.md", "v1", "https://app.box.com/file/box-enc", "text/markdown", 110, now),
+    "In client environments, customer secrets are never stored in encrypted repositories.",
+    "FP-ENC");
+var neverStoredEncryptedMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = neverStoredEncryptedDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "Customer secrets are stored in plaintext repositories [source:src-1].",
+    neverStoredEncryptedMap,
+    "NONCE123").Answered,
+    "Predicate negation 'never stored' must not flip 'encrypted repositories' to 'plaintext repositories'.");
+Check(GroundedCitationVerifier.Verify(
+    "Customer secrets are never stored in encrypted repositories [source:src-1].",
+    neverStoredEncryptedMap,
+    "NONCE123").Answered,
+    "Matching negated predicate with leading prepositional phrase in source must pass.");
+
+var jaNegSourceDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("box", "box-ja-neg", "NegJa.md", "v1", "https://app.box.com/file/box-ja-neg", "text/markdown", 110, now),
+    "監査ログは非公開で保持されません。外部共有は許可されません。",
+    "FP-JANEG");
+var jaNegSourceMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = jaNegSourceDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "監査ログは公開で保持されます [source:src-1]。",
+    jaNegSourceMap,
+    "NONCE123").Answered,
+    "Negated Japanese retention verb ('保持されません') must not flip '非公開' to '公開'.");
+Check(GroundedCitationVerifier.Verify(
+    "監査ログは非公開で保持されません [source:src-1]。",
+    jaNegSourceMap,
+    "NONCE123").Answered,
+    "Matching negated Japanese retention source must pass.");
+Check(GroundedCitationVerifier.Verify(
+    "外部共有は禁止されます [source:src-1]。",
+    jaNegSourceMap,
+    "NONCE123").Answered,
+    "Directly negated Japanese permission ('許可されません') must align with '禁止されます'.");
+
 // 4. End-to-end CitedRagService offline integration tests.
 var memberships = new InMemoryCustomerMembershipStore();
 var acls = new InMemoryResourceAclStore();
