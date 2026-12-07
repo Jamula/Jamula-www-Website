@@ -315,16 +315,9 @@ public static class GroundedCitationVerifier
         }
 
         var scrubbedText = normalizedText.Replace("非公開", "\uE000", StringComparison.Ordinal);
-        foreach (var marker in cjkMarkers)
-        {
-            var target = marker == "非公開" ? "\uE000" : marker;
-            if (scrubbedText.Contains(target, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return cjkMarkers
+            .Select(marker => marker == "非公開" ? "\uE000" : marker)
+            .Any(target => scrubbedText.Contains(target, StringComparison.Ordinal));
     }
 
     private static bool HasNegationMarker(HashSet<string> surfaceWords, string normalizedText) =>
@@ -356,9 +349,8 @@ public static class GroundedCitationVerifier
             .Where(token => !StopWords.Contains(token))
             .ToHashSet(StringComparer.Ordinal);
 
-        foreach (Match match in CjkContentRunPattern.Matches(normalized))
+        foreach (var run in CjkContentRunPattern.Matches(normalized).Select(match => match.Value))
         {
-            var run = match.Value;
             for (var i = 0; i <= run.Length - 2; i++)
             {
                 tokens.Add(run.Substring(i, 2));
