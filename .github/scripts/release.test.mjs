@@ -11,6 +11,7 @@ import {
   verifyMetadata,
   packageReleaseAsset,
   verifyRollbackAsset,
+  verifyArtifactDigest,
   verifyRollbackMetadata,
   extractSelectionField,
   runReleaseCli,
@@ -542,6 +543,21 @@ test("deployment record CLI rejects unknown commands and verify errors without c
   assert.ifError(badVerify.error);
   assert.equal(badVerify.status, 1);
   assert.match(badVerify.stderr, /unexpected URL/);
+
+  const badVerifyHosts = spawnSync(
+    process.execPath,
+    [path.join(__dirname, "production-deployment.mjs"), "verify-hosts"],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        RELEASE_VERSION: "bad",
+      },
+    },
+  );
+  assert.ifError(badVerifyHosts.error);
+  assert.equal(badVerifyHosts.status, 1);
+  assert.match(badVerifyHosts.stderr, /Invalid release version/);
 });
 
 test("verifyProductionSite enforces readiness, release metadata, headers, robots, and 404 contracts", async (t) => {
@@ -941,8 +957,14 @@ test("release wiring preserves isolation, serialization and publication ordering
     /permissions:\n  contents: read/,
   );
   assert.ok(
-    publish.indexOf('for url in "$NET_URL" "$COM_URL"') <
-      publish.indexOf("gh api --method POST"),
+    publish.includes(
+      "node .github/scripts/production-deployment.mjs verify-hosts",
+    ),
+  );
+  assert.ok(
+    publish.indexOf(
+      "node .github/scripts/production-deployment.mjs verify-hosts",
+    ) < publish.indexOf("gh api --method POST"),
   );
   assert.ok(
     publish.indexOf("gh api --method POST") <
@@ -984,12 +1006,8 @@ test("publication fails before writing on stale identity, main or history", () =
     .match(/        run: \|\n([\s\S]*)/)[1]
     .replace(/^          /gm, "");
   for (const [scenario, overrides, expected] of [
-    ["success", {}, [true, true, false]],
-    [
-      "fix reuse",
-      { CHANGE_TYPE: "fix", TEST_EXISTING: "1" },
-      [false, false, true],
-    ],
+    ["success", {}, [true, true]],
+    ["fix reuse", { CHANGE_TYPE: "fix", TEST_EXISTING: "1" }, [false, false]],
     [
       "rollback exact artifact",
       {
@@ -1000,21 +1018,33 @@ test("publication fails before writing on stale identity, main or history", () =
         TEST_EXISTING: "1",
         TEST_WITH_ASSETS: "1",
       },
-      [false, false, false],
+      [false, false],
+    ],
+    [
+      "rollback actions artifact",
+      {
+        CHANGE_TYPE: "rollback",
+        ROLLBACK_TAG: "v0.1.0",
+        ROLLBACK_RUN_ID: "47732869212",
+        ARTIFACT_SHA: oldSha,
+        ARTIFACT_RUN_ID: "47732869212",
+        TEST_EXISTING: "1",
+      },
+      [false, false],
     ],
     [
       "fix moved tag",
       { CHANGE_TYPE: "fix", TEST_EXISTING: "1", TEST_MOVED: "1" },
-      [false, false, false],
+      [false, false],
     ],
-    ["stale site", { TEST_VERSION: "0.0.9" }, [false, false, false]],
-    ["stale main", { TEST_MAIN: oldSha }, [false, false, false]],
-    ["changed history", { TEST_HISTORY: "1" }, [false, false, false]],
-    ["release creation failure", { TEST_FAILURE: "1" }, [true, false, false]],
+    ["stale site", { TEST_VERSION: "0.0.9" }, [false, false]],
+    ["stale main", { TEST_MAIN: oldSha }, [false, false]],
+    ["changed history", { TEST_HISTORY: "1" }, [false, false]],
+    ["release creation failure", { TEST_FAILURE: "1" }, [true, false]],
     [
       "main advanced after release creation",
       { TEST_MAIN_AFTER_RELEASE: "1" },
-      [true, true, false],
+      [true, true],
     ],
   ]) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "release-test-"));
@@ -1022,11 +1052,18 @@ test("publication fails before writing on stale identity, main or history", () =
       fs.mkdirSync(path.join(directory, ".github/scripts"), {
         recursive: true,
       });
-      fs.copyFileSync(
-        path.join(__dirname, "release.mjs"),
-        path.join(directory, ".github/scripts/release.mjs"),
-      );
-      if (overrides.CHANGE_TYPE !== "rollback") {
+      for (const scriptFile of [
+        "release.mjs",
+        "production-deployment.mjs",
+        "verify-preview.mjs",
+        "verify-swa-csp.mjs",
+      ]) {
+        fs.copyFileSync(
+          path.join(__dirname, scriptFile),
+          path.join(directory, ".github/scripts", scriptFile),
+        );
+      }
+      if ((overrides.CHANGE_TYPE || "material") === "material") {
         const distDir = path.join(directory, "sample-dist");
         fs.mkdirSync(distDir, { recursive: true });
         fs.writeFileSync(path.join(distDir, "index.html"), "<title>J</title>");
@@ -1047,7 +1084,7 @@ test("publication fails before writing on stale identity, main or history", () =
         );
         packageReleaseAsset(
           distDir,
-          path.join(directory, ".release-assets"),
+          path.join(directory, "release-assets"),
           "0.1.0",
           sha,
         );
@@ -1066,17 +1103,59 @@ test("publication fails before writing on stale identity, main or history", () =
             },
           ]
         : [];
+      const rollbackRun = overrides.ROLLBACK_RUN_ID
+        ? {
+            id: Number(overrides.ROLLBACK_RUN_ID),
+            event: "workflow_dispatch",
+            head_branch: "main",
+            conclusion: "success",
+            head_sha: oldSha,
+          }
+        : null;
+      const runArtifacts = overrides.ROLLBACK_RUN_ID
+        ? [
+            {
+              id: 901,
+              name: `swa-site-${oldSha}`,
+              expired: false,
+              size_in_bytes: 1024,
+              digest: `sha256:${"e".repeat(64)}`,
+              workflow_run: {
+                id: Number(overrides.ROLLBACK_RUN_ID),
+                head_sha: oldSha,
+              },
+            },
+          ]
+        : [];
       const probedUrls = path.join(directory, "probed-urls.txt");
       const shell = `
-        curl() {
-          local url=""
-          while [[ $# -gt 0 ]]; do
-            if [[ "$1" == "--output" ]]; then file="$2"; shift 2
-            elif [[ "$1" == https://* ]]; then url="$1"; shift
-            else shift; fi
-          done
-          printf '%s\\n' "$url" >> probed-urls.txt
-          printf '{"version":"%s","revision":"%s","run":"%s","attempt":"1"}' "\${TEST_VERSION:-0.1.0}" "\${ARTIFACT_SHA:-$DEPLOYMENT_SHA}" "\${ARTIFACT_RUN_ID:-1}" > "$file"
+        node() {
+          if [[ "$1 $2" == ".github/scripts/production-deployment.mjs"*"verify-hosts"* || ( "$1" == ".github/scripts/production-deployment.mjs" && "$2" == "verify-hosts" ) ]]; then
+            command node --input-type=module -e '
+              import fs from "node:fs";
+              import { verifyLiveHostsMetadata } from "./.github/scripts/production-deployment.mjs";
+              await verifyLiveHostsMetadata(process.env, {
+                sleep: async () => {},
+                request: async (url) => {
+                  fs.appendFileSync("probed-urls.txt", \`\${url}\\n\`);
+                  return {
+                    status: 200,
+                    headers: {},
+                    body: Buffer.from(
+                      JSON.stringify({
+                        version: process.env.TEST_VERSION || "0.1.0",
+                        revision: process.env.ARTIFACT_SHA || process.env.DEPLOYMENT_SHA,
+                        run: process.env.ARTIFACT_RUN_ID || "1",
+                        attempt: "1",
+                      }),
+                    ),
+                  };
+                },
+              });
+            ' -- eval.mjs
+            return $?
+          fi
+          command node "$@"
         }
         gh() {
           case "$*" in
@@ -1089,17 +1168,20 @@ test("publication fails before writing on stale identity, main or history", () =
             *tags?per_page=100*)
               if [[ -n "\${TEST_HISTORY:-}\${TEST_EXISTING:-}" ]]; then printf '[[{"name":"v0.1.0","commit":{"sha":"%s"}}]]' "$TEST_MAIN_HISTORY"; else printf '[[]]'; fi ;;
             *releases?per_page=100*)
-              if [[ -n "\${TEST_HISTORY:-}\${TEST_EXISTING:-}" ]]; then printf '[[{"tag_name":"v0.1.0","draft":false,"prerelease":false,"assets":%s}]]' '${JSON.stringify(existingAssets)}'; else printf '[[]]'; fi ;;
+              if [[ -n "\${TEST_HISTORY:-}\${TEST_EXISTING:-}" ]]; then printf '[[{"tag_name":"v0.1.0","draft":false,"prerelease":false,"assets":%s}]]' "$TEST_EXISTING_ASSETS"; else printf '[[]]'; fi ;;
+            *actions/runs/*/artifacts*)
+              printf '%s' "$TEST_RUN_ARTIFACTS" ;;
+            *actions/runs/*)
+              printf '%s' "$TEST_ROLLBACK_RUN" ;;
             *git/refs*) : > tag-created ;;
             release\\ create*)
-              [[ "$*" == *".release-assets/swa-site-v0.1.0-$DEPLOYMENT_SHA.zip"* ]] || return 98
-              [[ "$*" == *".release-assets/swa-site-v0.1.0-$DEPLOYMENT_SHA.zip.sha256"* ]] || return 97
+              [[ "$*" != *".release-assets/"* ]] || return 96
+              [[ "$*" == *"release-assets/swa-site-v0.1.0-$DEPLOYMENT_SHA.zip"* ]] || return 98
+              [[ "$*" == *"release-assets/swa-site-v0.1.0-$DEPLOYMENT_SHA.zip.sha256"* ]] || return 97
               [[ -z "\${TEST_FAILURE:-}" ]] || return 1
               : > release-created ;;
             release\\ upload*)
-              [[ "$*" == *".release-assets/swa-site-v0.1.0-$DEPLOYMENT_SHA.zip"* ]] || return 96
-              [[ "$*" == *".release-assets/swa-site-v0.1.0-$DEPLOYMENT_SHA.zip.sha256"* ]] || return 95
-              : > release-uploaded ;;
+              return 95 ;;
             *) return 99 ;;
           esac
         }
@@ -1113,6 +1195,9 @@ test("publication fails before writing on stale identity, main or history", () =
           ...overrides,
           DEPLOYMENT_SHA: sha,
           TEST_MAIN_HISTORY: overrides.TEST_MOVED ? sha : oldSha,
+          TEST_EXISTING_ASSETS: JSON.stringify(existingAssets),
+          TEST_ROLLBACK_RUN: JSON.stringify(rollbackRun),
+          TEST_RUN_ARTIFACTS: JSON.stringify([{ artifacts: runArtifacts }]),
           RELEASE_VERSION: "0.1.0",
           RELEASE_ATTEMPT: "1",
           GITHUB_RUN_ID: "1",
@@ -1129,7 +1214,13 @@ test("publication fails before writing on stale identity, main or history", () =
                 : [],
               overrides.CHANGE_TYPE || "material",
               sha,
-              overrides.ROLLBACK_TAG || "",
+              {
+                rollbackTag: overrides.ROLLBACK_TAG || "",
+                rollbackSha: overrides.ROLLBACK_SHA || "",
+                rollbackRunId: overrides.ROLLBACK_RUN_ID || "",
+                rollbackRun,
+                runArtifacts,
+              },
             ),
           ),
         },
@@ -1137,7 +1228,12 @@ test("publication fails before writing on stale identity, main or history", () =
       assert.ifError(result.error);
       assert.equal(
         result.status === 0,
-        ["success", "fix reuse", "rollback exact artifact"].includes(scenario),
+        [
+          "success",
+          "fix reuse",
+          "rollback exact artifact",
+          "rollback actions artifact",
+        ].includes(scenario),
         result.stderr,
       );
       if (result.status === 0) {
@@ -1153,7 +1249,7 @@ test("publication fails before writing on stale identity, main or history", () =
         ]);
       }
       assert.deepEqual(
-        ["tag-created", "release-created", "release-uploaded"].map((file) =>
+        ["tag-created", "release-created"].map((file) =>
           fs.existsSync(path.join(directory, file)),
         ),
         expected,
@@ -1693,8 +1789,9 @@ test("dual-site recovery rehearsal covers partial failures, first-release recove
   );
 });
 
-test("selectRelease validates published rollback assets and rejects missing or malformed assets", () => {
+test("selectRelease validates published rollback assets and retained Actions run artifacts while rejecting malformed selectors", () => {
   const fixSha = "c".repeat(40);
+  const missingSha = "d".repeat(40);
   const tags = [tag("0.1.0", oldSha), tag("0.1.1", sha)];
   const releases = [
     {
@@ -1720,26 +1817,248 @@ test("selectRelease validates published rollback assets and rejects missing or m
     },
   ];
 
-  const selected = selectRelease(tags, releases, "rollback", sha, "v0.1.0");
-  assert.equal(selected.version, "0.1.0");
-  assert.equal(selected.releaseSha, fixSha);
-  assert.equal(selected.assetName, `swa-site-v0.1.0-${fixSha}.zip`);
+  // Canonical tag SHA is selected by default even when a newer fix SHA asset exists
+  const canonicalSelected = selectRelease(
+    tags,
+    releases,
+    "rollback",
+    sha,
+    "v0.1.0",
+  );
+  assert.equal(canonicalSelected.version, "0.1.0");
+  assert.equal(canonicalSelected.releaseSha, oldSha);
+  assert.equal(canonicalSelected.source, "release-asset");
+  assert.equal(canonicalSelected.assetName, `swa-site-v0.1.0-${oldSha}.zip`);
   assert.equal(
-    selected.checksumAssetName,
+    canonicalSelected.checksumAssetName,
+    `swa-site-v0.1.0-${oldSha}.zip.sha256`,
+  );
+  assert.match(canonicalSelected.fingerprint, /^[0-9a-f]{64}$/);
+
+  // Explicit rollbackSha selects a specific non-tag asset from the release
+  const explicitSelected = selectRelease(tags, releases, "rollback", sha, {
+    rollbackTag: "v0.1.0",
+    rollbackSha: fixSha,
+  });
+  assert.equal(explicitSelected.version, "0.1.0");
+  assert.equal(explicitSelected.releaseSha, fixSha);
+  assert.equal(explicitSelected.source, "release-asset");
+  assert.equal(explicitSelected.assetName, `swa-site-v0.1.0-${fixSha}.zip`);
+  assert.equal(
+    explicitSelected.checksumAssetName,
     `swa-site-v0.1.0-${fixSha}.zip.sha256`,
   );
-  assert.match(selected.fingerprint, /^[0-9a-f]{64}$/);
+  assert.notEqual(explicitSelected.fingerprint, canonicalSelected.fingerprint);
 
-  // Rejects rollback_tag when change_type is material or fix
-  for (const mode of ["material", "fix"]) {
+  // Explicit rollbackSha missing from release fails closed
+  assert.throws(
+    () =>
+      selectRelease(tags, releases, "rollback", sha, {
+        rollbackTag: "v0.1.0",
+        rollbackSha: missingSha,
+      }),
+    /Published release v0\.1\.0 is missing verified immutable artifact assets for d{40}/,
+  );
+
+  // Release with only non-tag assets requires explicit rollback_sha
+  assert.throws(
+    () =>
+      selectRelease(
+        [tag("0.1.0", oldSha)],
+        [
+          {
+            ...release("0.1.0"),
+            assets: [
+              {
+                id: 5,
+                name: `swa-site-v0.1.0-${fixSha}.zip`,
+                state: "uploaded",
+              },
+              {
+                id: 6,
+                name: `swa-site-v0.1.0-${fixSha}.zip.sha256`,
+                state: "uploaded",
+              },
+            ],
+          },
+        ],
+        "rollback",
+        sha,
+        "v0.1.0",
+      ),
+    /Specify rollback_sha to select an exact artifact revision from v0\.1\.0/,
+  );
+
+  // Ambiguous duplicate uploaded assets for the same SHA fail closed
+  assert.throws(
+    () =>
+      selectRelease(
+        [tag("0.1.0", oldSha)],
+        [
+          {
+            ...release("0.1.0"),
+            assets: [
+              {
+                id: 1,
+                name: `swa-site-v0.1.0-${oldSha}.zip`,
+                state: "uploaded",
+              },
+              {
+                id: 2,
+                name: `swa-site-v0.1.0-${oldSha}.zip`,
+                state: "uploaded",
+              },
+              {
+                id: 3,
+                name: `swa-site-v0.1.0-${oldSha}.zip.sha256`,
+                state: "uploaded",
+              },
+            ],
+          },
+        ],
+        "rollback",
+        sha,
+        "v0.1.0",
+      ),
+    /Ambiguous immutable artifact assets on v0\.1\.0/,
+  );
+
+  // Retained Actions run artifact rollback (pre-bundle v0.1.0 run 47732869212 and fix builds)
+  const validRun = {
+    id: 47732869212,
+    event: "workflow_dispatch",
+    head_branch: "main",
+    conclusion: "success",
+    head_sha: oldSha,
+  };
+  const validArtifact = {
+    id: 778899,
+    name: `swa-site-${oldSha}`,
+    expired: false,
+    size_in_bytes: 4096,
+    digest: `sha256:${"e".repeat(64)}`,
+    workflow_run: {
+      id: 47732869212,
+      head_sha: oldSha,
+    },
+  };
+  const runSelected = selectRelease(tags, releases, "rollback", sha, {
+    rollbackTag: "v0.1.1",
+    rollbackSha: oldSha,
+    rollbackRunId: "47732869212",
+    rollbackRun: validRun,
+    runArtifacts: [
+      { id: 1, name: "other-artifact", expired: false },
+      validArtifact,
+    ],
+  });
+  assert.deepEqual(runSelected, {
+    version: "0.1.1",
+    releaseSha: oldSha,
+    source: "actions-artifact",
+    artifactId: "778899",
+    assetName: `swa-site-${oldSha}.zip`,
+    expectedDigest: "e".repeat(64),
+    fingerprint: runSelected.fingerprint,
+  });
+  assert.match(runSelected.fingerprint, /^[0-9a-f]{64}$/);
+
+  // Invalid rollback_sha and rollback_run_id formats fail closed
+  assert.throws(
+    () =>
+      selectRelease(tags, releases, "rollback", sha, {
+        rollbackTag: "v0.1.0",
+        rollbackSha: "not-a-sha",
+      }),
+    /Invalid rollback_sha/,
+  );
+  for (const badRunId of ["0", "01", "abc", "-5"]) {
     assert.throws(
-      () => selectRelease(tags, releases, mode, "d".repeat(40), "v0.1.0"),
-      /rollback_tag may only be specified/,
+      () =>
+        selectRelease(tags, releases, "rollback", sha, {
+          rollbackTag: "v0.1.0",
+          rollbackRunId: badRunId,
+        }),
+      /Invalid rollback_run_id/,
     );
   }
 
+  // Invalid workflow run metadata or mismatched rollback_sha fails closed
+  for (const badRun of [
+    null,
+    { ...validRun, id: 123 },
+    { ...validRun, event: "pull_request" },
+    { ...validRun, head_branch: "feature" },
+    { ...validRun, conclusion: "failure" },
+    { ...validRun, head_sha: "bad" },
+    { ...validRun, head_sha: undefined },
+  ]) {
+    assert.throws(
+      () =>
+        selectRelease(tags, releases, "rollback", sha, {
+          rollbackTag: "v0.1.0",
+          rollbackRunId: "47732869212",
+          rollbackRun: badRun,
+          runArtifacts: [validArtifact],
+        }),
+      /Rollback workflow run must be a successful main workflow_dispatch run/,
+    );
+  }
+  assert.throws(
+    () =>
+      selectRelease(tags, releases, "rollback", sha, {
+        rollbackTag: "v0.1.0",
+        rollbackSha: fixSha,
+        rollbackRunId: "47732869212",
+        rollbackRun: validRun,
+        runArtifacts: [validArtifact],
+      }),
+    /Rollback workflow run head_sha does not match rollback_sha/,
+  );
+
+  // Invalid, expired, missing, oversized, or duplicated run artifacts fail closed
+  for (const badArtifacts of [
+    null,
+    [],
+    [{ ...validArtifact, expired: true }],
+    [validArtifact, { ...validArtifact, id: 778900 }],
+    [{ ...validArtifact, id: 0 }],
+    [{ ...validArtifact, digest: "md5:1234" }],
+    [{ ...validArtifact, digest: undefined }],
+    [{ ...validArtifact, size_in_bytes: 0 }],
+    [{ ...validArtifact, size_in_bytes: 101 * 1024 * 1024 }],
+    [{ ...validArtifact, workflow_run: { id: 1, head_sha: oldSha } }],
+    [{ ...validArtifact, workflow_run: { id: 47732869212, head_sha: fixSha } }],
+    [{ ...validArtifact, workflow_run: null }],
+  ]) {
+    assert.throws(
+      () =>
+        selectRelease(tags, releases, "rollback", sha, {
+          rollbackTag: "v0.1.0",
+          rollbackRunId: "47732869212",
+          rollbackRun: validRun,
+          runArtifacts: badArtifacts,
+        }),
+      /Workflow run 47732869212 has no valid retained swa-site artifact/,
+    );
+  }
+
+  // Rejects rollback selector inputs when change_type is material or fix
+  for (const mode of ["material", "fix"]) {
+    for (const selector of [
+      "v0.1.0",
+      { rollbackSha: oldSha },
+      { rollbackRunId: "47732869212" },
+    ]) {
+      assert.throws(
+        () => selectRelease(tags, releases, mode, missingSha, selector),
+        /Rollback selector inputs may only be specified when change_type is rollback/,
+      );
+    }
+  }
+
   // Rejects missing or non-prefixed rollback_tag
-  for (const badTag of ["", "0.1.0", null]) {
+  for (const badTag of ["", "0.1.0", null, {}]) {
     assert.throws(
       () => selectRelease(tags, releases, "rollback", sha, badTag),
       /Rollback requires a published release tag/,
@@ -1755,7 +2074,7 @@ test("selectRelease validates published rollback assets and rejects missing or m
   // Rejects release missing verified immutable assets (e.g. legacy v0.1.1 with assets: [])
   assert.throws(
     () => selectRelease(tags, releases, "rollback", sha, "v0.1.1"),
-    /missing verified immutable artifact assets/,
+    /missing verified immutable artifact assets; provide rollback_run_id/,
   );
 
   // Rejects release whose zip is missing its .sha256 sidecar or is still in starter/non-uploaded state
@@ -1998,17 +2317,54 @@ test("packageReleaseAsset creates byte-identical PreviewArtifactValidator-compat
     /unexpected schema/,
   );
 
+  // verifyArtifactDigest happy and error paths
+  assert.deepEqual(verifyArtifactDigest(first.assetPath, first.digest), {
+    digest: first.digest,
+  });
+  assert.throws(
+    () => verifyArtifactDigest(first.assetPath, "not-a-digest"),
+    /Invalid expected artifact SHA-256 digest/,
+  );
+  assert.throws(
+    () => verifyArtifactDigest(first.assetPath, null),
+    /Invalid expected artifact SHA-256 digest/,
+  );
+  assert.throws(
+    () => verifyArtifactDigest(path.join(directory, "nope.zip"), first.digest),
+    /Rollback artifact archive is missing/,
+  );
+  assert.throws(
+    () => verifyArtifactDigest(tamperedZip, first.digest),
+    /Rollback artifact archive has an invalid size/,
+  );
+  assert.throws(
+    () => verifyArtifactDigest(first.assetPath, "0".repeat(64)),
+    /Rollback artifact SHA-256 digest mismatch/,
+  );
+
   // Selection field extraction and CLI commands
   const selectionJson = JSON.stringify({
     version: "0.1.0",
     releaseSha: oldSha,
+    source: "actions-artifact",
+    artifactId: "477328",
     assetName: first.assetName,
     checksumAssetName: first.checksumAssetName,
+    expectedDigest: first.digest,
     fingerprint: "f".repeat(64),
   });
   assert.equal(
     extractSelectionField(selectionJson, "assetName"),
     first.assetName,
+  );
+  assert.equal(
+    extractSelectionField(selectionJson, "source"),
+    "actions-artifact",
+  );
+  assert.equal(extractSelectionField(selectionJson, "artifactId"), "477328");
+  assert.equal(
+    extractSelectionField(selectionJson, "expectedDigest"),
+    first.digest,
   );
   assert.throws(
     () => extractSelectionField(selectionJson, "unknown"),
@@ -2020,6 +2376,43 @@ test("packageReleaseAsset creates byte-identical PreviewArtifactValidator-compat
   );
 
   const cliOutput = path.join(directory, "cli-out.txt");
+  const tagsJsonPath = path.join(directory, "cli-tags.json");
+  const releasesJsonPath = path.join(directory, "cli-releases.json");
+  const runJsonPath = path.join(directory, "cli-run.json");
+  const artifactsPaginatedPath = path.join(directory, "cli-artifacts-1.json");
+  const artifactsFlatArrayPath = path.join(directory, "cli-artifacts-2.json");
+  fs.writeFileSync(tagsJsonPath, JSON.stringify([[tag("0.1.0", oldSha)]]));
+  fs.writeFileSync(
+    releasesJsonPath,
+    JSON.stringify([[{ ...release("0.1.0"), assets: [] }]]),
+  );
+  fs.writeFileSync(
+    runJsonPath,
+    JSON.stringify({
+      id: 47732869212,
+      event: "workflow_dispatch",
+      head_branch: "main",
+      conclusion: "success",
+      head_sha: oldSha,
+    }),
+  );
+  const sampleRunArtifact = {
+    id: 477328,
+    name: `swa-site-${oldSha}`,
+    expired: false,
+    size_in_bytes: 1024,
+    digest: `sha256:${first.digest}`,
+    workflow_run: { id: 47732869212, head_sha: oldSha },
+  };
+  fs.writeFileSync(
+    artifactsPaginatedPath,
+    JSON.stringify([{ artifacts: [sampleRunArtifact] }, {}]),
+  );
+  fs.writeFileSync(
+    artifactsFlatArrayPath,
+    JSON.stringify([[sampleRunArtifact]]),
+  );
+
   const cliLogs = [];
   runReleaseCli(
     [
@@ -2050,6 +2443,45 @@ test("packageReleaseAsset creates byte-identical PreviewArtifactValidator-compat
     (line) => cliLogs.push(line),
   );
   runReleaseCli(
+    ["verify-artifact-digest", first.assetPath, first.digest],
+    fs.appendFileSync,
+    (line) => cliLogs.push(line),
+  );
+  runReleaseCli(
+    [
+      "select",
+      tagsJsonPath,
+      releasesJsonPath,
+      "rollback",
+      sha,
+      "",
+      "v0.1.0",
+      oldSha,
+      "47732869212",
+      runJsonPath,
+      artifactsPaginatedPath,
+    ],
+    fs.appendFileSync,
+    (line) => cliLogs.push(line),
+  );
+  runReleaseCli(
+    [
+      "select",
+      tagsJsonPath,
+      releasesJsonPath,
+      "rollback",
+      sha,
+      "",
+      "v0.1.0",
+      "",
+      "47732869212",
+      runJsonPath,
+      artifactsFlatArrayPath,
+    ],
+    fs.appendFileSync,
+    (line) => cliLogs.push(line),
+  );
+  runReleaseCli(
     [
       "verify-rollback-metadata",
       path.join(extractedDir, "release.json"),
@@ -2061,6 +2493,9 @@ test("packageReleaseAsset creates byte-identical PreviewArtifactValidator-compat
     (line) => cliLogs.push(line),
   );
   assert.equal(cliLogs[1], oldSha);
+  assert.equal(JSON.parse(cliLogs[3]).digest, first.digest);
+  assert.equal(JSON.parse(cliLogs[4]).source, "actions-artifact");
+  assert.equal(JSON.parse(cliLogs[5]).artifactId, "477328");
   const writtenOutput = fs.readFileSync(cliOutput, "utf8");
   assert.match(writtenOutput, /asset_name=swa-site-v0\.1\.0-/);
   assert.match(
@@ -2156,14 +2591,17 @@ test("dual-site rollback verification and planDualSiteRecovery exact-artifact ro
         };
       },
     });
-    assert.match(
-      fs.readFileSync(env.GITHUB_STEP_SUMMARY, "utf8"),
-      new RegExp(`Revision: \`${oldSha}\``),
+    assert.ok(
+      fs
+        .readFileSync(env.GITHUB_STEP_SUMMARY, "utf8")
+        .includes(`Revision: \`${oldSha}\``),
     );
   }
 
-  // Verify all 6 live hosts (both SWA origins + 4 custom domains) converge on exact rollback metadata
+  // Verify all 6 live hosts (both SWA origins + 4 custom domains) converge on exact rollback metadata,
+  // including retrying when HTTP 200 initially serves a stale release.json on a custom domain CDN
   let firstHostFlaked = false;
+  let customCdnServedStale = false;
   const hostDelays = [];
   await verifyLiveHostsMetadata(
     {
@@ -2181,6 +2619,21 @@ test("dual-site rollback verification and planDualSiteRecovery exact-artifact ro
           firstHostFlaked = true;
           return { status: 503, headers: {}, body: Buffer.alloc(0) };
         }
+        if (!customCdnServedStale && url.startsWith("https://jamula.com/")) {
+          customCdnServedStale = true;
+          return {
+            status: 200,
+            headers: {},
+            body: Buffer.from(
+              JSON.stringify({
+                version: "0.0.9",
+                revision: sha,
+                run: "998",
+                attempt: "1",
+              }),
+            ),
+          };
+        }
         return {
           status: 200,
           headers: {},
@@ -2196,7 +2649,45 @@ test("dual-site rollback verification and planDualSiteRecovery exact-artifact ro
       },
     },
   );
-  assert.deepEqual(hostDelays, [10000]);
+  assert.deepEqual(hostDelays, [10000, 10000]);
+
+  // Verify NET_URL, COM_URL, and CUSTOM_HOSTS environment overrides are honored
+  const customProbed = [];
+  await verifyLiveHostsMetadata(
+    {
+      DEPLOYMENT_SHA: sha,
+      RELEASE_VERSION: "0.1.0",
+      GITHUB_RUN_ID: "999",
+      RELEASE_ATTEMPT: "1",
+      NET_URL: "https://net.override/",
+      COM_URL: "https://com.override/",
+      CUSTOM_HOSTS: "  https://one.example/   https://two.example  ",
+    },
+    {
+      sleep: async () => {},
+      request: async (url) => {
+        customProbed.push(url);
+        return {
+          status: 200,
+          headers: {},
+          body: Buffer.from(
+            JSON.stringify({
+              version: "0.1.0",
+              revision: sha,
+              run: "999",
+              attempt: "1",
+            }),
+          ),
+        };
+      },
+    },
+  );
+  assert.deepEqual(customProbed, [
+    "https://net.override/release.json?run=999-1",
+    "https://com.override/release.json?run=999-1",
+    "https://one.example/release.json?run=999-1",
+    "https://two.example/release.json?run=999-1",
+  ]);
 
   await assert.rejects(
     verifyLiveHostsMetadata(
@@ -2362,8 +2853,9 @@ test("build rollback workflow step verifies digest, attestation, and PreviewArti
     )
     .replace(/\r\n/g, "\n");
   const rollbackStep = workflow
-    .split("      - name: Download and verify rollback release artifact\n")[1]
-    .split("      - name: Verify deployment configuration\n")[0];
+    .split("\n      - name: ")
+    .find((step) => step.includes("\n        id: rollback_meta\n"));
+  assert.ok(rollbackStep, "rollback_meta step must exist");
   const script = rollbackStep
     .match(/        run: \|\n([\s\S]*)/)[1]
     .replace(/^          /gm, "");
@@ -2376,11 +2868,71 @@ test("build rollback workflow step verifies digest, attestation, and PreviewArti
   const trustedConfig = fs.readFileSync(trustedConfigPath, "utf8");
   const dotnetRoot =
     process.env.DOTNET_ROOT || path.join(os.homedir(), ".dotnet");
+  const dotnetExe = fs.existsSync(
+    path.join(
+      dotnetRoot,
+      process.platform === "win32" ? "dotnet.exe" : "dotnet",
+    ),
+  )
+    ? path.join(
+        dotnetRoot,
+        process.platform === "win32" ? "dotnet.exe" : "dotnet",
+      )
+    : "dotnet";
+  const validationProjectPath = path.join(
+    repoRoot,
+    "scripts/validation/JamulaValidation.csproj",
+  );
+  const validationDllPath = path.join(
+    repoRoot,
+    "scripts/validation/bin/Release/net11.0/JamulaValidation.dll",
+  );
+  if (!fs.existsSync(validationDllPath)) {
+    const buildValidation = spawnSync(
+      dotnetExe,
+      ["build", validationProjectPath, "--configuration", "Release"],
+      { encoding: "utf8", env: { ...process.env, DOTNET_ROOT: dotnetRoot } },
+    );
+    assert.equal(buildValidation.status, 0, buildValidation.stderr);
+  }
 
-  for (const [scenario, tamperZip, failAttestation, expectSuccess] of [
-    ["valid attested rollback", false, false, true],
-    ["tampered asset digest", true, false, false],
-    ["failed attestation verification", false, true, false],
+  for (const [
+    scenario,
+    sourceKind,
+    tamperZip,
+    failAttestation,
+    expectSuccess,
+  ] of [
+    [
+      "valid attested release-asset rollback",
+      "release-asset",
+      false,
+      false,
+      true,
+    ],
+    ["tampered release-asset digest", "release-asset", true, false, false],
+    ["failed release-asset attestation", "release-asset", false, true, false],
+    [
+      "valid attested actions-artifact rollback",
+      "actions-artifact",
+      false,
+      false,
+      true,
+    ],
+    [
+      "tampered actions-artifact digest",
+      "actions-artifact",
+      true,
+      false,
+      false,
+    ],
+    [
+      "failed actions-artifact attestation",
+      "actions-artifact",
+      false,
+      true,
+      false,
+    ],
   ]) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rollback-step-"));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -2427,23 +2979,39 @@ test("build rollback workflow step verifies digest, attestation, and PreviewArti
       "0.1.0",
       oldSha,
     );
+    const actionsZipName = `swa-site-${oldSha}.zip`;
+    const actionsZipPath = path.join(releaseFixtures, actionsZipName);
+    fs.copyFileSync(packaged.assetPath, actionsZipPath);
     if (tamperZip) {
-      const corrupted = Buffer.from(fs.readFileSync(packaged.assetPath));
+      const targetZipPath =
+        sourceKind === "actions-artifact" ? actionsZipPath : packaged.assetPath;
+      const corrupted = Buffer.from(fs.readFileSync(targetZipPath));
       corrupted[0] ^= 0xff;
-      fs.writeFileSync(packaged.assetPath, corrupted);
+      fs.writeFileSync(targetZipPath, corrupted);
     }
 
-    const selection = JSON.stringify({
-      version: "0.1.0",
-      releaseSha: oldSha,
-      assetName: packaged.assetName,
-      checksumAssetName: packaged.checksumAssetName,
-      fingerprint: "a".repeat(64),
-    });
+    const selection = JSON.stringify(
+      sourceKind === "actions-artifact"
+        ? {
+            version: "0.1.0",
+            releaseSha: oldSha,
+            source: "actions-artifact",
+            artifactId: "778899",
+            assetName: actionsZipName,
+            expectedDigest: packaged.digest,
+            fingerprint: "a".repeat(64),
+          }
+        : {
+            version: "0.1.0",
+            releaseSha: oldSha,
+            source: "release-asset",
+            assetName: packaged.assetName,
+            checksumAssetName: packaged.checksumAssetName,
+            fingerprint: "a".repeat(64),
+          },
+    );
 
-    const validationProject = path
-      .join(repoRoot, "scripts/validation/JamulaValidation.csproj")
-      .replaceAll("\\", "/");
+    const validationDllPosix = validationDllPath.replaceAll("\\", "/");
     const fixturesPosix = releaseFixtures.replaceAll("\\", "/");
     const workspacePosix = directory.replaceAll("\\", "/");
     const runnerTempPosix = path.join(directory, "tmp").replaceAll("\\", "/");
@@ -2460,8 +3028,14 @@ test("build rollback workflow step verifies digest, attestation, and PreviewArti
           cp "$TEST_FIXTURES_DIR/$TEST_CHECKSUM_NAME" "$dir/"
           return 0
         fi
+        if [[ "$1" == "api" && "$*" == *"repos/Jamula/Jamula-www-Website/actions/artifacts/778899/zip"* ]]; then
+          cat "$TEST_FIXTURES_DIR/$TEST_ACTIONS_ASSET_NAME"
+          return 0
+        fi
         if [[ "$1 $2" == "attestation verify" ]]; then
           [[ "$*" == *"--signer-workflow Jamula/Jamula-www-Website/.github/workflows/azure-static-web-apps.yml"* ]] || return 94
+          [[ "$*" == *"--source-ref refs/heads/main"* ]] || return 95
+          [[ "$*" == *"--source-digest $TEST_TARGET_SHA"* ]] || return 96
           [[ -z "\${TEST_FAIL_ATTESTATION:-}" ]] || return 93
           : > "$GITHUB_WORKSPACE/attestation-verified"
           return 0
@@ -2469,16 +3043,15 @@ test("build rollback workflow step verifies digest, attestation, and PreviewArti
         return 99
       }
       dotnet() {
-        local args=()
         while [[ $# -gt 0 ]]; do
-          if [[ "$1" == "scripts/validation/JamulaValidation.csproj" ]]; then
-            args+=("$TEST_VALIDATION_CSPROJ")
-          else
-            args+=("$1")
+          if [[ "$1" == "--" ]]; then
+            shift
+            command dotnet "$TEST_VALIDATION_DLL" "$@"
+            return $?
           fi
           shift
         done
-        command dotnet "\${args[@]}"
+        return 98
       }
       ${script}
     `;
@@ -2499,8 +3072,10 @@ test("build rollback workflow step verifies digest, attestation, and PreviewArti
         TEST_FIXTURES_DIR: fixturesPosix,
         TEST_ASSET_NAME: packaged.assetName,
         TEST_CHECKSUM_NAME: packaged.checksumAssetName,
+        TEST_ACTIONS_ASSET_NAME: actionsZipName,
+        TEST_TARGET_SHA: oldSha,
         TEST_FAIL_ATTESTATION: failAttestation ? "1" : "",
-        TEST_VALIDATION_CSPROJ: validationProject,
+        TEST_VALIDATION_DLL: validationDllPosix,
       },
     });
     assert.ifError(result.error);
@@ -2514,11 +3089,9 @@ test("build rollback workflow step verifies digest, attestation, and PreviewArti
         fs.readFileSync(path.join(directory, "www/dist/release.json"), "utf8"),
         originalMeta,
       );
-      assert.match(
+      assert.equal(
         fs.readFileSync(outputFile, "utf8"),
-        new RegExp(
-          `^deployed_sha=${oldSha}\\ndeployed_run=47732869212\\nattempt=1\\n$`,
-        ),
+        `deployed_sha=${oldSha}\ndeployed_run=47732869212\nattempt=1\n`,
       );
     } else {
       assert.equal(

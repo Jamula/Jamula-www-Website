@@ -20,8 +20,11 @@ const REQUIRED_RELEASE_FILES = [
 const SELECTION_FIELDS = new Set([
   "version",
   "releaseSha",
+  "source",
+  "artifactId",
   "assetName",
   "checksumAssetName",
+  "expectedDigest",
   "fingerprint",
 ]);
 
@@ -46,17 +49,32 @@ export function selectRelease(
   releases,
   classification,
   revision,
-  rollbackTag = "",
+  rollbackInput = "",
 ) {
   if (!["material", "fix", "rollback"].includes(classification))
     throw new Error("Invalid change classification");
   if (!SHA.test(revision)) throw new Error("Invalid revision");
-  if (classification !== "rollback" && rollbackTag !== "")
+  const options =
+    rollbackInput !== null && typeof rollbackInput === "object"
+      ? rollbackInput
+      : { rollbackTag: rollbackInput };
+  const {
+    rollbackTag = "",
+    rollbackSha = "",
+    rollbackRunId = "",
+    rollbackRun = null,
+    runArtifacts = [],
+  } = options;
+  if (
+    classification !== "rollback" &&
+    (rollbackTag !== "" || rollbackSha !== "" || rollbackRunId !== "")
+  )
     throw new Error(
-      "rollback_tag may only be specified when change_type is rollback",
+      "Rollback selector inputs may only be specified when change_type is rollback",
     );
   const versionTags = tags.filter((tag) => tag.name.startsWith("v"));
   const seen = new Set();
+  const tagByName = new Map();
   for (const tag of versionTags) {
     const version = tag.name.slice(1);
     parseVersion(version);
@@ -67,6 +85,7 @@ export function selectRelease(
     )
       throw new Error(`Invalid or duplicate release tag: ${tag.name}`);
     seen.add(tag.name);
+    tagByName.set(tag.name, tag);
   }
   const published = new Set();
   const publishedByTag = new Map();
@@ -100,10 +119,77 @@ export function selectRelease(
     const targetVersion = rollbackTag.slice(1);
     parseVersion(targetVersion);
     const targetRelease = publishedByTag.get(rollbackTag);
+    const targetTag = tagByName.get(rollbackTag);
     if (!targetRelease)
       throw new Error(
         `Published release not found for rollback tag: ${rollbackTag}`,
       );
+    if (rollbackSha !== "" && !SHA.test(rollbackSha))
+      throw new Error("Invalid rollback_sha");
+    if (rollbackRunId !== "" && !/^[1-9]\d*$/.test(rollbackRunId))
+      throw new Error("Invalid rollback_run_id");
+    if (rollbackRunId !== "") {
+      if (
+        !rollbackRun ||
+        typeof rollbackRun !== "object" ||
+        rollbackRun.id !== Number(rollbackRunId) ||
+        rollbackRun.event !== "workflow_dispatch" ||
+        rollbackRun.head_branch !== "main" ||
+        rollbackRun.conclusion !== "success" ||
+        !SHA.test(rollbackRun.head_sha ?? "")
+      )
+        throw new Error(
+          "Rollback workflow run must be a successful main workflow_dispatch run",
+        );
+      if (rollbackSha !== "" && rollbackRun.head_sha !== rollbackSha)
+        throw new Error(
+          "Rollback workflow run head_sha does not match rollback_sha",
+        );
+      const targetSha = rollbackRun.head_sha;
+      const site = (Array.isArray(runArtifacts) ? runArtifacts : []).filter(
+        (artifact) =>
+          artifact.name === `swa-site-${targetSha}` && !artifact.expired,
+      );
+      if (
+        site.length !== 1 ||
+        !Number.isSafeInteger(site[0].id) ||
+        site[0].id <= 0 ||
+        !/^sha256:[0-9a-f]{64}$/.test(site[0].digest ?? "") ||
+        !(
+          site[0].size_in_bytes > 0 &&
+          site[0].size_in_bytes <= MAX_RELEASE_ASSET_BYTES
+        ) ||
+        site[0].workflow_run?.id !== rollbackRun.id ||
+        site[0].workflow_run?.head_sha !== targetSha
+      )
+        throw new Error(
+          `Workflow run ${rollbackRunId} has no valid retained swa-site artifact`,
+        );
+      const fingerprint = crypto
+        .createHash("sha256")
+        .update(
+          JSON.stringify({
+            ...history,
+            rollback: [
+              "actions-artifact",
+              rollbackTag,
+              rollbackRunId,
+              site[0].id,
+              site[0].digest,
+            ],
+          }),
+        )
+        .digest("hex");
+      return {
+        version: targetVersion,
+        releaseSha: targetSha,
+        source: "actions-artifact",
+        artifactId: String(site[0].id),
+        assetName: `swa-site-${targetSha}.zip`,
+        expectedDigest: site[0].digest.slice("sha256:".length),
+        fingerprint,
+      };
+    }
     const assets = Array.isArray(targetRelease.assets)
       ? targetRelease.assets
       : [];
@@ -112,30 +198,45 @@ export function selectRelease(
         .filter((asset) => !asset.state || asset.state === "uploaded")
         .map((asset) => asset.name),
     );
-    const candidates = assets
-      .filter((asset) => {
-        const match = ASSET_ZIP_PATTERN.exec(asset.name ?? "");
-        return (
-          match !== null &&
-          match[1] === targetVersion &&
-          (!asset.state || asset.state === "uploaded") &&
-          assetNames.has(`${asset.name}.sha256`)
+    const candidates = [];
+    for (const asset of assets) {
+      const match = ASSET_ZIP_PATTERN.exec(asset.name ?? "");
+      if (
+        match !== null &&
+        match[1] === targetVersion &&
+        (!asset.state || asset.state === "uploaded") &&
+        assetNames.has(`${asset.name}.sha256`)
+      ) {
+        candidates.push({ asset, sha: match[2] });
+      }
+    }
+    const desiredSha = rollbackSha || targetTag.commit.sha;
+    const matching = candidates.filter((c) => c.sha === desiredSha);
+    if (matching.length === 0) {
+      if (rollbackSha)
+        throw new Error(
+          `Published release ${rollbackTag} is missing verified immutable artifact assets for ${rollbackSha}`,
         );
-      })
-      .sort((a, b) => (b.id ?? 0) - (a.id ?? 0));
-    if (candidates.length === 0)
+      if (candidates.length > 0)
+        throw new Error(
+          `Specify rollback_sha to select an exact artifact revision from ${rollbackTag}`,
+        );
       throw new Error(
-        `Published release ${rollbackTag} is missing verified immutable artifact assets`,
+        `Published release ${rollbackTag} is missing verified immutable artifact assets; provide rollback_run_id for a retained Actions build artifact`,
       );
-    const selectedZip = candidates[0];
-    const targetSha = ASSET_ZIP_PATTERN.exec(selectedZip.name)[2];
-    const checksumAssetName = `${selectedZip.name}.sha256`;
-    const rollbackFingerprint = crypto
+    }
+    if (matching.length > 1)
+      throw new Error(
+        `Ambiguous immutable artifact assets on ${rollbackTag} for ${desiredSha}`,
+      );
+    const selectedZip = matching[0].asset;
+    const fingerprint = crypto
       .createHash("sha256")
       .update(
         JSON.stringify({
           ...history,
           rollback: [
+            "release-asset",
             rollbackTag,
             selectedZip.name,
             selectedZip.id ?? null,
@@ -146,10 +247,11 @@ export function selectRelease(
       .digest("hex");
     return {
       version: targetVersion,
-      releaseSha: targetSha,
+      releaseSha: desiredSha,
+      source: "release-asset",
       assetName: selectedZip.name,
-      checksumAssetName,
-      fingerprint: rollbackFingerprint,
+      checksumAssetName: `${selectedZip.name}.sha256`,
+      fingerprint,
     };
   }
   const fingerprint = crypto
@@ -352,6 +454,20 @@ export function verifyRollbackAsset(
   return { assetName: expectedAssetName, digest: actualDigest };
 }
 
+export function verifyArtifactDigest(archivePath, expectedDigest) {
+  if (!/^[0-9a-f]{64}$/.test(expectedDigest ?? ""))
+    throw new Error("Invalid expected artifact SHA-256 digest");
+  if (!fs.existsSync(archivePath))
+    throw new Error("Rollback artifact archive is missing");
+  const bytes = fs.readFileSync(archivePath);
+  if (bytes.length === 0 || bytes.length > MAX_RELEASE_ASSET_BYTES)
+    throw new Error("Rollback artifact archive has an invalid size");
+  const actualDigest = crypto.createHash("sha256").update(bytes).digest("hex");
+  if (actualDigest !== expectedDigest)
+    throw new Error("Rollback artifact SHA-256 digest mismatch");
+  return { digest: actualDigest };
+}
+
 export function verifyRollbackMetadata(
   metadataPath,
   expectedVersion,
@@ -403,15 +519,33 @@ export function runReleaseCli(
       revision,
       outputFile,
       rollbackTag = "",
+      rollbackSha = "",
+      rollbackRunId = "",
+      rollbackRunFile = "",
+      rollbackArtifactsFile = "",
     ] = args;
     const readPages = (file) =>
       JSON.parse(fs.readFileSync(file, "utf8")).flat();
+    const rollbackRun = rollbackRunFile
+      ? JSON.parse(fs.readFileSync(rollbackRunFile, "utf8"))
+      : null;
+    const runArtifacts = rollbackArtifactsFile
+      ? JSON.parse(fs.readFileSync(rollbackArtifactsFile, "utf8")).flatMap(
+          (page) => (Array.isArray(page) ? page : (page.artifacts ?? [])),
+        )
+      : [];
     const selected = selectRelease(
       readPages(tagsFile),
       readPages(releasesFile),
       classification,
       revision,
-      rollbackTag,
+      {
+        rollbackTag,
+        rollbackSha,
+        rollbackRunId,
+        rollbackRun,
+        runArtifacts,
+      },
     );
     const serialized = JSON.stringify(selected);
     if (outputFile) {
@@ -446,6 +580,9 @@ export function runReleaseCli(
         verifyRollbackAsset(assetPath, checksumPath, version, targetSha),
       ),
     );
+  } else if (command === "verify-artifact-digest") {
+    const [archivePath, expectedDigest] = args;
+    log(JSON.stringify(verifyArtifactDigest(archivePath, expectedDigest)));
   } else if (command === "verify-rollback-metadata") {
     const [metadataFile, version, targetSha, outputFile] = args;
     const verified = verifyRollbackMetadata(metadataFile, version, targetSha);

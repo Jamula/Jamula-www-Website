@@ -13,12 +13,23 @@ on:
         type: string
         required: false
         default: ""
+      rollback_sha:
+        description: "Optional 40-char commit SHA to select an exact release asset or fix revision"
+        type: string
+        required: false
+        default: ""
+      rollback_run_id:
+        description: "Optional workflow run ID for retained Actions artifact rollback (e.g. fix build or v0.1.0 run 47732869212)"
+        type: string
+        required: false
+        default: ""
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, closed]
 
 permissions:
   contents: read
+  actions: read
   attestations: read
 
 concurrency:
@@ -95,11 +106,35 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CHANGE_TYPE: ${{ inputs.change_type }}
           ROLLBACK_TAG: ${{ inputs.rollback_tag }}
+          ROLLBACK_SHA: ${{ inputs.rollback_sha }}
+          ROLLBACK_RUN_ID: ${{ inputs.rollback_run_id }}
         run: |
           set -euo pipefail
           gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/tags?per_page=100" > release-tags.json
           gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > release-history.json
-          node .github/scripts/release.mjs select release-tags.json release-history.json "$CHANGE_TYPE" "$DEPLOYMENT_SHA" "$GITHUB_OUTPUT" "$ROLLBACK_TAG"
+          run_file=""
+          artifacts_file=""
+          if [[ -n "$ROLLBACK_RUN_ID" ]]; then
+            if [[ ! "$ROLLBACK_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::Invalid rollback_run_id."
+              exit 1
+            fi
+            run_file="rollback-run.json"
+            artifacts_file="rollback-artifacts.json"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ROLLBACK_RUN_ID}" > "$run_file"
+            gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${ROLLBACK_RUN_ID}/artifacts?per_page=100" > "$artifacts_file"
+          fi
+          node .github/scripts/release.mjs select \
+            release-tags.json \
+            release-history.json \
+            "$CHANGE_TYPE" \
+            "$DEPLOYMENT_SHA" \
+            "$GITHUB_OUTPUT" \
+            "$ROLLBACK_TAG" \
+            "$ROLLBACK_SHA" \
+            "$ROLLBACK_RUN_ID" \
+            "$run_file" \
+            "$artifacts_file"
 
   build:
     name: Build verified artifact
@@ -199,28 +234,39 @@ jobs:
           RELEASE_SELECTION: ${{ needs.prepare.outputs.selection }}
         run: |
           set -euo pipefail
+          source_kind="$(node .github/scripts/release.mjs selection-field "$RELEASE_SELECTION" source)"
           target_sha="$(node .github/scripts/release.mjs selection-field "$RELEASE_SELECTION" releaseSha)"
           asset_name="$(node .github/scripts/release.mjs selection-field "$RELEASE_SELECTION" assetName)"
-          checksum_name="$(node .github/scripts/release.mjs selection-field "$RELEASE_SELECTION" checksumAssetName)"
           rollback_dir="${RUNNER_TEMP}/rollback-release"
           rm -rf "$rollback_dir"
           mkdir -p "$rollback_dir"
-          gh release download "v${RELEASE_VERSION}" \
+          archive_path="${rollback_dir}/${asset_name}"
+          if [[ "$source_kind" == "actions-artifact" ]]; then
+            artifact_id="$(node .github/scripts/release.mjs selection-field "$RELEASE_SELECTION" artifactId)"
+            expected_digest="$(node .github/scripts/release.mjs selection-field "$RELEASE_SELECTION" expectedDigest)"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$archive_path"
+            node .github/scripts/release.mjs verify-artifact-digest "$archive_path" "$expected_digest"
+          else
+            checksum_name="$(node .github/scripts/release.mjs selection-field "$RELEASE_SELECTION" checksumAssetName)"
+            gh release download "v${RELEASE_VERSION}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern "$asset_name" \
+              --pattern "$checksum_name" \
+              --dir "$rollback_dir"
+            node .github/scripts/release.mjs verify-rollback-asset \
+              "$archive_path" \
+              "${rollback_dir}/${checksum_name}" \
+              "$RELEASE_VERSION" \
+              "$target_sha"
+          fi
+          gh attestation verify "$archive_path" \
             --repo "$GITHUB_REPOSITORY" \
-            --pattern "$asset_name" \
-            --pattern "$checksum_name" \
-            --dir "$rollback_dir"
-          node .github/scripts/release.mjs verify-rollback-asset \
-            "${rollback_dir}/${asset_name}" \
-            "${rollback_dir}/${checksum_name}" \
-            "$RELEASE_VERSION" \
-            "$target_sha"
-          gh attestation verify "${rollback_dir}/${asset_name}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/azure-static-web-apps.yml"
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/azure-static-web-apps.yml" \
+            --source-ref "refs/heads/main" \
+            --source-digest "$target_sha"
           dotnet run --project scripts/validation/JamulaValidation.csproj --configuration Release -- \
             validate-artifact \
-            "${rollback_dir}/${asset_name}" \
+            "$archive_path" \
             "${GITHUB_WORKSPACE}/www/dist" \
             "${GITHUB_WORKSPACE}/www/public/staticwebapp.config.json"
           node .github/scripts/release.mjs verify-rollback-metadata \
@@ -238,16 +284,16 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          node ../.github/scripts/release.mjs package dist ../.release-assets "$RELEASE_VERSION" "$DEPLOYMENT_SHA" "$GITHUB_OUTPUT"
+          node ../.github/scripts/release.mjs package dist ../release-assets "$RELEASE_VERSION" "$DEPLOYMENT_SHA" "$GITHUB_OUTPUT"
 
       - name: Upload immutable release asset bundle
         if: github.event_name == 'workflow_dispatch' && inputs.change_type != 'rollback'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: swa-release-assets-${{ env.DEPLOYMENT_SHA }}
-          path: .release-assets
+          name: swa-release-assets-${{ env.DEPLOYMENT_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-assets
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
       - name: Upload immutable deployment artifact
         id: artifact
@@ -256,7 +302,7 @@ jobs:
           name: swa-site-${{ env.DEPLOYMENT_SHA }}
           path: www/dist
           if-no-files-found: error
-          retention-days: 7
+          retention-days: ${{ github.event_name == 'workflow_dispatch' && 90 || 7 }}
 
   attest:
     name: Attest artifact provenance
@@ -476,6 +522,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Check out release tools at exact revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -483,17 +530,19 @@ jobs:
           ref: ${{ env.DEPLOYMENT_SHA }}
           persist-credentials: false
       - name: Download immutable release asset bundle
-        if: inputs.change_type != 'rollback'
+        if: inputs.change_type == 'material'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: swa-release-assets-${{ env.DEPLOYMENT_SHA }}
-          path: .release-assets
+          name: swa-release-assets-${{ env.DEPLOYMENT_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-assets
       - name: Recheck main and release history, then publish
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           CHANGE_TYPE: ${{ inputs.change_type }}
           ROLLBACK_TAG: ${{ inputs.rollback_tag }}
+          ROLLBACK_SHA: ${{ inputs.rollback_sha }}
+          ROLLBACK_RUN_ID: ${{ inputs.rollback_run_id }}
           RELEASE_SELECTION: ${{ needs.prepare.outputs.selection }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           ARTIFACT_SHA: ${{ needs.build.outputs.deployed_sha }}
@@ -506,19 +555,12 @@ jobs:
         run: |
           set -euo pipefail
           expected_sha="${ARTIFACT_SHA:-$DEPLOYMENT_SHA}"
-          expected_run="${ARTIFACT_RUN_ID:-$GITHUB_RUN_ID}"
-          custom_hosts="${CUSTOM_HOSTS:-https://jamula.net https://www.jamula.net https://jamula.com https://www.jamula.com}"
-          for url in "$NET_URL" "$COM_URL" $custom_hosts; do
-            curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
-              --proto '=https' --tlsv1.2 --header 'Cache-Control: no-cache' \
-              --output release-metadata.json "${url%/}/release.json?run=${GITHUB_RUN_ID}-${RELEASE_ATTEMPT}"
-            node .github/scripts/release.mjs verify release-metadata.json "$RELEASE_VERSION" "$expected_sha" "$expected_run" "$RELEASE_ATTEMPT"
-          done
-          if [[ "$CHANGE_TYPE" != "rollback" ]]; then
+          node .github/scripts/production-deployment.mjs verify-hosts
+          if [[ "$CHANGE_TYPE" == "material" ]]; then
             asset_name="${RELEASE_ASSET_NAME:-swa-site-v${RELEASE_VERSION}-${DEPLOYMENT_SHA}.zip}"
             node .github/scripts/release.mjs verify-rollback-asset \
-              ".release-assets/${asset_name}" \
-              ".release-assets/${asset_name}.sha256" \
+              "release-assets/${asset_name}" \
+              "release-assets/${asset_name}.sha256" \
               "$RELEASE_VERSION" \
               "$DEPLOYMENT_SHA"
           fi
@@ -526,25 +568,31 @@ jobs:
           [[ "$latest_main" == "$DEPLOYMENT_SHA" ]] || { echo "::error::main advanced; release not published."; exit 1; }
           gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/tags?per_page=100" > release-tags.json
           gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > release-history.json
-          selection="$(node .github/scripts/release.mjs select release-tags.json release-history.json "$CHANGE_TYPE" "$DEPLOYMENT_SHA" "" "${ROLLBACK_TAG:-}")"
+          run_file=""
+          artifacts_file=""
+          if [[ -n "${ROLLBACK_RUN_ID:-}" ]]; then
+            if [[ ! "$ROLLBACK_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::Invalid rollback_run_id."
+              exit 1
+            fi
+            run_file="rollback-run.json"
+            artifacts_file="rollback-artifacts.json"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ROLLBACK_RUN_ID}" > "$run_file"
+            gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${ROLLBACK_RUN_ID}/artifacts?per_page=100" > "$artifacts_file"
+          fi
+          selection="$(node .github/scripts/release.mjs select release-tags.json release-history.json "$CHANGE_TYPE" "$DEPLOYMENT_SHA" "" "${ROLLBACK_TAG:-}" "${ROLLBACK_SHA:-}" "${ROLLBACK_RUN_ID:-}" "$run_file" "$artifacts_file")"
           [[ "$selection" == "$RELEASE_SELECTION" ]] || { echo "::error::Release history changed; publication aborted."; exit 1; }
           if [[ "$CHANGE_TYPE" == "material" ]]; then
             gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/v$RELEASE_VERSION" -f "sha=$DEPLOYMENT_SHA"
             latest_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
             [[ "$latest_main" == "$DEPLOYMENT_SHA" ]] || { echo "::error::main advanced after tag creation; release not published."; exit 1; }
             gh release create "v$RELEASE_VERSION" \
-              ".release-assets/${asset_name}" \
-              ".release-assets/${asset_name}.sha256" \
+              "release-assets/${asset_name}" \
+              "release-assets/${asset_name}.sha256" \
               --repo "$GITHUB_REPOSITORY" \
               --verify-tag \
               --title "v$RELEASE_VERSION" \
               --notes "Verified Azure deployment of revision $DEPLOYMENT_SHA."
-          elif [[ "$CHANGE_TYPE" == "fix" ]]; then
-            gh release upload "v$RELEASE_VERSION" \
-              ".release-assets/${asset_name}" \
-              ".release-assets/${asset_name}.sha256" \
-              --clobber \
-              --repo "$GITHUB_REPOSITORY"
           fi
           latest_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
           [[ "$latest_main" == "$DEPLOYMENT_SHA" ]] || { echo "::error::main advanced during publication; inspect the published release."; exit 1; }

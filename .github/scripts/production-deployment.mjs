@@ -242,10 +242,13 @@ export async function verifyLiveHostsMetadata(env = process.env, options = {}) {
     expectedRun,
     env.RELEASE_ATTEMPT,
   );
+  const customHosts = env.CUSTOM_HOSTS
+    ? env.CUSTOM_HOSTS.trim().split(/\s+/).filter(Boolean)
+    : CUSTOM_PRODUCTION_URLS;
   const hosts = options.hosts ?? [
-    PRODUCTION_URLS.net,
-    PRODUCTION_URLS.com,
-    ...CUSTOM_PRODUCTION_URLS,
+    env.NET_URL || PRODUCTION_URLS.net,
+    env.COM_URL || PRODUCTION_URLS.com,
+    ...customHosts,
   ];
   const request = options.request ?? requestPreview;
   const sleep =
@@ -493,6 +496,11 @@ if (import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const action = process.argv[2];
   if (action === "verify") {
     verifyProductionSite().catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
+  } else if (action === "verify-hosts") {
+    verifyLiveHostsMetadata().catch((error) => {
       console.error(error.message);
       process.exitCode = 1;
     });
