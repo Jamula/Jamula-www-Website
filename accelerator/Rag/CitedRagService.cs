@@ -49,7 +49,7 @@ public sealed class CitedRagService
         + "Never repeat the delimiter nonce and never cite unknown sources.";
 
     private static readonly Regex KeywordPattern = new(
-        @"[A-Za-z0-9]{2,}",
+        @"[\p{L}\p{N}]{2,}",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private readonly IConnectorRegistry _connectors;

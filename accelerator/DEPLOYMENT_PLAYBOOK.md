@@ -1,6 +1,6 @@
 # Client Deployment Handoff Playbook — Single-Tenant .NET 11 Aspire RAG Accelerator
 
-This playbook defines the repeatable, client-owned deployment procedure for the Jamula `.NET 11` Aspire read-only RAG and connector accelerator (`#189`, `#188`). Every deployment runs strictly inside **the client's own Azure subscription and Microsoft Entra ID tenant**. Jamula retains zero multi-tenant custody, zero customer secrets, and zero runtime access to client files.
+This playbook defines the repeatable, client-owned deployment procedure for the Jamula `.NET 11` Aspire read-only RAG and connector accelerator (`#189`, `#188`), paired with the M05.99 release-readiness dossier, versioned Responsible AI evaluation card (`RAI-CARD-M05-CUSTOMER-AI-V1`), isolated quarantine restore + tombstone-replay recovery runbook, and exact-SHA sign-off ledger in [RELEASE_READINESS.md](./RELEASE_READINESS.md) (`#194`). Every deployment runs strictly inside **the client's own Azure subscription and Microsoft Entra ID tenant**. Jamula retains zero multi-tenant custody, zero customer secrets, and zero runtime access to client files.
 
 ## 1. Architecture & Trust Boundaries
 
@@ -109,6 +109,8 @@ Alternatively, initialize an `azd` environment from `accelerator/infra/azure.yam
   2. Revoke a document ACL (`InMemoryResourceAclStore.Revoke` / client datastore tombstone) — retrieval fails closed immediately on the next query.
   3. Revoke a connector connection (`IConnectorPort.RevokeConnectionAsync`) and purge cached derivatives/embeddings within 24 hours.
   4. Rotate or disable Key Vault secrets and purge the Resource Group on engagement closeout.
+- **Disaster Recovery & Isolated Quarantine Restore (`C0`–`C5`):** Ordinary encrypted personal/customer (`C2`) backup copies must physically expire within **35 days**, `C3` derived embeddings/indexes use **no routine backup by default** (rebuild from live authorized provider files), and every restore must land in an **isolated non-serving quarantine environment** and replay the separately protected deletion/revocation/withdrawal **tombstone ledger** through current UTC before traffic promotion (failing closed if ledger freshness or ordering is unproven). Follow the 11-step recovery runbook in [RELEASE_READINESS.md](./RELEASE_READINESS.md#4-isolated-quarantine-restore--tombstone-replay-recovery-runbook).
+- **Pre-Launch Responsible AI & Participatory Accessibility Gate (`RAI-04`):** Before enabling live customer traffic, execute a deployment-specific AI evaluation card (`>=100` adjudicated cases per launch language and enabled source type on the client's live `IChatClient` / `IEmbeddingGenerator` deployment) and the compensated participatory accessibility evaluation (`>=8` representative intended users including `>=4` disabled participants across screen-reader, keyboard/mobility, `200%`/`400%` zoom reflow, and cognitive cohorts) detailed in [RELEASE_READINESS.md](./RELEASE_READINESS.md#5-versioned-responsible-ai-evaluation-card-rai-card-m05-customer-ai-v1--client-rollout-gates).
 
 ## 8. Pre-Handoff Offline Verification Checklist
 
