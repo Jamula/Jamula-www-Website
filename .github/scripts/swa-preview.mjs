@@ -213,7 +213,7 @@ export function formatManualCleanupSummary(prNumber, environment, reason) {
   return [
     "### Manual preview cleanup required",
     `- PR: #${prNumber}`,
-    `- Preview environment: \`${environment}\` (\`https://ashy-beach-033c7d01e-${environment}.7.azurestaticapps.net\`)`,
+    `- Preview environment: \`${environment}\` (\`https://victorious-ocean-0d4abea1e-${environment}.3.azurestaticapps.net\`)`,
     `- Reason: ${reason}`,
     "- Automatic `Azure/static-web-apps-deploy` `action: close` is intentionally blocked under `workflow_run` because Azure Static Web Apps rejects `workflow_run` close requests on named environments (`BadRequest: Request is missing the pull request id`).",
     "- Production environments (`jamula.net` / `jamula.com`) were not modified.",

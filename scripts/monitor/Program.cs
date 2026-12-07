@@ -101,7 +101,7 @@ static class MonitorCli
 static class Config
 {
     public const string ApexHost = "jamula.net";
-    public const string ApprovedIp = "48.192.33.154"; // approved Azure Static Web Apps inbound IP
+    public const string ApprovedIp = "20.109.133.32"; // approved Azure Static Web Apps inbound IP
     public const string ExpectedCanonical = "https://jamula.net/";
     public const string ExpectedHomeTitle = "AI Strategy, Custom Software & Cloud Consulting — Jamula";
     public const string ExpectedHomeContent = "AI strategy.";

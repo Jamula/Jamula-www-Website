@@ -35,8 +35,8 @@ static async Task InvalidArgumentsReturnUsage()
         [], ["unknown"], ["validate-governance", "root", "extra"],
         ["validate-artifact"], ["validate-artifact", "one", "two"],
         ["validate-artifact", "one", "two", "three", "extra"],
-        ["verify-site"], ["verify-site", "https://ashy-beach-033c7d01e-1.7.azurestaticapps.net/"],
-        ["verify-site", "https://ashy-beach-033c7d01e-1.7.azurestaticapps.net/", "config.json", "extra"]
+        ["verify-site"], ["verify-site", "https://victorious-ocean-0d4abea1e-1.3.azurestaticapps.net/"],
+        ["verify-site", "https://victorious-ocean-0d4abea1e-1.3.azurestaticapps.net/", "config.json", "extra"]
     ];
     foreach (var args in cases)
     {

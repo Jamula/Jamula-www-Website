@@ -7,8 +7,8 @@ import { requestPreview } from "./verify-preview.mjs";
 import { assertLiveSecurityHeaders } from "./verify-swa-csp.mjs";
 
 export const PRODUCTION_URLS = {
-  net: "https://ashy-beach-033c7d01e.7.azurestaticapps.net",
-  com: "https://red-cliff-0ee064a1e.2.azurestaticapps.net",
+  net: "https://victorious-ocean-0d4abea1e.3.azurestaticapps.net",
+  com: "https://icy-ocean-051fbab1e.5.azurestaticapps.net",
 };
 
 const READINESS_ATTEMPTS = 18;

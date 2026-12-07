@@ -14,7 +14,7 @@ import {
 } from "./verify-preview.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const URL = "https://ashy-beach-033c7d01e-74.7.azurestaticapps.net";
+const URL = "https://victorious-ocean-0d4abea1e-74.3.azurestaticapps.net";
 
 function fixture() {
   const config = JSON.parse(
@@ -78,7 +78,7 @@ test("verifies the live preview contract without retries", async () => {
 
 test("rejects unsafe preview URLs before any request", async () => {
   for (const url of [
-    "https://ashy-beach-033c7d01e.7.azurestaticapps.net",
+    "https://victorious-ocean-0d4abea1e.3.azurestaticapps.net",
     "https://jamula.net",
     URL.replace("https:", "http:"),
     `${URL}?redirect=elsewhere`,
@@ -466,7 +466,7 @@ test("HTTP transport reads the expected 404 body", async (t) => {
 test("CLI verifies mocked HTTPS preview or rejects missing arguments and production URLs", async () => {
   for (const arguments_ of [
     [],
-    ["https://ashy-beach-033c7d01e.7.azurestaticapps.net"],
+    ["https://victorious-ocean-0d4abea1e.3.azurestaticapps.net"],
   ]) {
     const result = spawnSync(
       process.execPath,
