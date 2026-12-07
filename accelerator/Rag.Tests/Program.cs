@@ -634,6 +634,62 @@ Check(GroundedCitationVerifier.Verify(
     "NONCE123").Answered,
     "Lone surrogates must be safely scrubbed before FormKC normalization without throwing.");
 
+// Admin-only subject mismatch, subordinate 'because' negation swap, multiword coordinated subject 'Security admins',
+// and opposing 'Public access is enabled. Private access is disabled.' subject-modifier disambiguation regressions.
+var adminOnlyDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("m365-graph", "sp-admin-only", "AdminOnly.md", "v1", "https://contoso.sharepoint.com/AdminOnly.md", "text/markdown", 90, now),
+    "Admin users are allowed kill-switch updates.",
+    "FP-ADMINONLY");
+var adminOnlyMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = adminOnlyDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "Viewer users are allowed kill-switch updates [source:src-1].",
+    adminOnlyMap,
+    "NONCE123").Answered,
+    "Asserted subject role ('Viewer users') absent from admin-only source must fail closed.");
+
+var subordinateNegDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("m365-graph", "sp-subneg", "Subordinate.md", "v1", "https://contoso.sharepoint.com/Subordinate.md", "text/markdown", 140, now),
+    "Customer secrets are never stored in source control because audit logs are retained for 90 days.",
+    "FP-SUBNEG");
+var subordinateNegMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = subordinateNegDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "Customer secrets are stored in source control because audit logs are never retained for 90 days [source:src-1].",
+    subordinateNegMap,
+    "NONCE123").Answered,
+    "Swapping 'never' across subordinate 'because' clauses must fail closed.");
+Check(GroundedCitationVerifier.Verify(
+    "Customer secrets are never stored in source control because audit logs are retained for 90 days [source:src-1].",
+    subordinateNegMap,
+    "NONCE123").Answered,
+    "Matching subordinate 'because' clauses must pass.");
+
+var secAdminsSharedDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("m365-graph", "sp-secadm", "SecAdmins.md", "v1", "https://contoso.sharepoint.com/SecAdmins.md", "text/markdown", 110, now),
+    "Security admins and customer viewers are allowed read access.",
+    "FP-SECADM");
+var secAdminsSharedMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = secAdminsSharedDoc };
+Check(GroundedCitationVerifier.Verify(
+    "Security admins are allowed read access [source:src-1].",
+    secAdminsSharedMap,
+    "NONCE123").Answered,
+    "Multiword coordinated subject ('Security admins and customer viewers') must support 'Security admins are allowed read access'.");
+
+var pubPrivAccessDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("google-drive", "gd-pubpriv", "AccessModes.md", "v1", "https://drive.google.com/file/d/gd-pubpriv/view", "text/markdown", 90, now),
+    "Public access is enabled. Private access is disabled.",
+    "FP-PUBPRIV");
+var pubPrivAccessMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = pubPrivAccessDoc };
+Check(GroundedCitationVerifier.Verify(
+    "Public access is enabled [source:src-1].",
+    pubPrivAccessMap,
+    "NONCE123").Answered,
+    "Subject modifier disambiguation must allow verbatim 'Public access is enabled' when opposing 'Private access is disabled' is also present.");
+Check(!GroundedCitationVerifier.Verify(
+    "Public access is disabled [source:src-1].",
+    pubPrivAccessMap,
+    "NONCE123").Answered,
+    "Subject modifier disambiguation must reject 'Public access is disabled' against 'Public access is enabled. Private access is disabled.'.");
+
 // 4. End-to-end CitedRagService offline integration tests.
 var memberships = new InMemoryCustomerMembershipStore();
 var acls = new InMemoryResourceAclStore();

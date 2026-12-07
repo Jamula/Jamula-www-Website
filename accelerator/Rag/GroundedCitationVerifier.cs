@@ -45,7 +45,7 @@ public static class GroundedCitationVerifier
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex PrimaryClauseSplitPattern = new(
-        @"(?:[;:]|,\s+|、|(?<=ます|です|せん|ない)が|\b(?:but|while|whereas|yet)\b)",
+        @"(?:[;:]|,\s+|、|(?<=ます|です|せん|ない)が|\b(?:but|while|whereas|yet|because|unless|although|though|when|whenever|if)\b)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex AndSplitPattern = new(
@@ -283,8 +283,11 @@ public static class GroundedCitationVerifier
     private sealed record ClauseSemantics(
         HashSet<string> AllTokens,
         HashSet<string> AnchorTokens,
+        HashSet<string> SubjectTokens,
+        HashSet<string> RawSubjectWords,
         IReadOnlyList<PolarityOccurrence> Occurrences,
         int UnconsumedNegationCount,
+        HashSet<string> UnconsumedNegatedTargets,
         HashSet<string> WithoutScopedTokens);
 
     private static bool HasPolarityOrNegationContradiction(
@@ -324,10 +327,35 @@ public static class GroundedCitationVerifier
             }
 
             var maxScore = scored.Max(entry => entry.Score);
-            var bestClauses = scored
+            var tiedBest = scored
                 .Where(entry => entry.Score == maxScore)
                 .Select(entry => entry.Clause)
                 .ToArray();
+
+            // Break ties using pre-predicate subject words (including modifiers like 'public' vs 'private' access).
+            var bestClauses = tiedBest;
+            if (tiedBest.Length > 1 && claimClause.RawSubjectWords.Count > 0)
+            {
+                var maxSubjectScore = tiedBest.Max(src => claimClause.RawSubjectWords.Count(src.RawSubjectWords.Contains));
+                if (maxSubjectScore > 0)
+                {
+                    bestClauses = tiedBest
+                        .Where(src => claimClause.RawSubjectWords.Count(src.RawSubjectWords.Contains) == maxSubjectScore)
+                        .ToArray();
+                }
+            }
+
+            var hasSecurityAssertion = claimClause.Occurrences.Count > 0
+                || claimClause.UnconsumedNegationCount > 0
+                || claimClause.WithoutScopedTokens.Count > 0;
+
+            // Require explicit subject/role alignment whenever a claim clause asserts polarity or negation.
+            if (hasSecurityAssertion
+                && claimClause.SubjectTokens.Count > 0
+                && bestClauses.Any(src => !claimClause.SubjectTokens.IsSubsetOf(src.AllTokens)))
+            {
+                return true;
+            }
 
             foreach (var claimOcc in claimClause.Occurrences)
             {
@@ -337,7 +365,9 @@ public static class GroundedCitationVerifier
                 }
             }
 
-            if (bestClauses.Any(src => src.UnconsumedNegationCount != claimClause.UnconsumedNegationCount))
+            if (bestClauses.Any(src =>
+                    src.UnconsumedNegationCount != claimClause.UnconsumedNegationCount
+                    || !src.UnconsumedNegatedTargets.SetEquals(claimClause.UnconsumedNegatedTargets)))
             {
                 return true;
             }
@@ -614,7 +644,8 @@ public static class GroundedCitationVerifier
             }
         }
 
-        var (occurrences, unconsumedNegationCount, polarityWordSet) = ComputeClausePolarityProfile(normalized, orderedWords);
+        var (occurrences, unconsumedNegationCount, unconsumedTargets, polarityWordSet) =
+            ComputeClausePolarityProfile(normalized, orderedWords);
 
         var allTokens = ExtractBaseTokens(normalized);
         AppendCanonicalPoleTokens(allTokens, occurrences);
@@ -625,15 +656,90 @@ public static class GroundedCitationVerifier
                 && !polarityWordSet.Contains(tok))
             .ToHashSet(StringComparer.Ordinal);
 
+        var (subjectTokens, rawSubjectWords) = ExtractSubjectTokens(orderedWords, polarityWordSet);
+
         return new ClauseSemantics(
             allTokens,
             anchorTokens,
+            subjectTokens,
+            rawSubjectWords,
             occurrences,
             unconsumedNegationCount + danglingWithoutCount,
+            unconsumedTargets,
             withoutScoped);
     }
 
-    private static (List<PolarityOccurrence> Occurrences, int UnconsumedNegationCount, HashSet<string> PolarityWords) ComputeClausePolarityProfile(
+    private static (HashSet<string> SubjectTokens, HashSet<string> RawSubjectWords) ExtractSubjectTokens(
+        string[] orderedWords,
+        HashSet<string> polarityWordSet)
+    {
+        var subjectTokens = new HashSet<string>(StringComparer.Ordinal);
+        var rawSubjectWords = new HashSet<string>(StringComparer.Ordinal);
+        if (orderedWords.Length == 0)
+        {
+            return (subjectTokens, rawSubjectWords);
+        }
+
+        var startIndex = 0;
+        if (LeadingPrepositions.Contains(orderedWords[0]))
+        {
+            // Skip leading prepositional adjuncts (for example 'In client environments') to reach the clause subject.
+            startIndex = Math.Min(orderedWords.Length, 3);
+        }
+
+        var headIndex = -1;
+        for (var i = startIndex; i < orderedWords.Length; i++)
+        {
+            var word = orderedWords[i];
+            if (ClauseAuxiliaries.Contains(word) || PredicateNegationWords.Contains(word))
+            {
+                headIndex = i;
+                break;
+            }
+
+            // A verb-like polarity token (enables/disables/allows/denies/permits/prohibits/blocks/forbids) also marks predicate start,
+            // whereas attributive modifiers ('public access', 'private key vault', 'encrypted snapshots') precede their head noun.
+            if (polarityWordSet.Contains(word) && IsVerbPolarityWord(word))
+            {
+                headIndex = i;
+                break;
+            }
+        }
+
+        if (headIndex <= startIndex)
+        {
+            return (subjectTokens, rawSubjectWords);
+        }
+
+        for (var i = startIndex; i < headIndex; i++)
+        {
+            var word = orderedWords[i];
+            if (StopWords.Contains(word) || LeadingPrepositions.Contains(word))
+            {
+                continue;
+            }
+
+            rawSubjectWords.Add(word);
+            if (!polarityWordSet.Contains(word))
+            {
+                subjectTokens.Add(word);
+            }
+        }
+
+        return (subjectTokens, rawSubjectWords);
+    }
+
+    private static bool IsVerbPolarityWord(string word) =>
+        word is "enable" or "enables" or "enabling"
+            or "disable" or "disables" or "disabling"
+            or "allow" or "allows" or "allowing"
+            or "permit" or "permits" or "permitting"
+            or "deny" or "denies" or "denying"
+            or "block" or "blocks" or "blocking"
+            or "prohibit" or "prohibits"
+            or "forbid" or "forbids";
+
+    private static (List<PolarityOccurrence> Occurrences, int UnconsumedNegationCount, HashSet<string> UnconsumedTargets, HashSet<string> PolarityWords) ComputeClausePolarityProfile(
         string normalized,
         string[] orderedWords)
     {
@@ -671,7 +777,7 @@ public static class GroundedCitationVerifier
         var cjkNegSpanPositions = CjkNegationSpanPattern
             .Matches(scrubbedCjk)
             .Select(m => m.Index)
-            .ToHashSet();
+            .ToArray();
         var consumedCjkNegPositions = new HashSet<int>();
 
         for (var axis = 0; axis < PolarityPairs.Length; axis++)
@@ -681,12 +787,51 @@ public static class GroundedCitationVerifier
             CollectCjkOccurrences(scrubbedCjk, axis, negCjk, isPositivePole: false, consumedCjkNegPositions, occurrences);
         }
 
-        var unconsumedAlphaCount = orderedWords
-            .Select((word, idx) => (Word: word, Index: idx))
-            .Count(item => PredicateNegationWords.Contains(item.Word) && !consumedNegations.Contains(item.Index));
-        var unconsumedCjkCount = cjkNegSpanPositions.Count(pos => !consumedCjkNegPositions.Contains(pos));
+        var unconsumedTargets = new HashSet<string>(StringComparer.Ordinal);
+        var unconsumedAlphaCount = 0;
+        for (var i = 0; i < orderedWords.Length; i++)
+        {
+            if (!PredicateNegationWords.Contains(orderedWords[i]) || consumedNegations.Contains(i))
+            {
+                continue;
+            }
 
-        return (occurrences, unconsumedAlphaCount + unconsumedCjkCount, polarityWordSet);
+            unconsumedAlphaCount++;
+            var govVerb = ResolveNegatedPredicateTarget(orderedWords, i);
+            if (govVerb is not null)
+            {
+                unconsumedTargets.Add(govVerb);
+            }
+        }
+
+        var unconsumedCjkCount = 0;
+        foreach (var negPos in cjkNegSpanPositions.Where(pos => !consumedCjkNegPositions.Contains(pos)))
+        {
+            unconsumedCjkCount++;
+            var cjkTarget = ResolveCjkGovernedTarget(scrubbedCjk, negPos, negPos);
+            if (cjkTarget is not null)
+            {
+                unconsumedTargets.Add(cjkTarget);
+            }
+        }
+
+        return (occurrences, unconsumedAlphaCount + unconsumedCjkCount, unconsumedTargets, polarityWordSet);
+    }
+
+    private static string? ResolveNegatedPredicateTarget(string[] orderedWords, int negIndex)
+    {
+        for (var k = negIndex + 1; k <= Math.Min(orderedWords.Length - 1, negIndex + 3); k++)
+        {
+            var candidate = orderedWords[k];
+            if (!NegationBridgeWords.Contains(candidate)
+                && !StopWords.Contains(candidate)
+                && !PredicateNegationWords.Contains(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
     }
 
     private static string? ResolveAlphabeticGovernedTarget(
@@ -876,7 +1021,7 @@ public static class GroundedCitationVerifier
     private static HashSet<string> ExtractMeaningfulTokens(string text)
     {
         var tokens = ExtractBaseTokens(NormalizeTextForTokens(text));
-        foreach (var (occurrences, _, _) in SplitIntoClauses(text).Select(clause =>
+        foreach (var (occurrences, _, _, _) in SplitIntoClauses(text).Select(clause =>
                  {
                      var norm = NormalizeTextForTokens(clause);
                      var words = AlphabeticWordPattern.Matches(norm).Select(m => m.Value).ToArray();
