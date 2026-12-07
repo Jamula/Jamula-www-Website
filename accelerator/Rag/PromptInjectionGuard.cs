@@ -81,11 +81,7 @@ public static class PromptInjectionGuard
         ArgumentException.ThrowIfNullOrWhiteSpace(nonce);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxExcerptCharacters);
 
-        var sanitized = SanitizeText(document.Content);
-        if (sanitized.Length > maxExcerptCharacters)
-        {
-            sanitized = sanitized[..maxExcerptCharacters];
-        }
+        var sanitized = TruncateAtScalarBoundary(SanitizeText(document.Content), maxExcerptCharacters);
 
         var safeId = EscapeXmlAttribute(citationKey);
         var safeProvider = EscapeXmlAttribute(document.Metadata.ProviderId);
@@ -93,6 +89,25 @@ public static class PromptInjectionGuard
         var safeTitle = EscapeXmlAttribute(document.Metadata.Title);
         var safeNonce = EscapeXmlAttribute(nonce);
         return $"<untrusted_source id=\"{safeId}\" provider=\"{safeProvider}\" version=\"{safeVersion}\" title=\"{safeTitle}\" nonce=\"{safeNonce}\">\n{sanitized}\n</untrusted_source>";
+    }
+
+    public static string TruncateAtScalarBoundary(string text, int maxCharacters)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCharacters);
+
+        if (text.Length <= maxCharacters)
+        {
+            return text;
+        }
+
+        var end = maxCharacters;
+        if (char.IsHighSurrogate(text[end - 1]))
+        {
+            end--;
+        }
+
+        return text[..end];
     }
 
     private static string EscapeXmlAttribute(string raw)

@@ -509,6 +509,131 @@ Check(!GroundedCitationVerifier.Verify(
     "NONCE123").Answered,
     "Polarity must be supported by the aligned subject/predicate clause rather than borrowed from an unrelated role sentence.");
 
+// Multiword coordinated subjects (both placements), full 'without' NP scope, per-occurrence CJK negations,
+// entity-distinct mixed visibility ('Private Key Vault disables public access'), and surrogate-safe normalization.
+var multiSubjSplitSource = new ConnectorDocument(
+    new ConnectorSourceMetadata("m365-graph", "sp-msubj-1", "MultiSubj1.md", "v1", "https://contoso.sharepoint.com/MultiSubj1.md", "text/markdown", 140, now),
+    "Customer admins are allowed kill-switch updates and customer viewers are denied kill-switch updates.",
+    "FP-MS1");
+var multiSubjSplitMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = multiSubjSplitSource };
+Check(!GroundedCitationVerifier.Verify(
+    "Customer viewers and customer admins are allowed kill-switch updates [source:src-1].",
+    multiSubjSplitMap,
+    "NONCE123").Answered,
+    "Multiword coordinated subject (viewer first) sharing 'allowed' must fail closed when viewer is denied.");
+Check(!GroundedCitationVerifier.Verify(
+    "Customer admins and customer viewers are allowed kill-switch updates [source:src-1].",
+    multiSubjSplitMap,
+    "NONCE123").Answered,
+    "Multiword coordinated subject (viewer second) sharing 'allowed' must fail closed when viewer is denied.");
+
+var multiSubjSharedSource = new ConnectorDocument(
+    new ConnectorSourceMetadata("m365-graph", "sp-msubj-2", "MultiSubj2.md", "v1", "https://contoso.sharepoint.com/MultiSubj2.md", "text/markdown", 120, now),
+    "Customer admins and customer viewers are denied kill-switch updates.",
+    "FP-MS2");
+var multiSubjSharedMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = multiSubjSharedSource };
+Check(GroundedCitationVerifier.Verify(
+    "Customer viewers are denied kill-switch updates [source:src-1].",
+    multiSubjSharedMap,
+    "NONCE123").Answered,
+    "Coordinated subject in source must support grounded single-subject subclaim.");
+Check(!GroundedCitationVerifier.Verify(
+    "Customer viewers are allowed kill-switch updates [source:src-1].",
+    multiSubjSharedMap,
+    "NONCE123").Answered,
+    "Coordinated subject in source must reject inverted single-subject permission claim.");
+
+var withoutArticleAdjDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("m365-graph", "sp-wo", "WithoutAdj.md", "v1", "https://contoso.sharepoint.com/WithoutAdj.md", "text/markdown", 120, now),
+    "Viewers query SharePoint sources without the required admin permissions.",
+    "FP-WO");
+var withoutArticleAdjMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = withoutArticleAdjDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "Viewers query SharePoint sources with admin permissions [source:src-1].",
+    withoutArticleAdjMap,
+    "NONCE123").Answered,
+    "Full 'without the required admin permissions' NP scope must reject 'with admin permissions'.");
+Check(GroundedCitationVerifier.Verify(
+    "Viewers query SharePoint sources [source:src-1].",
+    withoutArticleAdjMap,
+    "NONCE123").Answered,
+    "Benign summary omitting 'without the required admin permissions' must pass.");
+Check(!GroundedCitationVerifier.Verify(
+    "Viewers query SharePoint sources without [source:src-1].",
+    withoutArticleAdjMap,
+    "NONCE123").Answered,
+    "Dangling 'without' with undetermined scope must fail closed.");
+
+var jaMixedNegDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("box", "box-ja-mixneg", "MixNegJa.md", "v1", "https://app.box.com/file/box-ja-mixneg", "text/markdown", 130, now),
+    "監査ログは保持されませんが暗号化バックアップは許可されません。",
+    "FP-JAMIXNEG");
+var jaMixedNegMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = jaMixedNegDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "監査ログは保持されますが暗号化バックアップは許可されません [source:src-1]。",
+    jaMixedNegMap,
+    "NONCE123").Answered,
+    "Consuming '許可されません' must not clear unrelated negation on '保持されません'.");
+Check(GroundedCitationVerifier.Verify(
+    "監査ログは保持されませんが暗号化バックアップは許可されません [source:src-1]。",
+    jaMixedNegMap,
+    "NONCE123").Answered,
+    "Matching mixed-predicate Japanese negations must pass.");
+
+var jaDualOccDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("box", "box-ja-dual", "DualJa.md", "v1", "https://app.box.com/file/box-ja-dual", "text/markdown", 130, now),
+    "外部共有は許可されませんが内部共有は許可されます。",
+    "FP-JADUAL");
+var jaDualOccMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = jaDualOccDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "内部共有は禁止されます [source:src-1]。",
+    jaDualOccMap,
+    "NONCE123").Answered,
+    "Negated '外部共有は許可されません' must not flip unnegated '内部共有は許可されます' to '禁止'.");
+Check(GroundedCitationVerifier.Verify(
+    "内部共有は許可されます [source:src-1]。",
+    jaDualOccMap,
+    "NONCE123").Answered,
+    "Grounded '内部共有は許可されます' must pass.");
+var jaUnsplitDualDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("box", "box-ja-unsplit", "UnsplitJa.md", "v1", "https://app.box.com/file/box-ja-unsplit", "text/markdown", 130, now),
+    "外部共有は許可されません内部共有は許可されます。",
+    "FP-JAUNSPLIT");
+var jaUnsplitDualMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = jaUnsplitDualDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "内部共有は禁止されます [source:src-1]。",
+    jaUnsplitDualMap,
+    "NONCE123").Answered,
+    "Unsplit Japanese clause with both negated and unnegated '許可' must reject contradictory '内部共有は禁止されます'.");
+
+var entityDistinctDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("google-drive", "gd-ent", "Net.md", "v1", "https://drive.google.com/file/d/gd-ent/view", "text/markdown", 100, now),
+    "Private Key Vault disables public access.",
+    "FP-ENT");
+var entityDistinctMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = entityDistinctDoc };
+Check(GroundedCitationVerifier.Verify(
+    "Private Key Vault disables public access [source:src-1].",
+    entityDistinctMap,
+    "NONCE123").Answered,
+    "Verbatim statement with distinct entity modifiers ('Private Key Vault disables public access') must pass.");
+Check(!GroundedCitationVerifier.Verify(
+    "Public Key Vault disables private access [source:src-1].",
+    entityDistinctMap,
+    "NONCE123").Answered,
+    "Swapping entity modifiers ('Public Key Vault disables private access') must fail closed.");
+
+// Malformed lone UTF-16 surrogates in source or model output must never throw ArgumentException during normalization.
+var malformedSurrogateDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("box", "box-surr", "Surrogate.txt", "v1", "https://app.box.com/file/box-surr", "text/plain", 80, now),
+    "Audit logs retain events\uD800 for 90\uDC00 days.",
+    "FP-SURR");
+var malformedSurrogateMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = malformedSurrogateDoc };
+Check(GroundedCitationVerifier.Verify(
+    "Audit logs retain events\uD800 for 90 days [source:src-1].",
+    malformedSurrogateMap,
+    "NONCE123").Answered,
+    "Lone surrogates must be safely scrubbed before FormKC normalization without throwing.");
+
 // 4. End-to-end CitedRagService offline integration tests.
 var memberships = new InMemoryCustomerMembershipStore();
 var acls = new InMemoryResourceAclStore();
@@ -758,6 +883,77 @@ Check(capAnswer.Answered && capAnswer.Citations[0].SourceId == "doc-retention-4"
     "Candidate cap must prioritize metadata matching query keywords.");
 Check(capHandler.RequestedPaths.Count(path => path.EndsWith("/content", StringComparison.Ordinal)) == 2,
     "Candidate cap must bound content downloads to MaxCandidateSources.");
+
+// Japanese candidate-cap overflow check: oldest relevant file ('監査ログ.md') must outrank newer unrelated files for unspaced Japanese query.
+var jaCapItems = new (string Id, string Name, string Timestamp, string Content)[]
+{
+    ("ja-cap-1", "監査ログ.md", "2026-06-01T10:01:00Z", "監査ログは90日間保持されます。"),
+    ("ja-cap-2", "メモA.txt", "2026-06-01T10:02:00Z", "会議の議事録です。"),
+    ("ja-cap-3", "メモB.txt", "2026-06-01T10:03:00Z", "来週の予定です。"),
+    ("ja-cap-4", "メモC.txt", "2026-06-01T10:04:00Z", "備品の発注一覧です。")
+};
+var jaCapJsonItems = jaCapItems.Select(item => $$"""
+    {
+      "id": "{{item.Id}}",
+      "name": "{{item.Name}}",
+      "eTag": "v1",
+      "webUrl": "https://contoso.sharepoint.com/{{Uri.EscapeDataString(item.Name)}}",
+      "size": 100,
+      "lastModifiedDateTime": "{{item.Timestamp}}",
+      "file": { "mimeType": "text/markdown" }
+    }
+    """).ToArray();
+var jaCapRoutes = new Dictionary<string, string>
+{
+    ["/v1.0/drives/drive-ja-cap/root/children"] = $$"""{ "value": [ {{string.Join(",", jaCapJsonItems)}} ] }"""
+};
+for (var idx = 0; idx < jaCapItems.Length; idx++)
+{
+    var item = jaCapItems[idx];
+    jaCapRoutes[$"/v1.0/drives/drive-ja-cap/items/{item.Id}"] = jaCapJsonItems[idx];
+    jaCapRoutes[$"/v1.0/drives/drive-ja-cap/items/{item.Id}/content"] = item.Content;
+    acls.Upsert(new ResourceAclEntry(tenantId, MicrosoftGraphConnector.DefaultProviderId, item.Id, "v1", [userId], [], false, now, now.AddHours(1)));
+}
+var jaCapHandler = new StubHttpHandler(jaCapRoutes);
+using var jaCapHttp = new HttpClient(jaCapHandler) { BaseAddress = new Uri("https://graph.microsoft.com") };
+var jaCapConnector = new MicrosoftGraphConnector(graphPolicy, authorizer, jaCapHttp, clock, driveId: "drive-ja-cap");
+var jaCapRegistry = new InMemoryConnectorRegistry();
+jaCapRegistry.Register(jaCapConnector, connection with { ConnectionId = "conn-ja-cap" });
+var jaCapRag = new CitedRagService(jaCapRegistry, fakeChat, fakeEmbeddings, new DeploymentQuotaGuard(new RagBudgetOptions { MaxCandidateSources = 2, MaxRetrievedSources = 2 }), telemetry, clock);
+fakeChat.NextReply = "監査ログは90日間保持されます [source:src-1]。";
+var jaCapAnswer = await jaCapRag.QueryAsync(context, "監査ログは何日間保持されますか？");
+Check(jaCapAnswer.Answered && jaCapAnswer.Citations[0].SourceId == "ja-cap-1",
+    "Unspaced Japanese query must match CJK title bigrams ('監査ログ.md') even when catalog exceeds MaxCandidateSources.");
+
+// Emoji surrogate pair straddling MaxExcerptCharacters must truncate at scalar boundary without throwing in Normalize.
+var emojiPrefix = "Audit logs stay 90 days "; // 24 UTF-16 chars; emoji 🔐 at [24..25] straddles MaxExcerptCharacters = 25!
+var emojiItemJson = """
+    {
+      "id": "doc-emoji",
+      "name": "EmojiGuide.md",
+      "eTag": "v1",
+      "webUrl": "https://contoso.sharepoint.com/EmojiGuide.md",
+      "size": 100,
+      "lastModifiedDateTime": "2026-06-01T10:05:00Z",
+      "file": { "mimeType": "text/markdown" }
+    }
+    """;
+var emojiHandler = new StubHttpHandler(new Dictionary<string, string>
+{
+    ["/v1.0/drives/drive-emoji/root/children"] = $$"""{ "value": [ {{emojiItemJson}} ] }""",
+    ["/v1.0/drives/drive-emoji/items/doc-emoji"] = emojiItemJson,
+    ["/v1.0/drives/drive-emoji/items/doc-emoji/content"] = $"{emojiPrefix}\U0001F510 verified."
+});
+using var emojiHttp = new HttpClient(emojiHandler) { BaseAddress = new Uri("https://graph.microsoft.com") };
+var emojiConnector = new MicrosoftGraphConnector(graphPolicy, authorizer, emojiHttp, clock, driveId: "drive-emoji");
+acls.Upsert(new ResourceAclEntry(tenantId, MicrosoftGraphConnector.DefaultProviderId, "doc-emoji", "v1", [userId], [], false, now, now.AddHours(1)));
+var emojiRegistry = new InMemoryConnectorRegistry();
+emojiRegistry.Register(emojiConnector, connection with { ConnectionId = "conn-emoji" });
+var emojiRag = new CitedRagService(emojiRegistry, fakeChat, fakeEmbeddings, new DeploymentQuotaGuard(new RagBudgetOptions { MaxExcerptCharacters = 25 }), telemetry, clock);
+fakeChat.NextReply = "Audit logs stay 90 days [source:src-1].";
+var emojiAnswer = await emojiRag.QueryAsync(context, "audit logs 90 days");
+Check(emojiAnswer.Answered && PromptInjectionGuard.TruncateAtScalarBoundary($"{emojiPrefix}\U0001F510", 25) == emojiPrefix,
+    "Emoji straddling MaxExcerptCharacters must truncate cleanly at Unicode scalar boundary without throwing.");
 
 // Unique request-local citation keys (src-1, src-2) prevent collisions across connections and support '!' in source IDs.
 var specialId = "doc!special-1";
