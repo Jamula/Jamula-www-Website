@@ -44,6 +44,10 @@ public static class GovernanceValidator
         @"^(?:#|https?://|mailto:)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    private static readonly Regex RootedOrDrivePath = new(
+        @"^(?:[/\\]|[a-zA-Z]:)",
+        RegexOptions.Compiled);
+
     public static void Validate(string root)
     {
         var fullRoot = Path.GetFullPath(root);
@@ -104,10 +108,10 @@ public static class GovernanceValidator
 
         var markdownFiles = new[]
             {
-                Path.Combine(fullRoot, "README.md"),
-                Path.Combine(fullRoot, "CONTRIBUTING.md")
+                Path.Join(fullRoot, "README.md"),
+                Path.Join(fullRoot, "CONTRIBUTING.md")
             }
-            .Concat(Directory.EnumerateFiles(Path.Combine(fullRoot, "docs"), "*.md", SearchOption.AllDirectories)
+            .Concat(Directory.EnumerateFiles(Path.Join(fullRoot, "docs"), "*.md", SearchOption.AllDirectories)
                 .OrderBy(path => path, StringComparer.Ordinal));
 
         var broken = new List<string>();
@@ -118,9 +122,8 @@ public static class GovernanceValidator
             var relativeDoc = Path.GetRelativePath(fullRoot, file).Replace('\\', '/');
             var fileDir = Path.GetDirectoryName(file)!;
 
-            foreach (Match match in MarkdownLink.Matches(stripped))
+            foreach (var rawTarget in MarkdownLink.Matches(stripped).Select(match => match.Groups[1].Value))
             {
-                var rawTarget = match.Groups[1].Value;
                 var unwrapped = rawTarget.StartsWith('<') && rawTarget.EndsWith('>')
                     ? rawTarget[1..^1].Trim()
                     : rawTarget.Split([' ', '\t'], 2)[0];
@@ -131,14 +134,17 @@ public static class GovernanceValidator
                 }
 
                 var relativePath = Uri.UnescapeDataString(unwrapped.Split(['#', '?'], 2)[0]);
-                if (relativePath.Length == 0 || Path.IsPathRooted(relativePath))
+                if (relativePath.Length == 0 || RootedOrDrivePath.IsMatch(relativePath))
                 {
                     broken.Add($"{relativeDoc} -> {rawTarget}");
                     continue;
                 }
 
-                var resolved = Path.GetFullPath(
-                    Path.Combine(fileDir, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+                var normalizedSegment = relativePath
+                    .Replace('\\', Path.DirectorySeparatorChar)
+                    .Replace('/', Path.DirectorySeparatorChar)
+                    .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var resolved = Path.GetFullPath(Path.Join(fileDir, normalizedSegment));
                 var insideRoot = resolved.Equals(fullRoot, StringComparison.Ordinal) ||
                     resolved.StartsWith(rootPrefix, StringComparison.Ordinal);
 

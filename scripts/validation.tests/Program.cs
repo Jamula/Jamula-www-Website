@@ -165,7 +165,7 @@ void GovernanceBrokenMarkdownLinksFail()
     using var fixture = new GovernanceFixture(nestedRoot);
 
     File.WriteAllText(Path.Combine(fixture.Root, "README.md"), "Broken [missing](./missing-root.md) and [unclosed](<./unclosed.md)");
-    File.WriteAllText(Path.Combine(fixture.Root, "CONTRIBUTING.md"), "Query [bad](?only=query) and [rooted](/LICENSE)");
+    File.WriteAllText(Path.Combine(fixture.Root, "CONTRIBUTING.md"), "Query [bad](?only=query), [rooted](/LICENSE), [backslash](\\LICENSE), and [drive](C:/LICENSE)");
     File.WriteAllText(Path.Combine(fixture.Root, "docs", "README.md"), "Escape [outside](../../outside.md)");
 
     var error = Throws<InvalidOperationException>(
@@ -175,6 +175,8 @@ void GovernanceBrokenMarkdownLinksFail()
     Check(error.Message.Contains("README.md -> <./unclosed.md", StringComparison.Ordinal), "unclosed-angle-link-reported");
     Check(error.Message.Contains("CONTRIBUTING.md -> ?only=query", StringComparison.Ordinal), "query-only-link-reported");
     Check(error.Message.Contains("CONTRIBUTING.md -> /LICENSE", StringComparison.Ordinal), "rooted-link-reported");
+    Check(error.Message.Contains("CONTRIBUTING.md -> \\LICENSE", StringComparison.Ordinal), "backslash-rooted-link-reported");
+    Check(error.Message.Contains("CONTRIBUTING.md -> C:/LICENSE", StringComparison.Ordinal), "drive-rooted-link-reported");
     Check(error.Message.Contains("docs/README.md -> ../../outside.md", StringComparison.Ordinal), "escaped-root-link-reported");
 }
 
