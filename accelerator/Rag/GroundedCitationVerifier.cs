@@ -339,13 +339,10 @@ public static class GroundedCitationVerifier
                 return true;
             }
 
-            foreach (var src in bestClauses)
+            if (bestClauses.Any(src => src.WithoutScopedTokens.Any(tok =>
+                    claimClause.AllTokens.Contains(tok) && !claimClause.WithoutScopedTokens.Contains(tok))))
             {
-                if (src.WithoutScopedTokens.Any(tok =>
-                        claimClause.AllTokens.Contains(tok) && !claimClause.WithoutScopedTokens.Contains(tok)))
-                {
-                    return true;
-                }
+                return true;
             }
         }
 
@@ -355,14 +352,13 @@ public static class GroundedCitationVerifier
     private static List<string> SplitIntoClauses(string text)
     {
         var clauses = new List<string>();
-        foreach (var sentence in ExtractClaimSegments(text))
+        foreach (var rawParts in ExtractClaimSegments(text).Select(sentence =>
+                     ClauseSplitPattern
+                         .Split(sentence)
+                         .Select(part => part.Trim())
+                         .Where(part => part.Length > 0)
+                         .ToArray()))
         {
-            var rawParts = ClauseSplitPattern
-                .Split(sentence)
-                .Select(part => part.Trim())
-                .Where(part => part.Length > 0)
-                .ToArray();
-
             string? pendingShort = null;
             foreach (var part in rawParts)
             {
