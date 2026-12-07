@@ -130,11 +130,16 @@ void GovernanceMissingLocalSkillLinkFails()
 void GovernanceValidMarkdownLinksPass()
 {
     using var fixture = new GovernanceFixture();
+    File.WriteAllText(Path.Combine(fixture.Root, "docs", "guide(v2).md"), "# Guide v2");
+    File.WriteAllText(Path.Combine(fixture.Root, "docs", "guide)escaped.md"), "# Guide escaped");
     File.WriteAllText(Path.Combine(fixture.Root, "README.md"), """
         # Root
         - [Docs](docs/README.md#overview)
         - [Angle](<./LICENSE>)
         - [Titled](CONTRIBUTING.md "Contributing guide")
+        - [Titled angle](<./CONTRIBUTING.md> "Guide")
+        - [Parenthesized](docs/guide(v2).md "Guide (v2)")
+        - [Escaped delimiter](docs/guide\)escaped.md)
         - [Empty angle](<>)
         - [HTTPS](https://jamula.net/)
         - [HTTP](http://jamula.net/)
@@ -143,10 +148,10 @@ void GovernanceValidMarkdownLinksPass()
         - Inline code `[ignored](does-not-exist.md)` is skipped.
         ```markdown
         [fenced-backtick](missing-in-backticks.md)
-        ```
+        ````
         ~~~text
         [fenced-tilde](missing-in-tildes.md)
-        ~~~
+        ~~~~
         """);
     File.WriteAllText(Path.Combine(fixture.Root, "docs", "README.md"), """
         # Docs
@@ -160,17 +165,31 @@ void GovernanceBrokenMarkdownLinksFail()
 {
     using var parent = new TemporaryDirectory();
     File.WriteAllText(Path.Combine(parent.Root, "outside.md"), "outside");
+    var outsideDir = Path.Combine(parent.Root, "outside-dir");
+    Directory.CreateDirectory(outsideDir);
+    File.WriteAllText(Path.Combine(outsideDir, "note.md"), "outside note");
+
     var nestedRoot = Path.Combine(parent.Root, "repo");
     Directory.CreateDirectory(nestedRoot);
     using var fixture = new GovernanceFixture(nestedRoot);
 
-    File.WriteAllText(Path.Combine(fixture.Root, "README.md"), "Broken [missing](./missing-root.md) and [unclosed](<./unclosed.md)");
+    var linkedDir = Path.Combine(fixture.Root, "docs", "linked");
+    CreateDirectoryReparseLink(linkedDir, outsideDir);
+
+    File.WriteAllText(Path.Combine(fixture.Root, "README.md"), """
+        ```markdown
+        [ignored-inside-fence](./inside-fence.md)
+        ````
+        Broken [after-longer-fence](./missing-after-fence.md), [missing](./missing-root.md), and [unclosed](<./unclosed.md)
+        """);
     File.WriteAllText(Path.Combine(fixture.Root, "CONTRIBUTING.md"), "Query [bad](?only=query), [rooted](/LICENSE), [backslash](\\LICENSE), and [drive](C:/LICENSE)");
-    File.WriteAllText(Path.Combine(fixture.Root, "docs", "README.md"), "Escape [outside](../../outside.md)");
+    File.WriteAllText(Path.Combine(fixture.Root, "docs", "README.md"), "Escape [outside](../../outside.md) and [symlink](linked/note.md)");
 
     var error = Throws<InvalidOperationException>(
         () => GovernanceValidator.ValidateMarkdownLinks(fixture.Root),
         "Broken relative Markdown links found");
+    Check(!error.Message.Contains("inside-fence.md", StringComparison.Ordinal), "fenced-link-still-ignored");
+    Check(error.Message.Contains("README.md -> ./missing-after-fence.md", StringComparison.Ordinal), "longer-closing-fence-did-not-swallow-tail");
     Check(error.Message.Contains("README.md -> ./missing-root.md", StringComparison.Ordinal), "missing-root-link-reported");
     Check(error.Message.Contains("README.md -> <./unclosed.md", StringComparison.Ordinal), "unclosed-angle-link-reported");
     Check(error.Message.Contains("CONTRIBUTING.md -> ?only=query", StringComparison.Ordinal), "query-only-link-reported");
@@ -178,6 +197,38 @@ void GovernanceBrokenMarkdownLinksFail()
     Check(error.Message.Contains("CONTRIBUTING.md -> \\LICENSE", StringComparison.Ordinal), "backslash-rooted-link-reported");
     Check(error.Message.Contains("CONTRIBUTING.md -> C:/LICENSE", StringComparison.Ordinal), "drive-rooted-link-reported");
     Check(error.Message.Contains("docs/README.md -> ../../outside.md", StringComparison.Ordinal), "escaped-root-link-reported");
+    Check(error.Message.Contains("docs/README.md -> linked/note.md", StringComparison.Ordinal), "external-symlink-link-reported");
+}
+
+static void CreateDirectoryReparseLink(string linkPath, string targetPath)
+{
+    if (OperatingSystem.IsWindows())
+    {
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            }
+        };
+        process.StartInfo.ArgumentList.Add("-NoProfile");
+        process.StartInfo.ArgumentList.Add("-NonInteractive");
+        process.StartInfo.ArgumentList.Add("-Command");
+        process.StartInfo.ArgumentList.Add($"New-Item -ItemType Junction -Path '{linkPath}' -Target '{targetPath}' | Out-Null");
+        process.Start();
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"Temporary junction fixture creation failed: {process.StandardError.ReadToEnd()}");
+        }
+    }
+    else
+    {
+        Directory.CreateSymbolicLink(linkPath, targetPath);
+    }
 }
 
 void GovernanceIgnoreBoundaryIsEnforced()

@@ -29,7 +29,7 @@ public static class GovernanceValidator
     ];
 
     private static readonly Regex FencedCodeBlock = new(
-        @"(?m)^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|\z)",
+        @"(?m)^[ \t]*(?:(`{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1`*[ \t]*$|\z)|(~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\2~*[ \t]*$|\z))",
         RegexOptions.Compiled);
 
     private static readonly Regex InlineCodeSpan = new(
@@ -37,7 +37,11 @@ public static class GovernanceValidator
         RegexOptions.Compiled);
 
     private static readonly Regex MarkdownLink = new(
-        @"!?\[(?:[^\[\]\\]|\\.)*\]\(\s*([^)\r\n]+?)\s*\)",
+        @"!?\[(?:[^\[\]\\]|\\.)*\]\(\s*(?:<(?<dest>(?:[^<>\\\r\n]|\\.)*)>(?:\s+(?:""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?|(?<dest>(?:[^()\s\\]|\\.|(?<open>\()|(?<-open>\)))+(?(open)(?!)))(?:\s+(?:""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?)\s*\)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex EscapedMarkdownChar = new(
+        @"\\([()<>\\ ])",
         RegexOptions.Compiled);
 
     private static readonly Regex IgnoredLinkTarget = new(
@@ -122,18 +126,15 @@ public static class GovernanceValidator
             var relativeDoc = Path.GetRelativePath(fullRoot, file).Replace('\\', '/');
             var fileDir = Path.GetDirectoryName(file)!;
 
-            foreach (var rawTarget in MarkdownLink.Matches(stripped).Select(match => match.Groups[1].Value))
+            foreach (var rawTarget in MarkdownLink.Matches(stripped).Select(match => match.Groups["dest"].Value))
             {
-                var unwrapped = rawTarget.StartsWith('<') && rawTarget.EndsWith('>')
-                    ? rawTarget[1..^1].Trim()
-                    : rawTarget.Split([' ', '\t'], 2)[0];
-
-                if (unwrapped.Length == 0 || IgnoredLinkTarget.IsMatch(unwrapped))
+                var unescaped = EscapedMarkdownChar.Replace(rawTarget.Trim(), "$1");
+                if (unescaped.Length == 0 || IgnoredLinkTarget.IsMatch(unescaped))
                 {
                     continue;
                 }
 
-                var relativePath = Uri.UnescapeDataString(unwrapped.Split(['#', '?'], 2)[0]);
+                var relativePath = Uri.UnescapeDataString(unescaped.Split(['#', '?'], 2)[0]);
                 if (relativePath.Length == 0 || RootedOrDrivePath.IsMatch(relativePath))
                 {
                     broken.Add($"{relativeDoc} -> {rawTarget}");
@@ -148,7 +149,7 @@ public static class GovernanceValidator
                 var insideRoot = resolved.Equals(fullRoot, StringComparison.Ordinal) ||
                     resolved.StartsWith(rootPrefix, StringComparison.Ordinal);
 
-                if (!insideRoot || !Path.Exists(resolved))
+                if (!insideRoot || !Path.Exists(resolved) || HasReparsePointUnderRoot(fullRoot, resolved))
                 {
                     broken.Add($"{relativeDoc} -> {rawTarget}");
                 }
@@ -160,6 +161,22 @@ public static class GovernanceValidator
             throw new InvalidOperationException(
                 $"Broken relative Markdown links found: {string.Join(", ", broken)}");
         }
+    }
+
+    private static bool HasReparsePointUnderRoot(string fullRoot, string resolved)
+    {
+        var current = resolved;
+        while (current.Length > fullRoot.Length)
+        {
+            if (File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+            {
+                return true;
+            }
+
+            current = Path.GetDirectoryName(current)!;
+        }
+
+        return false;
     }
 
     public static void ValidateGitignore(string root)
