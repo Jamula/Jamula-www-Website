@@ -305,6 +305,128 @@ Check(!GroundedCitationVerifier.Verify(
     jaMap,
     "NONCE123").Answered,
     "Japanese multi-sentence output with uncited trailing sentence after '。' must fail closed.");
+Check(GroundedCitationVerifier.Verify(
+    "単一テナント監査ログは90日間非公開で保持されます。 [source:src-1]",
+    jaMap,
+    "NONCE123").Answered,
+    "Japanese sentence followed by whitespace before [source:src-1] must remain attached and pass.");
+
+// Mixed-predicate, mixed-role, complementary synthesis, moved-negation, 'without' modifier, and negated-antonym regressions.
+var mixedPredDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("google-drive", "gd-mix", "Mixed.md", "v1", "https://drive.google.com/file/d/gd-mix/view", "text/markdown", 140, now),
+    "Private Key Vault networking disables publicNetworkAccess and enables purge protection.",
+    "FP-MIX");
+var mixedPredMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = mixedPredDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "Private Key Vault networking enables publicNetworkAccess [source:src-1].",
+    mixedPredMap,
+    "NONCE123").Answered,
+    "Mixed-predicate source must reject swapping disables -> enables on publicNetworkAccess.");
+Check(GroundedCitationVerifier.Verify(
+    "Private Key Vault networking disables publicNetworkAccess and enables purge protection [source:src-1].",
+    mixedPredMap,
+    "NONCE123").Answered,
+    "Mixed-predicate grounded synthesis preserving each predicate's polarity must pass.");
+
+var mixedRoleDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("m365-graph", "sp-roles", "Roles.md", "v1", "https://contoso.sharepoint.com/Roles.md", "text/markdown", 140, now),
+    "Admin users are allowed kill-switch updates and viewer users are denied kill-switch updates.",
+    "FP-ROLES");
+var mixedRoleMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = mixedRoleDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "Viewer users are allowed kill-switch updates [source:src-1].",
+    mixedRoleMap,
+    "NONCE123").Answered,
+    "Mixed-role source must reject granting admin permission to viewer role.");
+Check(!GroundedCitationVerifier.Verify(
+    "Users are allowed kill-switch updates [source:src-1].",
+    mixedRoleMap,
+    "NONCE123").Answered,
+    "Ambiguous role omission tying conflicting source clauses must fail closed.");
+
+var complementaryDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("google-drive", "gd-comp", "Ingress.md", "v1", "https://drive.google.com/file/d/gd-comp/view", "text/markdown", 120, now),
+    "Public ingress is enabled. Private Key Vault networking is disabled.",
+    "FP-COMP");
+var complementaryMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = complementaryDoc };
+Check(GroundedCitationVerifier.Verify(
+    "Public ingress is enabled and private Key Vault networking is disabled [source:src-1].",
+    complementaryMap,
+    "NONCE123").Answered,
+    "Complementary multi-sentence synthesis matching each clause's polarity must pass.");
+Check(!GroundedCitationVerifier.Verify(
+    "Public ingress is disabled and private Key Vault networking is enabled [source:src-1].",
+    complementaryMap,
+    "NONCE123").Answered,
+    "Inverted complementary synthesis must fail closed.");
+
+var movedNegDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("m365-graph", "sp-neg", "Negation.md", "v1", "https://contoso.sharepoint.com/Negation.md", "text/markdown", 160, now),
+    "Customer secrets are never stored in source control and Entra audit logs are retained for 90 days. Viewers query SharePoint sources without admin permissions.",
+    "FP-NEG");
+var movedNegMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = movedNegDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "Entra audit logs are never retained for 90 days [source:src-1].",
+    movedNegMap,
+    "NONCE123").Answered,
+    "Moving 'never' from secret storage to audit log retention must fail closed.");
+Check(GroundedCitationVerifier.Verify(
+    "Entra audit logs are retained for 90 days [source:src-1].",
+    movedNegMap,
+    "NONCE123").Answered,
+    "Supported affirmative log-retention subclaim from mixed-negation sentence must pass.");
+Check(GroundedCitationVerifier.Verify(
+    "Viewers query SharePoint sources [source:src-1].",
+    movedNegMap,
+    "NONCE123").Answered,
+    "Benign summary omitting 'without admin permissions' modifier must pass.");
+Check(!GroundedCitationVerifier.Verify(
+    "Viewers query SharePoint sources with admin permissions [source:src-1].",
+    movedNegMap,
+    "NONCE123").Answered,
+    "Replacing 'without admin permissions' with 'with admin permissions' must fail closed.");
+Check(!GroundedCitationVerifier.Verify(
+    "Entra audit logs are retained without encryption for 90 days [source:src-1].",
+    movedNegMap,
+    "NONCE123").Answered,
+    "Introducing unsupported 'without' modifier must fail closed.");
+
+var negatedAntonymDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("box", "box-ant", "Access.md", "v1", "https://app.box.com/file/box-ant", "text/markdown", 100, now),
+    "Customer viewers are not allowed read access. Export is not denied for admins.",
+    "FP-ANT");
+var negatedAntonymMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = negatedAntonymDoc };
+Check(GroundedCitationVerifier.Verify(
+    "Customer viewers are denied read access [source:src-1].",
+    negatedAntonymMap,
+    "NONCE123").Answered,
+    "Equivalent negated-antonym paraphrase ('denied' for 'not allowed') must pass.");
+Check(GroundedCitationVerifier.Verify(
+    "Export is allowed for admins [source:src-1].",
+    negatedAntonymMap,
+    "NONCE123").Answered,
+    "Equivalent double-negative paraphrase ('allowed' for 'not denied') must pass.");
+Check(!GroundedCitationVerifier.Verify(
+    "Customer viewers are allowed read access [source:src-1].",
+    negatedAntonymMap,
+    "NONCE123").Answered,
+    "Dropping 'not' before 'allowed' ('allowed' vs 'not allowed') must fail closed.");
+Check(!GroundedCitationVerifier.Verify(
+    "Customer viewers are not denied read access [source:src-1].",
+    negatedAntonymMap,
+    "NONCE123").Answered,
+    "Double-negating 'denied' against 'not allowed' must fail closed.");
+Check(GroundedCitationVerifier.Verify(
+    "Alpha and Beta are allowed read access [source:src-1].",
+    new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal)
+    {
+        ["src-1"] = new(
+            new ConnectorSourceMetadata("box", "box-ab", "AB.md", "v1", "https://app.box.com/file/box-ab", "text/markdown", 80, now),
+            "Alpha and Beta are allowed read access.",
+            "FP-AB")
+    },
+    "NONCE123").Answered,
+    "Single-noun coordination ('Alpha and Beta') must merge cleanly into its clause and pass.");
 
 // 4. End-to-end CitedRagService offline integration tests.
 var memberships = new InMemoryCustomerMembershipStore();

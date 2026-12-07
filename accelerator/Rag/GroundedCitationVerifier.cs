@@ -41,8 +41,12 @@ public static class GroundedCitationVerifier
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex SentenceSplitPattern = new(
-        @"(?:(?<=[.!?])\s+|(?<=[。！？])\s*)(?!\[source:)",
+        @"(?:(?<=[.!?])\s+|(?<=[。！？])\s*)(?!\s*\[source:)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex ClauseSplitPattern = new(
+        @"(?:[;:]|、|\b(?:and|but|while|whereas|yet)\b)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex NumberLiteralPattern = new(
         @"\d+(?:[.,]\d+)*",
@@ -66,9 +70,9 @@ public static class GroundedCitationVerifier
         "with", "would"
     };
 
-    private static readonly HashSet<string> NegationWords = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> PredicateNegationWords = new(StringComparer.Ordinal)
     {
-        "not", "never", "no", "none", "neither", "nor", "without",
+        "not", "never", "no", "none", "neither", "nor",
         "cannot", "cant", "wont", "isnt", "arent", "doesnt", "dont",
         "didnt", "shouldnt", "mustnt"
     };
@@ -241,74 +245,298 @@ public static class GroundedCitationVerifier
             && !HasPolarityOrNegationContradiction(claimWithoutCitations, claimTokens, sanitizedSources);
     }
 
+    private sealed record ClauseSemantics(
+        HashSet<string> AllTokens,
+        HashSet<string> AnchorTokens,
+        (bool HasPos, bool HasNeg)[] AxisPoles,
+        bool UnconsumedNegation,
+        HashSet<string> WithoutScopedTokens);
+
     private static bool HasPolarityOrNegationContradiction(
         string claimWithoutCitations,
         HashSet<string> claimTokens,
         IReadOnlyList<string> sanitizedSources)
     {
-        var claimNormalized = NormalizeTextForTokens(claimWithoutCitations);
-        var claimWords = ExtractSurfaceWords(claimNormalized);
-        var coreClaimTokens = claimTokens
-            .Where(token => !NegationWords.Contains(token))
-            .ToHashSet(StringComparer.Ordinal);
-
-        var supportingUnits = new List<string>();
-        if (coreClaimTokens.Count > 0)
+        _ = claimTokens;
+        var sourceClauses = sanitizedSources
+            .SelectMany(SplitIntoClauses)
+            .Select(AnalyzeClause)
+            .Where(clause => clause.AllTokens.Count > 0)
+            .ToArray();
+        if (sourceClauses.Length == 0)
         {
-            foreach (var source in sanitizedSources)
+            return true;
+        }
+
+        var fullSourceSemantics = AnalyzeClause(string.Join(" ", sanitizedSources));
+        var claimClauses = SplitIntoClauses(claimWithoutCitations)
+            .Select(AnalyzeClause)
+            .Where(clause => clause.AllTokens.Count > 0)
+            .ToArray();
+
+        foreach (var claimClause in claimClauses)
+        {
+            var probeTokens = claimClause.AnchorTokens.Count > 0
+                ? claimClause.AnchorTokens
+                : claimClause.AllTokens;
+
+            var scored = sourceClauses
+                .Select(src => (Clause: src, Score: probeTokens.Count(src.AllTokens.Contains)))
+                .Where(entry => entry.Score > 0)
+                .ToArray();
+            if (scored.Length == 0)
             {
-                foreach (var sentence in ExtractClaimSegments(source))
+                return true;
+            }
+
+            var maxScore = scored.Max(entry => entry.Score);
+            var bestClauses = scored
+                .Where(entry => entry.Score == maxScore)
+                .Select(entry => entry.Clause)
+                .ToArray();
+
+            for (var axis = 0; axis < PolarityPairs.Length; axis++)
+            {
+                var (claimPos, claimNeg) = claimClause.AxisPoles[axis];
+                if (!claimPos && !claimNeg)
                 {
-                    var sentenceTokens = ExtractMeaningfulTokens(sentence);
-                    var matchedCore = coreClaimTokens.Count(sentenceTokens.Contains);
-                    if (matchedCore * 2 >= coreClaimTokens.Count)
+                    continue;
+                }
+
+                var bestWithAxis = bestClauses
+                    .Where(src => src.AxisPoles[axis].HasPos || src.AxisPoles[axis].HasNeg)
+                    .ToArray();
+
+                if (bestWithAxis.Length > 0)
+                {
+                    if (claimPos && bestWithAxis.Any(src => !src.AxisPoles[axis].HasPos || (!claimNeg && src.AxisPoles[axis].HasNeg)))
                     {
-                        supportingUnits.Add(sentence);
+                        return true;
+                    }
+
+                    if (claimNeg && bestWithAxis.Any(src => !src.AxisPoles[axis].HasNeg || (!claimPos && src.AxisPoles[axis].HasPos)))
+                    {
+                        return true;
+                    }
+                }
+                else
+                {
+                    var (fullPos, fullNeg) = fullSourceSemantics.AxisPoles[axis];
+                    if ((claimPos && !fullPos && fullNeg) || (claimNeg && !fullNeg && fullPos))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            if (bestClauses.Any(src => src.UnconsumedNegation != claimClause.UnconsumedNegation))
+            {
+                return true;
+            }
+
+            if (claimClause.WithoutScopedTokens.Any(tok => !bestClauses.Any(src => src.WithoutScopedTokens.Contains(tok))))
+            {
+                return true;
+            }
+
+            foreach (var src in bestClauses)
+            {
+                if (src.WithoutScopedTokens.Any(tok =>
+                        claimClause.AllTokens.Contains(tok) && !claimClause.WithoutScopedTokens.Contains(tok)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static List<string> SplitIntoClauses(string text)
+    {
+        var clauses = new List<string>();
+        foreach (var sentence in ExtractClaimSegments(text))
+        {
+            var rawParts = ClauseSplitPattern
+                .Split(sentence)
+                .Select(part => part.Trim())
+                .Where(part => part.Length > 0)
+                .ToArray();
+
+            string? pendingShort = null;
+            foreach (var part in rawParts)
+            {
+                var merged = pendingShort is null ? part : $"{pendingShort} {part}";
+                if (ExtractBaseTokens(NormalizeTextForTokens(merged)).Count < 2)
+                {
+                    pendingShort = merged;
+                    continue;
+                }
+
+                clauses.Add(merged);
+                pendingShort = null;
+            }
+
+            if (pendingShort is not null)
+            {
+                if (clauses.Count > 0)
+                {
+                    clauses[^1] = $"{clauses[^1]} {pendingShort}";
+                }
+                else
+                {
+                    clauses.Add(pendingShort);
+                }
+            }
+        }
+
+        return clauses;
+    }
+
+    private static ClauseSemantics AnalyzeClause(string clause)
+    {
+        var normalized = NormalizeTextForTokens(clause);
+        var orderedWords = AlphabeticWordPattern
+            .Matches(normalized)
+            .Select(match => match.Value)
+            .ToArray();
+
+        var consumedNegations = new HashSet<int>();
+        var withoutScoped = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < orderedWords.Length; i++)
+        {
+            if (string.Equals(orderedWords[i], "without", StringComparison.Ordinal))
+            {
+                for (var j = i + 1; j < Math.Min(orderedWords.Length, i + 3); j++)
+                {
+                    if (!StopWords.Contains(orderedWords[j]) && !PredicateNegationWords.Contains(orderedWords[j]))
+                    {
+                        withoutScoped.Add(orderedWords[j]);
                     }
                 }
             }
         }
 
-        if (supportingUnits.Count == 0)
+        var cjkClauseNegated = CjkNegationSuffixes.Any(suffix => normalized.Contains(suffix, StringComparison.Ordinal));
+        var consumedCjkNegation = false;
+        var axisPoles = new (bool HasPos, bool HasNeg)[PolarityPairs.Length];
+        var polarityWordSet = new HashSet<string>(StringComparer.Ordinal);
+
+        for (var axis = 0; axis < PolarityPairs.Length; axis++)
         {
-            supportingUnits.Add(string.Join(" ", sanitizedSources));
+            var (posWords, posCjk, negWords, negCjk) = PolarityPairs[axis];
+            polarityWordSet.UnionWith(posWords);
+            polarityWordSet.UnionWith(negWords);
+
+            bool hasPos = false;
+            bool hasNeg = false;
+
+            for (var i = 0; i < orderedWords.Length; i++)
+            {
+                var word = orderedWords[i];
+                var isPosWord = posWords.Contains(word, StringComparer.Ordinal);
+                var isNegWord = !isPosWord && negWords.Contains(word, StringComparer.Ordinal);
+                if (!isPosWord && !isNegWord)
+                {
+                    continue;
+                }
+
+                var negIdx = FindPrecedingNegationIndex(orderedWords, i);
+                if (negIdx >= 0)
+                {
+                    consumedNegations.Add(negIdx);
+                    if (isPosWord)
+                    {
+                        hasNeg = true;
+                    }
+                    else
+                    {
+                        hasPos = true;
+                    }
+                }
+                else if (isPosWord)
+                {
+                    hasPos = true;
+                }
+                else
+                {
+                    hasNeg = true;
+                }
+            }
+
+            if (MatchesCjkMarkers(normalized, posCjk))
+            {
+                if (cjkClauseNegated)
+                {
+                    consumedCjkNegation = true;
+                    hasNeg = true;
+                }
+                else
+                {
+                    hasPos = true;
+                }
+            }
+
+            if (MatchesCjkMarkers(normalized, negCjk))
+            {
+                if (cjkClauseNegated)
+                {
+                    consumedCjkNegation = true;
+                    hasPos = true;
+                }
+                else
+                {
+                    hasNeg = true;
+                }
+            }
+
+            axisPoles[axis] = (hasPos, hasNeg);
         }
 
-        var combinedSupportNorm = NormalizeTextForTokens(string.Join(" ", supportingUnits));
-        var combinedSupportWords = ExtractSurfaceWords(combinedSupportNorm);
+        var unconsumedAlphaNegation = orderedWords
+            .Select((word, idx) => (Word: word, Index: idx))
+            .Any(item => PredicateNegationWords.Contains(item.Word) && !consumedNegations.Contains(item.Index));
+        var unconsumedNegation = unconsumedAlphaNegation || (cjkClauseNegated && !consumedCjkNegation);
 
-        foreach (var (posWords, posCjk, negWords, negCjk) in PolarityPairs)
+        var allTokens = ExtractMeaningfulTokens(clause);
+        for (var axis = 0; axis < axisPoles.Length; axis++)
         {
-            var claimPos = MatchesPole(claimWords, claimNormalized, posWords, posCjk);
-            var claimNeg = MatchesPole(claimWords, claimNormalized, negWords, negCjk);
-            var srcPos = MatchesPole(combinedSupportWords, combinedSupportNorm, posWords, posCjk);
-            var srcNeg = MatchesPole(combinedSupportWords, combinedSupportNorm, negWords, negCjk);
-
-            if ((claimPos && !srcPos && srcNeg) || (claimNeg && !srcNeg && srcPos))
+            if (axisPoles[axis].HasPos)
             {
-                return true;
+                allTokens.Add($"__pole_{axis}_pos");
+            }
+
+            if (axisPoles[axis].HasNeg)
+            {
+                allTokens.Add($"__pole_{axis}_neg");
             }
         }
 
-        var claimNegated = HasNegationMarker(claimWords, claimNormalized);
-        return !supportingUnits.Any(unit =>
-        {
-            var unitNorm = NormalizeTextForTokens(unit);
-            return HasNegationMarker(ExtractSurfaceWords(unitNorm), unitNorm) == claimNegated;
-        });
+        var anchorTokens = ExtractBaseTokens(normalized)
+            .Where(tok => !PredicateNegationWords.Contains(tok)
+                && !string.Equals(tok, "without", StringComparison.Ordinal)
+                && !polarityWordSet.Contains(tok))
+            .ToHashSet(StringComparer.Ordinal);
+
+        return new ClauseSemantics(allTokens, anchorTokens, axisPoles, unconsumedNegation, withoutScoped);
     }
 
-    private static bool MatchesPole(
-        HashSet<string> surfaceWords,
-        string normalizedText,
-        string[] words,
-        string[] cjkMarkers)
+    private static int FindPrecedingNegationIndex(string[] orderedWords, int targetIndex)
     {
-        if (words.Any(surfaceWords.Contains))
+        var start = Math.Max(0, targetIndex - 3);
+        for (var i = targetIndex - 1; i >= start; i--)
         {
-            return true;
+            if (PredicateNegationWords.Contains(orderedWords[i]))
+            {
+                return i;
+            }
         }
 
+        return -1;
+    }
+
+    private static bool MatchesCjkMarkers(string normalizedText, string[] cjkMarkers)
+    {
         if (cjkMarkers.Length == 0)
         {
             return false;
@@ -320,21 +548,11 @@ public static class GroundedCitationVerifier
             .Any(target => scrubbedText.Contains(target, StringComparison.Ordinal));
     }
 
-    private static bool HasNegationMarker(HashSet<string> surfaceWords, string normalizedText) =>
-        surfaceWords.Overlaps(NegationWords)
-        || CjkNegationSuffixes.Any(suffix => normalizedText.Contains(suffix, StringComparison.Ordinal));
-
     private static string NormalizeTextForTokens(string text) =>
         text.Normalize(NormalizationForm.FormKC)
             .Replace("'", string.Empty, StringComparison.Ordinal)
             .Replace("\u2019", string.Empty, StringComparison.Ordinal)
             .ToLowerInvariant();
-
-    private static HashSet<string> ExtractSurfaceWords(string normalizedLower) =>
-        AlphabeticWordPattern
-            .Matches(normalizedLower)
-            .Select(match => match.Value)
-            .ToHashSet(StringComparer.Ordinal);
 
     private static HashSet<string> ExtractNumericLiterals(string text) =>
         NumberLiteralPattern
@@ -342,10 +560,11 @@ public static class GroundedCitationVerifier
             .Select(match => match.Value.Replace(",", string.Empty, StringComparison.Ordinal))
             .ToHashSet(StringComparer.Ordinal);
 
-    private static HashSet<string> ExtractMeaningfulTokens(string text)
+    private static HashSet<string> ExtractBaseTokens(string normalized)
     {
-        var normalized = NormalizeTextForTokens(text);
-        var tokens = ExtractSurfaceWords(normalized)
+        var tokens = AlphabeticWordPattern
+            .Matches(normalized)
+            .Select(match => match.Value)
             .Where(token => !StopWords.Contains(token))
             .ToHashSet(StringComparer.Ordinal);
 
@@ -354,6 +573,47 @@ public static class GroundedCitationVerifier
             for (var i = 0; i <= run.Length - 2; i++)
             {
                 tokens.Add(run.Substring(i, 2));
+            }
+        }
+
+        return tokens;
+    }
+
+    private static HashSet<string> ExtractMeaningfulTokens(string text)
+    {
+        var normalized = NormalizeTextForTokens(text);
+        var tokens = ExtractBaseTokens(normalized);
+        var orderedWords = AlphabeticWordPattern
+            .Matches(normalized)
+            .Select(match => match.Value)
+            .ToArray();
+
+        for (var axis = 0; axis < PolarityPairs.Length; axis++)
+        {
+            var (posWords, posCjk, negWords, negCjk) = PolarityPairs[axis];
+            for (var i = 0; i < orderedWords.Length; i++)
+            {
+                var isPos = posWords.Contains(orderedWords[i], StringComparer.Ordinal);
+                var isNeg = !isPos && negWords.Contains(orderedWords[i], StringComparer.Ordinal);
+                if (!isPos && !isNeg)
+                {
+                    continue;
+                }
+
+                var flipped = FindPrecedingNegationIndex(orderedWords, i) >= 0;
+                var effectivePos = flipped ? isNeg : isPos;
+                tokens.Add(effectivePos ? $"__pole_{axis}_pos" : $"__pole_{axis}_neg");
+            }
+
+            var cjkNegated = CjkNegationSuffixes.Any(s => normalized.Contains(s, StringComparison.Ordinal));
+            if (MatchesCjkMarkers(normalized, posCjk))
+            {
+                tokens.Add(cjkNegated ? $"__pole_{axis}_neg" : $"__pole_{axis}_pos");
+            }
+
+            if (MatchesCjkMarkers(normalized, negCjk))
+            {
+                tokens.Add(cjkNegated ? $"__pole_{axis}_pos" : $"__pole_{axis}_neg");
             }
         }
 
