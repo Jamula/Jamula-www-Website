@@ -19,6 +19,8 @@ comparison.
 workload dictionary. It is not approved, forecast evidence, a vendor bill, or a
 capacity promise.
 
+For the reconciled repository topology, active `M01`–`M05` issue map, and live/human release gates, see [current architecture and trust boundaries](../architecture/current-architecture.md) and the [current delivery roadmap](../roadmap/current-roadmap.md). This index preserves the August 2026 ADR proposals and approval history.
+
 ## Proposed ADRs
 
 | ADR | Scope | Current disposition |

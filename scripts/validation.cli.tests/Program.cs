@@ -8,6 +8,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Cli_GovernanceExplicitRoot_ValidFixtureSucceeds", GovernanceExplicitRootValidFixtureSucceeds),
     ("Cli_GovernanceDefaultRoot_UsesWorkingDirectory", GovernanceDefaultRootUsesWorkingDirectory),
     ("Cli_GovernanceExplicitRoot_UsesArgument", GovernanceExplicitRootUsesArgument),
+    ("Cli_GovernanceBrokenMarkdownLink_ReturnsError", GovernanceBrokenMarkdownLinkReturnsError),
     ("Cli_ArtifactValidArchive_ExtractsAndSucceeds", ArtifactValidArchiveExtractsAndSucceeds),
     ("Cli_ArtifactMissingArchive_ReturnsError", ArtifactMissingArchiveReturnsError)
 };
@@ -87,6 +88,15 @@ static async Task GovernanceExplicitRootUsesArgument()
     AssertGovernanceMissingFiles(result, "Required governance files are missing: LICENSE_SCOPE.md");
 }
 
+static async Task GovernanceBrokenMarkdownLinkReturnsError()
+{
+    using var fixture = new Fixture();
+    PopulateValidGovernanceRoot(fixture.Root);
+    File.WriteAllText(Path.Combine(fixture.Root, "docs", "README.md"), "Broken [link](./missing-doc.md)");
+    var result = await RunCli(fixture.Root, "validate-governance", fixture.Root);
+    AssertGovernanceMissingFiles(result, "Broken relative Markdown links found: docs/README.md -> ./missing-doc.md");
+}
+
 static void AssertGovernanceMissingFiles(CliResult result, string expected)
 {
     Equal(1, result.ExitCode);
@@ -150,7 +160,7 @@ static void PopulateValidGovernanceRoot(string root)
     {
         "LICENSE", "LICENSE_SCOPE.md", "TRADEMARKS.md", "CONTRIBUTING.md", "THIRD_PARTY_NOTICES.md",
         "docs/README.md", "docs/planning/evaluation-plan.md", "docs/legal/license-inventory.md",
-        ".github/skills/cloud-solution-architect/references/source.md"
+        ".github/skills/cloud-solution-architect/references/source.md", "README.md"
     })
     {
         Write(root, required, "fixture");
@@ -158,6 +168,7 @@ static void PopulateValidGovernanceRoot(string root)
 
     Write(root, ".github/skills/cloud-solution-architect/SKILL.md", "See [source](./references/source.md).");
     Write(root, ".gitignore", ".env.*\n!.env.example\n");
+    Write(root, "www/.gitignore", "dist/\nnode_modules/\n.astro/\n");
     Write(root, ".github/workflows/azure-static-web-apps.yml", """
         on:
           workflow_dispatch:

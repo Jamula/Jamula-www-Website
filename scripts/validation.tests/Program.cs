@@ -11,6 +11,8 @@ runner.Run("Governance_MalformedJson_Fails", GovernanceMalformedJsonFails);
 runner.Run("Governance_MalformedVscodeJson_Fails", GovernanceMalformedVscodeJsonFails);
 runner.Run("Governance_MissingRequiredFile_Fails", GovernanceMissingRequiredFileFails);
 runner.Run("Governance_MissingLocalSkillLink_Fails", GovernanceMissingLocalSkillLinkFails);
+runner.Run("Governance_ValidMarkdownLinksAndIgnoredConstructs_Pass", GovernanceValidMarkdownLinksPass);
+runner.Run("Governance_BrokenRelativeMarkdownLinks_Fail", GovernanceBrokenMarkdownLinksFail);
 runner.Run("Governance_EnvironmentFileIgnoreBoundary_IsEnforced", GovernanceIgnoreBoundaryIsEnforced);
 runner.Run("Governance_PrepareJobSecret_IsRejected", () => GovernanceWorkflowMutationFails(
     "  prepare:\n    steps: []", "  prepare:\n    env:\n      TOKEN: ${{ secrets.TEST_TOKEN }}\n    steps: []", "The PR prepare job"));
@@ -125,14 +127,172 @@ void GovernanceMissingLocalSkillLinkFails()
     Throws<InvalidOperationException>(() => GovernanceValidator.ValidateMicrosoftSkillLinks(fixture.Root), "Microsoft skill references are missing");
 }
 
+void GovernanceValidMarkdownLinksPass()
+{
+    using var fixture = new GovernanceFixture();
+    File.WriteAllText(Path.Combine(fixture.Root, "docs", "guide(v2).md"), "# Guide v2");
+    File.WriteAllText(Path.Combine(fixture.Root, "docs", "guide)escaped.md"), "# Guide escaped");
+    File.WriteAllText(Path.Combine(fixture.Root, "README.md"), """
+        # Root
+        - [Docs](docs/README.md#overview)
+        - [Angle](<./LICENSE>)
+        - [Titled](CONTRIBUTING.md "Contributing guide")
+        - [Titled angle](<./CONTRIBUTING.md> "Guide")
+        - [Parenthesized](docs/guide(v2).md "Guide (v2)")
+        - [Escaped delimiter](docs/guide\)escaped.md)
+        - [Empty angle](<>)
+        - [HTTPS](https://jamula.net/)
+        - [HTTP](http://jamula.net/)
+        - [Mail](mailto:spam@jamula.net)
+        - [Anchor](#local-heading)
+        - [Full reference][full-ref]
+        - [collapsed-ref][]
+        - [shortcut-ref]
+        - Literal [M01.01] and [S11][S16] brackets without definitions remain plain text.
+        - Inline code `[ignored](does-not-exist.md)` is skipped.
+        - Multiline code `[multiline
+          example](does-not-exist-multiline.md)` is skipped.
+        - Double-backtick code ``contains ` backtick and [example](does-not-exist-double.md)`` is skipped.
+        - Even-backslash code \\`[example](does-not-exist-even-backslash.md)` is skipped.
+        ```markdown
+        [fenced-backtick](missing-in-backticks.md)
+        ````
+        ~~~text
+        [fenced-tilde](missing-in-tildes.md)
+        ~~~~
+
+        [full-ref]: ./LICENSE
+        [collapsed-ref]: <./CONTRIBUTING.md> "Contributing"
+        [shortcut-ref]: docs/guide(v2).md
+        """);
+    File.WriteAllText(Path.Combine(fixture.Root, "docs", "README.md"), """
+        # Docs
+        - [Repo root](..)
+        - [Plan](planning/evaluation-plan.md?view=raw#scope)
+        """);
+    GovernanceValidator.ValidateMarkdownLinks(fixture.Root);
+}
+
+void GovernanceBrokenMarkdownLinksFail()
+{
+    using var parent = new TemporaryDirectory();
+    File.WriteAllText(Path.Combine(parent.Root, "outside.md"), "outside");
+    var outsideDir = Path.Combine(parent.Root, "outside-dir");
+    Directory.CreateDirectory(outsideDir);
+    File.WriteAllText(Path.Combine(outsideDir, "note.md"), "outside note");
+
+    var outsideSourceDir = Path.Combine(parent.Root, "outside-source");
+    Directory.CreateDirectory(outsideSourceDir);
+    var cleanOutsideMd = Path.Combine(outsideSourceDir, "external-note.md");
+    File.WriteAllText(cleanOutsideMd, "# Plain external file with zero links");
+
+    var nestedRoot = Path.Combine(parent.Root, "repo");
+    Directory.CreateDirectory(nestedRoot);
+    using var fixture = new GovernanceFixture(nestedRoot);
+
+    var linkedTargetDir = Path.Combine(fixture.Root, "external-mount");
+    CreateDirectoryReparseLink(linkedTargetDir, outsideDir);
+    CreateMarkdownSourceReparseFixture(Path.Combine(fixture.Root, "docs"), outsideSourceDir, cleanOutsideMd);
+
+    File.WriteAllText(Path.Combine(fixture.Root, "README.md"), """
+        ```markdown
+        [ignored-inside-fence](./inside-fence.md)
+        ````
+        Broken [after-longer-fence](./missing-after-fence.md), [missing](./missing-root.md), and [unclosed](<./unclosed.md)
+        Escaped backticks \`[escaped-prose](./missing-escaped-backtick.md)\` remain prose.
+        Reference broken: [Full][ref-full], [ref-collapsed][], and [ref-shortcut].
+
+        [ref-full]: ./missing-ref-full.md
+        [ref-collapsed]: ./missing-ref-collapsed.md
+        [ref-shortcut]: ../outside.md
+        """);
+    File.WriteAllText(Path.Combine(fixture.Root, "CONTRIBUTING.md"), "Query [bad](?only=query), [rooted](/LICENSE), [backslash](\\LICENSE), and [drive](C:/LICENSE)");
+    File.WriteAllText(Path.Combine(fixture.Root, "docs", "README.md"), "Escape [outside](../../outside.md) and [symlink](../external-mount/note.md)");
+
+    var error = Throws<InvalidOperationException>(
+        () => GovernanceValidator.ValidateMarkdownLinks(fixture.Root),
+        "Broken relative Markdown links found");
+    Check(!error.Message.Contains("inside-fence.md", StringComparison.Ordinal), "fenced-link-still-ignored");
+    Check(error.Message.Contains("README.md -> ./missing-after-fence.md", StringComparison.Ordinal), "longer-closing-fence-did-not-swallow-tail");
+    Check(error.Message.Contains("README.md -> ./missing-escaped-backtick.md", StringComparison.Ordinal), "escaped-backticks-did-not-hide-link");
+    Check(error.Message.Contains("README.md -> ./missing-root.md", StringComparison.Ordinal), "missing-root-link-reported");
+    Check(error.Message.Contains("README.md -> <./unclosed.md", StringComparison.Ordinal), "unclosed-angle-link-reported");
+    Check(error.Message.Contains("README.md -> ./missing-ref-full.md", StringComparison.Ordinal), "broken-full-reference-reported");
+    Check(error.Message.Contains("README.md -> ./missing-ref-collapsed.md", StringComparison.Ordinal), "broken-collapsed-reference-reported");
+    Check(error.Message.Contains("README.md -> ../outside.md", StringComparison.Ordinal), "escaping-shortcut-reference-reported");
+    Check(error.Message.Contains("CONTRIBUTING.md -> ?only=query", StringComparison.Ordinal), "query-only-link-reported");
+    Check(error.Message.Contains("CONTRIBUTING.md -> /LICENSE", StringComparison.Ordinal), "rooted-link-reported");
+    Check(error.Message.Contains("CONTRIBUTING.md -> \\LICENSE", StringComparison.Ordinal), "backslash-rooted-link-reported");
+    Check(error.Message.Contains("CONTRIBUTING.md -> C:/LICENSE", StringComparison.Ordinal), "drive-rooted-link-reported");
+    Check(error.Message.Contains("docs/README.md -> ../../outside.md", StringComparison.Ordinal), "escaped-root-link-reported");
+    Check(error.Message.Contains("docs/README.md -> ../external-mount/note.md", StringComparison.Ordinal), "external-symlink-link-reported");
+    Check(error.Message.Contains("external-note.md -> <reparse-point-source>", StringComparison.Ordinal), "external-markdown-source-symlink-reported");
+}
+
+static void CreateMarkdownSourceReparseFixture(string docsDir, string outsideSourceDir, string cleanOutsideMd)
+{
+    var fileSymlink = Path.Combine(docsDir, "external-note.md");
+    try
+    {
+        File.CreateSymbolicLink(fileSymlink, cleanOutsideMd);
+    }
+    catch (IOException) when (OperatingSystem.IsWindows())
+    {
+        CreateDirectoryReparseLink(Path.Combine(docsDir, "linked-source"), outsideSourceDir);
+    }
+}
+
+static void CreateDirectoryReparseLink(string linkPath, string targetPath)
+{
+    if (OperatingSystem.IsWindows())
+    {
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            }
+        };
+        process.StartInfo.ArgumentList.Add("-NoProfile");
+        process.StartInfo.ArgumentList.Add("-NonInteractive");
+        process.StartInfo.ArgumentList.Add("-Command");
+        process.StartInfo.ArgumentList.Add($"New-Item -ItemType Junction -Path '{linkPath}' -Target '{targetPath}' | Out-Null");
+        process.Start();
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"Temporary junction fixture creation failed: {process.StandardError.ReadToEnd()}");
+        }
+    }
+    else
+    {
+        Directory.CreateSymbolicLink(linkPath, targetPath);
+    }
+}
+
 void GovernanceIgnoreBoundaryIsEnforced()
 {
     using var fixture = new GovernanceFixture();
     File.WriteAllText(Path.Combine(fixture.Root, ".gitignore"), "!.env.example\n");
     Throws<InvalidOperationException>(() => GovernanceValidator.ValidateGitignore(fixture.Root), ".env.local");
+
     File.WriteAllText(Path.Combine(fixture.Root, ".gitignore"), ".env.*\n");
     Throws<InvalidOperationException>(() => GovernanceValidator.ValidateGitignore(fixture.Root), ".env.example");
+
     File.WriteAllText(Path.Combine(fixture.Root, ".gitignore"), ".env.*\n!.env.example\n");
+    File.WriteAllText(Path.Combine(fixture.Root, "www", ".gitignore"), "dist/\n.astro/\n");
+    Throws<InvalidOperationException>(() => GovernanceValidator.ValidateGitignore(fixture.Root), "www/node_modules/pkg");
+
+    File.WriteAllText(Path.Combine(fixture.Root, "www", ".gitignore"), "node_modules/\n.astro/\n");
+    Throws<InvalidOperationException>(() => GovernanceValidator.ValidateGitignore(fixture.Root), "www/dist/index.html");
+
+    File.WriteAllText(Path.Combine(fixture.Root, "www", ".gitignore"), "dist/\nnode_modules/\n");
+    Throws<InvalidOperationException>(() => GovernanceValidator.ValidateGitignore(fixture.Root), "www/.astro/data.json");
+
+    File.WriteAllText(Path.Combine(fixture.Root, "www", ".gitignore"), "dist/\nnode_modules/\n.astro/\n");
     GovernanceValidator.ValidateGitignore(fixture.Root);
 }
 
@@ -713,16 +873,26 @@ sealed class TemporaryDirectory : IDisposable
 
 sealed class GovernanceFixture : IDisposable
 {
-    private readonly TemporaryDirectory _directory = new();
-    public string Root => _directory.Root;
+    private readonly TemporaryDirectory? _ownedDirectory;
+    public string Root { get; }
 
-    public GovernanceFixture()
+    public GovernanceFixture(string? existingRoot = null)
     {
+        if (existingRoot is null)
+        {
+            _ownedDirectory = new TemporaryDirectory();
+            Root = _ownedDirectory.Root;
+        }
+        else
+        {
+            Root = existingRoot;
+        }
+
         foreach (var required in new[]
         {
             "LICENSE", "LICENSE_SCOPE.md", "TRADEMARKS.md", "CONTRIBUTING.md", "THIRD_PARTY_NOTICES.md",
             "docs/README.md", "docs/planning/evaluation-plan.md", "docs/legal/license-inventory.md",
-            ".github/skills/cloud-solution-architect/references/source.md"
+            ".github/skills/cloud-solution-architect/references/source.md", "README.md"
         })
         {
             Write(required, "fixture");
@@ -731,6 +901,7 @@ sealed class GovernanceFixture : IDisposable
         Write(".copilot/settings.json", "{}");
         Write(".vscode/settings.json", "{}");
         Write(".gitignore", ".env.*\n!.env.example\n");
+        Write("www/.gitignore", "dist/\nnode_modules/\n.astro/\n");
         Write(".github/workflows/azure-static-web-apps.yml", BuildWorkflow.Replace("\r\n", "\n", StringComparison.Ordinal));
         Write(".github/workflows/azure-static-web-apps-preview.yml", PreviewWorkflow.Replace("\r\n", "\n", StringComparison.Ordinal));
         RunGit("init", "-q");
@@ -765,7 +936,7 @@ sealed class GovernanceFixture : IDisposable
         process.WaitForExit();
         if (process.ExitCode != 0) throw new InvalidOperationException("Temporary git fixture initialization failed.");
     }
-    public void Dispose() => _directory.Dispose();
+    public void Dispose() => _ownedDirectory?.Dispose();
 
     private const string BuildWorkflow = """
         on:

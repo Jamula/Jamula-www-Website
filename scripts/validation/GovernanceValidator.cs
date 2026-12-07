@@ -16,8 +16,53 @@ public static class GovernanceValidator
         "docs/README.md",
         "docs/planning/evaluation-plan.md",
         "docs/legal/license-inventory.md",
-        ".github/skills/cloud-solution-architect/SKILL.md"
+        ".github/skills/cloud-solution-architect/SKILL.md",
+        "README.md"
     ];
+
+    private static readonly string[] RequiredIgnoredPaths =
+    [
+        ".env.local",
+        "www/node_modules/pkg",
+        "www/dist/index.html",
+        "www/.astro/data.json"
+    ];
+
+    private static readonly Regex FencedCodeBlock = new(
+        @"(?m)^[ \t]*(?:(`{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1`*[ \t]*$|\z)|(~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\2~*[ \t]*$|\z))",
+        RegexOptions.Compiled);
+
+    private static readonly Regex InlineCodeSpan = new(
+        @"(?<!`)(?<!(?<!\\)(?:\\\\)*\\)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex ReferenceDefinition = new(
+        @"(?m)^[ \t]{0,3}\[(?<label>(?:[^\[\]\\\n]|\\.)+)\]:[ \t]*\n?[ \t]*(?:<(?<dest>(?:[^<>\\\n]|\\.)*)>|(?<dest>\S+))(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$",
+        RegexOptions.Compiled);
+
+    private static readonly Regex MarkdownLink = new(
+        @"!?\[(?:[^\[\]\\]|\\.)*\]\(\s*(?:<(?<dest>(?:[^<>\\\r\n]|\\.)*)>(?:\s+(?:""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?|(?<dest>(?:[^()\s\\]|\\.|(?<open>\()|(?<-open>\)))+(?(open)(?!)))(?:\s+(?:""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?)\s*\)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex ReferenceLinkUsage = new(
+        @"!?\[(?<first>(?:[^\[\]\\]|\\.)+)\](?:\[(?<second>(?:[^\[\]\\]|\\.)*)\])?",
+        RegexOptions.Compiled);
+
+    private static readonly Regex WhitespaceRun = new(
+        @"\s+",
+        RegexOptions.Compiled);
+
+    private static readonly Regex EscapedMarkdownChar = new(
+        @"\\([()<>\\ ])",
+        RegexOptions.Compiled);
+
+    private static readonly Regex IgnoredLinkTarget = new(
+        @"^(?:#|https?://|mailto:)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex RootedOrDrivePath = new(
+        @"^(?:[/\\]|[a-zA-Z]:)",
+        RegexOptions.Compiled);
 
     public static void Validate(string root)
     {
@@ -25,6 +70,7 @@ public static class GovernanceValidator
         ValidateJson(fullRoot);
         ValidateRequiredFiles(fullRoot);
         ValidateMicrosoftSkillLinks(fullRoot);
+        ValidateMarkdownLinks(fullRoot);
         ValidateGitignore(fullRoot);
         ValidateDeploymentBoundary(fullRoot);
     }
@@ -70,11 +116,133 @@ public static class GovernanceValidator
         }
     }
 
+    public static void ValidateMarkdownLinks(string root)
+    {
+        var fullRoot = Path.GetFullPath(root)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var rootPrefix = fullRoot + Path.DirectorySeparatorChar;
+
+        var markdownFiles = new[]
+            {
+                Path.Join(fullRoot, "README.md"),
+                Path.Join(fullRoot, "CONTRIBUTING.md")
+            }
+            .Concat(Directory.EnumerateFiles(Path.Join(fullRoot, "docs"), "*.md", SearchOption.AllDirectories)
+                .OrderBy(path => path, StringComparer.Ordinal));
+
+        var broken = new List<string>();
+        foreach (var file in markdownFiles)
+        {
+            var relativeDoc = Path.GetRelativePath(fullRoot, file).Replace('\\', '/');
+            if (HasReparsePointUnderRoot(fullRoot, file))
+            {
+                broken.Add($"{relativeDoc} -> <reparse-point-source>");
+                continue;
+            }
+
+            var normalized = File.ReadAllText(file).Replace("\r\n", "\n", StringComparison.Ordinal);
+            var stripped = InlineCodeSpan.Replace(FencedCodeBlock.Replace(normalized, ""), "");
+            var fileDir = Path.GetDirectoryName(file)!;
+
+            var definitions = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (key, dest) in ReferenceDefinition.Matches(stripped)
+                .Select(match => (
+                    Key: NormalizeReferenceLabel(match.Groups["label"].Value),
+                    Dest: match.Groups["dest"].Value)))
+            {
+                definitions.TryAdd(key, dest);
+            }
+
+            var withoutDefs = ReferenceDefinition.Replace(stripped, "");
+            var targets = MarkdownLink.Matches(withoutDefs)
+                .Select(match => match.Groups["dest"].Value)
+                .ToList();
+
+            var withoutInline = MarkdownLink.Replace(withoutDefs, "");
+            targets.AddRange(ReferenceLinkUsage.Matches(withoutInline)
+                .Select(match => match.Groups["second"] is { Success: true, Length: > 0 } second
+                    ? second.Value
+                    : match.Groups["first"].Value)
+                .Select(NormalizeReferenceLabel)
+                .Where(definitions.ContainsKey)
+                .Select(key => definitions[key]));
+
+            foreach (var rawTarget in targets)
+            {
+                ValidateLinkTarget(fullRoot, rootPrefix, fileDir, relativeDoc, rawTarget, broken);
+            }
+        }
+
+        if (broken.Count != 0)
+        {
+            throw new InvalidOperationException(
+                $"Broken relative Markdown links found: {string.Join(", ", broken)}");
+        }
+    }
+
+    private static string NormalizeReferenceLabel(string label) =>
+        WhitespaceRun.Replace(label.Trim(), " ").ToUpperInvariant();
+
+    private static void ValidateLinkTarget(
+        string fullRoot,
+        string rootPrefix,
+        string fileDir,
+        string relativeDoc,
+        string rawTarget,
+        List<string> broken)
+    {
+        var unescaped = EscapedMarkdownChar.Replace(rawTarget.Trim(), "$1");
+        if (unescaped.Length == 0 || IgnoredLinkTarget.IsMatch(unescaped))
+        {
+            return;
+        }
+
+        var relativePath = Uri.UnescapeDataString(unescaped.Split(['#', '?'], 2)[0]);
+        if (relativePath.Length == 0 || RootedOrDrivePath.IsMatch(relativePath))
+        {
+            broken.Add($"{relativeDoc} -> {rawTarget}");
+            return;
+        }
+
+        var normalizedSegment = relativePath
+            .Replace('\\', Path.DirectorySeparatorChar)
+            .Replace('/', Path.DirectorySeparatorChar)
+            .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var resolved = Path.GetFullPath(Path.Join(fileDir, normalizedSegment));
+        var insideRoot = resolved.Equals(fullRoot, StringComparison.Ordinal) ||
+            resolved.StartsWith(rootPrefix, StringComparison.Ordinal);
+
+        if (!insideRoot || !Path.Exists(resolved) || HasReparsePointUnderRoot(fullRoot, resolved))
+        {
+            broken.Add($"{relativeDoc} -> {rawTarget}");
+        }
+    }
+
+    private static bool HasReparsePointUnderRoot(string fullRoot, string resolved)
+    {
+        var current = resolved;
+        while (current.Length > fullRoot.Length)
+        {
+            if (File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+            {
+                return true;
+            }
+
+            current = Path.GetDirectoryName(current)!;
+        }
+
+        return false;
+    }
+
     public static void ValidateGitignore(string root)
     {
-        if (CheckIgnore(root, ".env.local") != 0)
+        var unignored = RequiredIgnoredPaths
+            .Where(path => CheckIgnore(root, path) != 0)
+            .ToArray();
+        if (unignored.Length != 0)
         {
-            throw new InvalidOperationException(".env.local and other environment variants must be ignored");
+            throw new InvalidOperationException(
+                $"Required gitignore rules are missing for: {string.Join(", ", unignored)}");
         }
 
         if (CheckIgnore(root, ".env.example") == 0)

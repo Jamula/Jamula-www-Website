@@ -7,7 +7,9 @@
 - Assign one integration owner and one writer to each PR branch (they may be the same person). Contributors work in isolation and hand off changes; only the owning session writes the delivery branch.
 - `main` is the only persistent production source. Pull-request previews are isolated and are never promoted to production.
 - Prefer currently supported `.NET` (`.NET 11.0` / `net11.0` pinned in root [`global.json`](global.json), inheriting `<Nullable>enable</Nullable>`, `<ImplicitUsings>enable</ImplicitUsings>`, and `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` from [`Directory.Build.props`](Directory.Build.props), indexed in [`Jamula.slnx`](Jamula.slnx), with minimal/zero unnecessary third-party NuGet dependencies) and `Node.js` (`26.13.0` / npm `12.2.1` in CI) using ES modules (`.mjs`) or TypeScript (`.ts`). All legacy `.py` and `.cjs` scripts have been retired; do not introduce Python or CommonJS scripts, and keep workflow YAML thin by placing verification, retry, and configuration logic in tested, coverage-inventoried modules.
-- Every first-party executable component and the overall aggregate target at least `95%` line and `90%` branch coverage (`scripts/coverage/inventory.json`), and unmeasured sources remain tracked in [`scripts/coverage/README.md`](scripts/coverage/README.md); prioritize deterministic offline happy-path and failure-path tests.
+- Every first-party executable component (`14` components in [`scripts/coverage/inventory.json`](scripts/coverage/inventory.json)) and the overall aggregate enforce at least `95%` line and `90%` branch coverage, and unmeasured sources remain tracked in [`scripts/coverage/README.md`](scripts/coverage/README.md); prioritize deterministic offline happy-path and failure-path tests.
+
+See the [current delivery roadmap](docs/roadmap/current-roadmap.md) and [current architecture and trust boundaries](docs/architecture/current-architecture.md) for active `M01`–`M05` issue dependencies, exact-artifact evidence, and separate human/live release authorization; do not treat historical evaluation proposals as current assignments.
 
 ## Website validation
 
