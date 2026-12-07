@@ -690,6 +690,57 @@ Check(!GroundedCitationVerifier.Verify(
     "NONCE123").Answered,
     "Subject modifier disambiguation must reject 'Public access is disabled' against 'Public access is enabled. Private access is disabled.'.");
 
+// Contracted negations ('weren't', 'couldn't'), shared-subject coordinated predicates ('Key Vault allows reads and denies writes.'),
+// synthetic polarity inflation prevention ('Attackers allow external access' vs 'Admins permit public access'),
+// and numeric-only candidate-cap keyword scoring ('2026' -> '2026.md').
+var werentDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("m365-graph", "sp-werent", "PastAccess.md", "v1", "https://contoso.sharepoint.com/PastAccess.md", "text/markdown", 90, now),
+    "Customer viewers weren't allowed read access. Guests couldn't enable exports.",
+    "FP-WERENT");
+var werentMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = werentDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "Customer viewers are allowed read access [source:src-1].",
+    werentMap,
+    "NONCE123").Answered,
+    "Contracted negation 'weren't allowed' in source must reject 'Customer viewers are allowed read access'.");
+Check(!GroundedCitationVerifier.Verify(
+    "Guests enable exports [source:src-1].",
+    werentMap,
+    "NONCE123").Answered,
+    "Contracted negation 'couldn't enable' in source must reject 'Guests enable exports'.");
+Check(GroundedCitationVerifier.Verify(
+    "Customer viewers were denied read access [source:src-1].",
+    werentMap,
+    "NONCE123").Answered,
+    "Contracted negation 'weren't allowed' must align with 'Customer viewers were denied read access'.");
+
+var coordPredDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("google-drive", "gd-coordpred", "KvOps.md", "v1", "https://drive.google.com/file/d/gd-coordpred/view", "text/markdown", 90, now),
+    "Key Vault allows reads and denies writes.",
+    "FP-COORDPRED");
+var coordPredMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = coordPredDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "Key Vault allows writes [source:src-1].",
+    coordPredMap,
+    "NONCE123").Answered,
+    "Shared-subject coordinated predicates ('Key Vault allows reads and denies writes') must reject 'Key Vault allows writes'.");
+Check(GroundedCitationVerifier.Verify(
+    "Key Vault denies writes [source:src-1].",
+    coordPredMap,
+    "NONCE123").Answered,
+    "Shared-subject coordinated predicates ('Key Vault allows reads and denies writes') must support 'Key Vault denies writes'.");
+
+var polarityInflationDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("box", "box-polinf", "Admins.md", "v1", "https://app.box.com/file/box-polinf", "text/markdown", 80, now),
+    "Admins permit public access.",
+    "FP-POLINF");
+var polarityInflationMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = polarityInflationDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "Attackers allow external access [source:src-1].",
+    polarityInflationMap,
+    "NONCE123").Answered,
+    "Polarity synonyms must not inflate lexical overlap to accept 'Attackers allow external access' against 'Admins permit public access'.");
+
 // 4. End-to-end CitedRagService offline integration tests.
 var memberships = new InMemoryCustomerMembershipStore();
 var acls = new InMemoryResourceAclStore();
@@ -980,6 +1031,47 @@ fakeChat.NextReply = "監査ログは90日間保持されます [source:src-1]�
 var jaCapAnswer = await jaCapRag.QueryAsync(context, "監査ログは何日間保持されますか？");
 Check(jaCapAnswer.Answered && jaCapAnswer.Citations[0].SourceId == "ja-cap-1",
     "Unspaced Japanese query must match CJK title bigrams ('監査ログ.md') even when catalog exceeds MaxCandidateSources.");
+
+// Numeric-only query ('2026') must retain digit keywords and rank older '2026.md' above newer unrelated files when exceeding MaxCandidateSources.
+var numCapItems = new (string Id, string Name, string Timestamp, string Content)[]
+{
+    ("num-cap-1", "2026.md", "2026-06-01T10:01:00Z", "Roadmap 2026 retains audit logs for 90 days."),
+    ("num-cap-2", "NotesA.md", "2026-06-01T10:02:00Z", "General note A."),
+    ("num-cap-3", "NotesB.md", "2026-06-01T10:03:00Z", "General note B."),
+    ("num-cap-4", "NotesC.md", "2026-06-01T10:04:00Z", "General note C.")
+};
+var numCapJsonItems = numCapItems.Select(item => $$"""
+    {
+      "id": "{{item.Id}}",
+      "name": "{{item.Name}}",
+      "eTag": "v1",
+      "webUrl": "https://contoso.sharepoint.com/{{item.Name}}",
+      "size": 100,
+      "lastModifiedDateTime": "{{item.Timestamp}}",
+      "file": { "mimeType": "text/markdown" }
+    }
+    """).ToArray();
+var numCapRoutes = new Dictionary<string, string>
+{
+    ["/v1.0/drives/drive-num-cap/root/children"] = $$"""{ "value": [ {{string.Join(",", numCapJsonItems)}} ] }"""
+};
+for (var idx = 0; idx < numCapItems.Length; idx++)
+{
+    var item = numCapItems[idx];
+    numCapRoutes[$"/v1.0/drives/drive-num-cap/items/{item.Id}"] = numCapJsonItems[idx];
+    numCapRoutes[$"/v1.0/drives/drive-num-cap/items/{item.Id}/content"] = item.Content;
+    acls.Upsert(new ResourceAclEntry(tenantId, MicrosoftGraphConnector.DefaultProviderId, item.Id, "v1", [userId], [], false, now, now.AddHours(1)));
+}
+var numCapHandler = new StubHttpHandler(numCapRoutes);
+using var numCapHttp = new HttpClient(numCapHandler) { BaseAddress = new Uri("https://graph.microsoft.com") };
+var numCapConnector = new MicrosoftGraphConnector(graphPolicy, authorizer, numCapHttp, clock, driveId: "drive-num-cap");
+var numCapRegistry = new InMemoryConnectorRegistry();
+numCapRegistry.Register(numCapConnector, connection with { ConnectionId = "conn-num-cap" });
+var numCapRag = new CitedRagService(numCapRegistry, fakeChat, fakeEmbeddings, new DeploymentQuotaGuard(new RagBudgetOptions { MaxCandidateSources = 2, MaxRetrievedSources = 2 }), telemetry, clock);
+fakeChat.NextReply = "Roadmap 2026 retains audit logs for 90 days [source:src-1].";
+var numCapAnswer = await numCapRag.QueryAsync(context, "2026");
+Check(numCapAnswer.Answered && numCapAnswer.Citations[0].SourceId == "num-cap-1",
+    "Numeric query '2026' must retain digit search terms and prioritize '2026.md' above MaxCandidateSources.");
 
 // Emoji surrogate pair straddling MaxExcerptCharacters must truncate at scalar boundary without throwing in Normalize.
 var emojiPrefix = "Audit logs stay 90 days "; // 24 UTF-16 chars; emoji 🔐 at [24..25] straddles MaxExcerptCharacters = 25!

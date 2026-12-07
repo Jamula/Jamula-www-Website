@@ -52,6 +52,10 @@ public static class GroundedCitationVerifier
         @"\band\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    private static readonly Regex ContractedNotPattern = new(
+        @"n['\u2019]t\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private static readonly Regex CjkNegationSpanPattern = new(
         @"(?:ません|ない)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -416,6 +420,11 @@ public static class GroundedCitationVerifier
             {
                 return sameTarget.All(occ => occ.EffectivePos == claimOccurrence.EffectivePos);
             }
+
+            if (sameAxis.All(occ => occ.GovernedTarget is not null))
+            {
+                return false;
+            }
         }
 
         return sameAxis.All(occ => occ.EffectivePos == claimOccurrence.EffectivePos);
@@ -477,6 +486,7 @@ public static class GroundedCitationVerifier
 
         var results = new List<string>();
         var pendingSubjects = new List<string>();
+        string? lastSubjectPhrase = null;
 
         for (var i = 0; i < parts.Length; i++)
         {
@@ -503,16 +513,32 @@ public static class GroundedCitationVerifier
                 }
 
                 results.Add($"{currentSubject} {sharedPredicate}");
+                lastSubjectPhrase = currentSubject;
                 pendingSubjects.Clear();
             }
             else if (pendingSubjects.Count > 0)
             {
-                results.Add($"{string.Join(" and ", pendingSubjects)} and {current}");
+                var combined = $"{string.Join(" and ", pendingSubjects)} and {current}";
+                results.Add(combined);
+                if (TrySplitSubjectAndPredicate(combined, out var combSubj, out _))
+                {
+                    lastSubjectPhrase = combSubj;
+                }
+
                 pendingSubjects.Clear();
+            }
+            else if (StartsWithPredicateHead(current) && !string.IsNullOrEmpty(lastSubjectPhrase))
+            {
+                // Preserve shared subject across coordinated predicates ('Key Vault allows reads and denies writes').
+                results.Add($"{lastSubjectPhrase} {current}");
             }
             else
             {
                 results.Add(current);
+                if (TrySplitSubjectAndPredicate(current, out var ownSubj, out _))
+                {
+                    lastSubjectPhrase = ownSubj;
+                }
             }
         }
 
@@ -546,6 +572,21 @@ public static class GroundedCitationVerifier
             || PredicateNegationWords.Contains(word)
             || string.Equals(word, "without", StringComparison.Ordinal)
             || IsPolarityWord(word));
+    }
+
+    private static bool StartsWithPredicateHead(string fragment)
+    {
+        var norm = NormalizeTextForTokens(fragment);
+        var first = AlphabeticWordPattern.Match(norm);
+        if (!first.Success)
+        {
+            return false;
+        }
+
+        var word = first.Value;
+        return ClauseAuxiliaries.Contains(word)
+            || PredicateNegationWords.Contains(word)
+            || VerbPolarityWords.Contains(word);
     }
 
     private static bool TrySplitSubjectAndPredicate(
@@ -656,9 +697,8 @@ public static class GroundedCitationVerifier
             ComputeClausePolarityProfile(normalized, orderedWords);
 
         var allTokens = ExtractBaseTokens(normalized);
-        AppendCanonicalPoleTokens(allTokens, occurrences);
 
-        var anchorTokens = ExtractBaseTokens(normalized)
+        var anchorTokens = allTokens
             .Where(tok => !PredicateNegationWords.Contains(tok)
                 && !string.Equals(tok, "without", StringComparison.Ordinal)
                 && !polarityWordSet.Contains(tok))
@@ -949,16 +989,6 @@ public static class GroundedCitationVerifier
         return null;
     }
 
-    private static void AppendCanonicalPoleTokens(
-        HashSet<string> tokens,
-        IEnumerable<PolarityOccurrence> occurrences)
-    {
-        foreach (var occ in occurrences)
-        {
-            tokens.Add(occ.EffectivePos ? $"__pole_{occ.Axis}_pos" : $"__pole_{occ.Axis}_neg");
-        }
-    }
-
     private static string NormalizeTextForTokens(string text)
     {
         var clean = new StringBuilder(text.Length);
@@ -979,8 +1009,9 @@ public static class GroundedCitationVerifier
             }
         }
 
-        return clean.ToString()
-            .Normalize(NormalizationForm.FormKC)
+        var normalizedForm = clean.ToString().Normalize(NormalizationForm.FormKC);
+        var expandedContractions = ContractedNotPattern.Replace(normalizedForm, " not");
+        return expandedContractions
             .Replace("'", string.Empty, StringComparison.Ordinal)
             .Replace("\u2019", string.Empty, StringComparison.Ordinal)
             .ToLowerInvariant();
@@ -992,10 +1023,18 @@ public static class GroundedCitationVerifier
             .Select(match => match.Value.Replace(",", string.Empty, StringComparison.Ordinal))
             .ToHashSet(StringComparer.Ordinal);
 
-    public static HashSet<string> ExtractSearchKeywords(string text) =>
-        string.IsNullOrWhiteSpace(text)
-            ? new HashSet<string>(StringComparer.Ordinal)
-            : ExtractBaseTokens(NormalizeTextForTokens(text));
+    public static HashSet<string> ExtractSearchKeywords(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+
+        var normalized = NormalizeTextForTokens(text);
+        var keywords = ExtractBaseTokens(normalized);
+        keywords.UnionWith(ExtractNumericLiterals(normalized).Where(num => num.Length >= 2));
+        return keywords;
+    }
 
     private static HashSet<string> ExtractBaseTokens(string normalized)
     {
@@ -1016,21 +1055,8 @@ public static class GroundedCitationVerifier
         return tokens;
     }
 
-    private static HashSet<string> ExtractMeaningfulTokens(string text)
-    {
-        var tokens = ExtractBaseTokens(NormalizeTextForTokens(text));
-        foreach (var (occurrences, _, _, _) in SplitIntoClauses(text).Select(clause =>
-                 {
-                     var norm = NormalizeTextForTokens(clause);
-                     var words = AlphabeticWordPattern.Matches(norm).Select(m => m.Value).ToArray();
-                     return ComputeClausePolarityProfile(norm, words);
-                 }))
-        {
-            AppendCanonicalPoleTokens(tokens, occurrences);
-        }
-
-        return tokens;
-    }
+    private static HashSet<string> ExtractMeaningfulTokens(string text) =>
+        ExtractBaseTokens(NormalizeTextForTokens(text));
 
     public static CitedRagAnswer Refused(
         RagRefusalReason reason,
