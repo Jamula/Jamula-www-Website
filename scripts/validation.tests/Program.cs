@@ -153,6 +153,7 @@ void GovernanceValidMarkdownLinksPass()
         - Multiline code `[multiline
           example](does-not-exist-multiline.md)` is skipped.
         - Double-backtick code ``contains ` backtick and [example](does-not-exist-double.md)`` is skipped.
+        - Even-backslash code \\`[example](does-not-exist-even-backslash.md)` is skipped.
         ```markdown
         [fenced-backtick](missing-in-backticks.md)
         ````
@@ -198,6 +199,7 @@ void GovernanceBrokenMarkdownLinksFail()
         [ignored-inside-fence](./inside-fence.md)
         ````
         Broken [after-longer-fence](./missing-after-fence.md), [missing](./missing-root.md), and [unclosed](<./unclosed.md)
+        Escaped backticks \`[escaped-prose](./missing-escaped-backtick.md)\` remain prose.
         Reference broken: [Full][ref-full], [ref-collapsed][], and [ref-shortcut].
 
         [ref-full]: ./missing-ref-full.md
@@ -212,6 +214,7 @@ void GovernanceBrokenMarkdownLinksFail()
         "Broken relative Markdown links found");
     Check(!error.Message.Contains("inside-fence.md", StringComparison.Ordinal), "fenced-link-still-ignored");
     Check(error.Message.Contains("README.md -> ./missing-after-fence.md", StringComparison.Ordinal), "longer-closing-fence-did-not-swallow-tail");
+    Check(error.Message.Contains("README.md -> ./missing-escaped-backtick.md", StringComparison.Ordinal), "escaped-backticks-did-not-hide-link");
     Check(error.Message.Contains("README.md -> ./missing-root.md", StringComparison.Ordinal), "missing-root-link-reported");
     Check(error.Message.Contains("README.md -> <./unclosed.md", StringComparison.Ordinal), "unclosed-angle-link-reported");
     Check(error.Message.Contains("README.md -> ./missing-ref-full.md", StringComparison.Ordinal), "broken-full-reference-reported");

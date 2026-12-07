@@ -33,7 +33,7 @@ public static class GovernanceValidator
         RegexOptions.Compiled);
 
     private static readonly Regex InlineCodeSpan = new(
-        @"(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)",
+        @"(?<!`)(?<!(?<!\\)(?:\\\\)*\\)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)",
         RegexOptions.Compiled);
 
     private static readonly Regex ReferenceDefinition = new(
@@ -159,16 +159,13 @@ public static class GovernanceValidator
                 .ToList();
 
             var withoutInline = MarkdownLink.Replace(withoutDefs, "");
-            foreach (var label in ReferenceLinkUsage.Matches(withoutInline)
+            targets.AddRange(ReferenceLinkUsage.Matches(withoutInline)
                 .Select(match => match.Groups["second"] is { Success: true, Length: > 0 } second
                     ? second.Value
-                    : match.Groups["first"].Value))
-            {
-                if (definitions.TryGetValue(NormalizeReferenceLabel(label), out var refTarget))
-                {
-                    targets.Add(refTarget);
-                }
-            }
+                    : match.Groups["first"].Value)
+                .Select(NormalizeReferenceLabel)
+                .Where(definitions.ContainsKey)
+                .Select(key => definitions[key]));
 
             foreach (var rawTarget in targets)
             {

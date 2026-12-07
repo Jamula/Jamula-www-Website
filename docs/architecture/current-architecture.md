@@ -57,8 +57,9 @@ flowchart TD
   MANIFEST --> TS["www/src/lib/publication-manifest.ts<br/>Fail-Closed Node/Astro Loader"]
   MANIFEST --> CS["scripts/mcp/PublicCorpus.cs<br/>Fail-Closed .NET 11 Loader (No Symlinks/Traversal)"]
 
-  TS --> PAGES["Astro Static Build<br/>/ · /tech/ · /tech/[slug]/ · /privacy/ · sitemap"]
+  TS --> PAGES["Astro Manifest-Bound Build<br/>/ · /tech/ · /tech/[slug]/ · sitemap"]
   TS --> LLMS["Static AI Discovery<br/>/llms.txt & /llms-full.txt"]
+  GA4COPY["Separate #95 Privacy & Exact-Copy Gate"] -.-> PRIV["/privacy/ Notice (www/src/pages/privacy.astro)<br/>Hardcoded Notice Copy (URL/Summary Listed in Manifest)"]
 
   CS --> GUARD["scripts/mcp/McpGuardrails.cs<br/>120 req/min · 20k tok/window · Service/Model/Tool Kill Switches"]
   GUARD --> TOOLS["JamulaMcpTools & GroundedAdvisor (127.0.0.1)<br/>Read-Only Corpus Search + Optional Caller IChatClient"]
@@ -66,7 +67,7 @@ flowchart TD
   OTEL -.->|"Public-only UTC import (unknown when absent)"| MBREV["scripts/mbr/OperationsEvidence.cs (#119)"]
 ```
 
-- **Enforced invariants:** Missing `ownerApproval`, non-`approved` status on a published entry, `draft: true` frontmatter mismatch, normalized LF UTF-8 SHA-256 mismatch, or directory reparse points fail closed in both TypeScript and C#.
+- **Enforced invariants:** Missing `ownerApproval`, non-`approved` status on a published entry, `draft: true` frontmatter mismatch, normalized LF UTF-8 SHA-256 mismatch, or directory reparse points fail closed in both TypeScript and C#. `www/src/pages/privacy.astro` renders hardcoded notice copy governed separately under [#95](https://github.com/Jamula/Jamula-www-Website/issues/95) (the manifest records only `/privacy/` core-page URL and summary metadata, not a source digest).
 - **Hosting boundary:** `JamulaMcp` incurs `$0` server inference spend (caller supplies any `IChatClient` locally) and has no remote telemetry exporter; public hosting remains unapproved behind [#108](https://github.com/Jamula/Jamula-www-Website/issues/108) and [#120](https://github.com/Jamula/Jamula-www-Website/issues/120) (see [`mcp-telemetry-runbook.md`](../operations/mcp-telemetry-runbook.md)).
 
 ## 3. Isolated PR preview vs. dual-SWA production release and recovery (`#183`, `#205`, `#206`, `#209`)
@@ -95,12 +96,15 @@ flowchart TD
     BOTH{"Both Apps Verified?"}
     PUBLISH["publish Job<br/>Create Immutable vX.Y.Z Tag & GitHub Release<br/>(material) or Reuse Tag (fix)"]
     OBS["24h Scheduled Monitor Observation (#209)<br/>-> Close Alert #204 & Checkpoint B (#180)"]
-    RECOVER["No Tag Created on Partial Failure<br/>planDualSiteRecovery Classification:<br/>partial-drift | unverified-live-state | orphan-tag-conflict | publish-interrupted"]
+    RECOVER["No Tag Created on App Failure<br/>planDualSiteRecovery Classification:<br/>partial-drift | unverified-live-state"]
+    PUBREC["Inspect Tags & Releases Before Any Retry<br/>planDualSiteRecovery Classification:<br/>publish-state-unknown | published-with-post-check-failure (no material retry) |<br/>orphan-tag-conflict | publish-interrupted"]
 
     PREFLIGHT -.-> DISPATCH --> BUILD
     BUILD --> DEPNET & DEPCOM --> BOTH
-    BOTH -->|"Yes (converged)"| PUBLISH --> OBS
-    BOTH -->|"No / Publish Interrupted"| RECOVER
+    BOTH -->|"Yes"| PUBLISH
+    BOTH -->|"No (1 or 2 apps failed)"| RECOVER
+    PUBLISH -->|"Succeeded (converged)"| OBS
+    PUBLISH -.->|"Failed / Interrupted"| PUBREC
   end
 ```
 
