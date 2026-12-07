@@ -1,20 +1,22 @@
 # Two Free Azure Static Web Apps
 
-Cyrus approved two Free apps to serve all four hostnames directly, without
-cross-host redirects. This is the approved configuration; verify live DNS, TLS,
-and response behavior independently before claiming operational success.
+Cyrus approved two Free apps in Azure subscription `Jamula-Website`
+(`7faa7eb7-9d9c-4629-bda5-06116254506b`, resource group `rg-jamula-web-prod`,
+`westus2`) to serve all four hostnames directly, without cross-host redirects.
+This is the approved configuration; verify live DNS, TLS, and response behavior
+independently before claiming operational success.
 
-| App                 | Hostnames                  | Azure hostname                             |
-| ------------------- | -------------------------- | ------------------------------------------ |
-| swa-jamula-web-prod | jamula.net, www.jamula.net | ashy-beach-033c7d01e.7.azurestaticapps.net |
-| swa-jamula-com-prod | jamula.com, www.jamula.com | red-cliff-0ee064a1e.2.azurestaticapps.net  |
+| App                 | Hostnames                  | Azure hostname                                   |
+| ------------------- | -------------------------- | ------------------------------------------------ |
+| swa-jamula-web-prod | jamula.net, www.jamula.net | victorious-ocean-0d4abea1e.3.azurestaticapps.net |
+| swa-jamula-com-prod | jamula.com, www.jamula.com | icy-ocean-051fbab1e.5.azurestaticapps.net        |
 
 ```mermaid
 flowchart TB
   subgraph PR["Isolated Pull-Request Preview Flow"]
     PRB["PR Build (azure-static-web-apps.yml)<br/>No secrets · Emits swa-site-<sha>"]
     WFR["Trusted workflow_run (azure-static-web-apps-preview.yml)<br/>SHA-256 + .NET 11 JamulaValidation ZIP/CRC32/Config Check"]
-    PRE["Numbered SWA Preview (<number>.7.azurestaticapps.net)<br/>Live headers, noindex & 404 verified · Never promoted"]
+    PRE["Numbered SWA Preview (<number>.3.azurestaticapps.net)<br/>Live headers, noindex & 404 verified · Never promoted"]
     PRB --> WFR --> PRE
   end
 

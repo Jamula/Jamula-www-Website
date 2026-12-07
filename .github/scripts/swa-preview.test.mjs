@@ -912,7 +912,7 @@ test("recheck emits manual cleanup guidance for closed or non-site PRs and withh
   assert.ok(summaryLines.includes("- PR: #202"));
   assert.ok(
     summaryLines.includes(
-      "- Preview environment: `202` (`https://ashy-beach-033c7d01e-202.7.azurestaticapps.net`)",
+      "- Preview environment: `202` (`https://victorious-ocean-0d4abea1e-202.3.azurestaticapps.net`)",
     ),
   );
 });
