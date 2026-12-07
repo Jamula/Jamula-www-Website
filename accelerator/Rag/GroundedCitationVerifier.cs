@@ -72,6 +72,14 @@ public static class GroundedCitationVerifier
         "and", "because", "but", "if", "or", "that", "unless", "when", "where", "which", "while", "who"
     };
 
+    private static readonly HashSet<string> VerbPolarityWords = new(StringComparer.Ordinal)
+    {
+        "allow", "allowing", "allows", "block", "blocking", "blocks",
+        "denies", "deny", "denying", "disable", "disables", "disabling",
+        "enable", "enables", "enabling", "forbid", "forbids",
+        "permit", "permits", "permitting", "prohibit", "prohibits"
+    };
+
     private static readonly HashSet<string> ClauseAuxiliaries = new(StringComparer.Ordinal)
     {
         "are", "be", "can", "could", "did", "do", "does", "had", "has",
@@ -699,7 +707,7 @@ public static class GroundedCitationVerifier
 
             // A verb-like polarity token (enables/disables/allows/denies/permits/prohibits/blocks/forbids) also marks predicate start,
             // whereas attributive modifiers ('public access', 'private key vault', 'encrypted snapshots') precede their head noun.
-            if (polarityWordSet.Contains(word) && IsVerbPolarityWord(word))
+            if (VerbPolarityWords.Contains(word))
             {
                 headIndex = i;
                 break;
@@ -728,16 +736,6 @@ public static class GroundedCitationVerifier
 
         return (subjectTokens, rawSubjectWords);
     }
-
-    private static bool IsVerbPolarityWord(string word) =>
-        word is "enable" or "enables" or "enabling"
-            or "disable" or "disables" or "disabling"
-            or "allow" or "allows" or "allowing"
-            or "permit" or "permits" or "permitting"
-            or "deny" or "denies" or "denying"
-            or "block" or "blocks" or "blocking"
-            or "prohibit" or "prohibits"
-            or "forbid" or "forbids";
 
     private static (List<PolarityOccurrence> Occurrences, int UnconsumedNegationCount, HashSet<string> UnconsumedTargets, HashSet<string> PolarityWords) ComputeClausePolarityProfile(
         string normalized,
