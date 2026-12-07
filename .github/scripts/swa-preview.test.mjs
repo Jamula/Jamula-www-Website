@@ -789,7 +789,11 @@ test("workflow routes upload through validated numeric environment and blocks br
     workflow.indexOf("runPreviewRecheck({") <
       workflow.indexOf("Require trusted deployment token"),
   );
-  assert.match(workflow, /\$\{DEPLOYED_URL%\/\}" != "\$expected/);
+  assert.match(
+    workflow,
+    /expected="\^https:\/\/victorious-ocean-0d4abea1e-\$\{PR_NUMBER\}\(\\\.westus2\)\?\\\.3\\\.azurestaticapps\\\.net\$"/,
+  );
+  assert.match(workflow, /\[\[ ! "\$\{DEPLOYED_URL%\/\}" =~ \$expected \]\]/);
 });
 
 test("recheck emits manual cleanup guidance for closed or non-site PRs and withholds on reopen or stale PR", async (t) => {
@@ -912,7 +916,7 @@ test("recheck emits manual cleanup guidance for closed or non-site PRs and withh
   assert.ok(summaryLines.includes("- PR: #202"));
   assert.ok(
     summaryLines.includes(
-      "- Preview environment: `202` (`https://victorious-ocean-0d4abea1e-202.3.azurestaticapps.net`)",
+      "- Preview environment: `202` (`https://victorious-ocean-0d4abea1e-202.westus2.3.azurestaticapps.net`)",
     ),
   );
 });

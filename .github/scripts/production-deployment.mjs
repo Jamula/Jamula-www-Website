@@ -11,6 +11,13 @@ export const PRODUCTION_URLS = {
   com: "https://icy-ocean-051fbab1e.5.azurestaticapps.net",
 };
 
+export const CUSTOM_PRODUCTION_URLS = [
+  "https://jamula.net",
+  "https://www.jamula.net",
+  "https://jamula.com",
+  "https://www.jamula.com",
+];
+
 const READINESS_ATTEMPTS = 18;
 const READINESS_DELAY_MS = 10000;
 
@@ -34,6 +41,7 @@ export function execute(
   const {
     GITHUB_REPOSITORY: repo,
     DEPLOYMENT_SHA: sha,
+    ARTIFACT_SHA: artifactSha,
     RELEASE_VERSION: version,
     GITHUB_RUN_ID: run,
     RELEASE_ATTEMPT: attempt,
@@ -43,12 +51,14 @@ export function execute(
   } = env;
   const base = `repos/${repo}/deployments`;
   if (action === "start") {
+    const deployedSha = artifactSha || sha;
     if (
       !/^[0-9a-f]{40}$/.test(sha) ||
+      !/^[0-9a-f]{40}$/.test(deployedSha) ||
       !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version) ||
       !/^[1-9]\d*$/.test(run) ||
       !/^[1-9]\d*$/.test(attempt) ||
-      !["material", "fix"].includes(classification) ||
+      !["material", "fix", "rollback"].includes(classification) ||
       !["net", "com"].includes(app)
     )
       throw new Error("Invalid production deployment identity");
@@ -64,7 +74,7 @@ export function execute(
         payload: {
           release_tag: `v${version}`,
           release_url: `${server}/${repo}/releases/tag/v${version}`,
-          deployed_sha: sha,
+          deployed_sha: deployedSha,
           run_id: run,
           build_attempt: attempt,
           change_type: classification,
@@ -115,10 +125,12 @@ export async function verifyProductionSite(env = process.env, options = {}) {
     throw new Error("The deployment action returned an unexpected URL.");
   }
 
+  const expectedSha = env.ARTIFACT_SHA || env.DEPLOYMENT_SHA;
+  const expectedRun = env.ARTIFACT_RUN_ID || env.GITHUB_RUN_ID;
   const expectedMetadata = metadata(
     env.RELEASE_VERSION,
-    env.DEPLOYMENT_SHA,
-    env.GITHUB_RUN_ID,
+    expectedSha,
+    expectedRun,
     env.RELEASE_ATTEMPT,
   );
   const configPath = options.configPath ?? "www/dist/staticwebapp.config.json";
@@ -211,7 +223,7 @@ export async function verifyProductionSite(env = process.env, options = {}) {
   const summary = [
     "### Verified Azure deployment",
     `- Release: \`v${env.RELEASE_VERSION}\``,
-    `- Revision: \`${env.DEPLOYMENT_SHA}\``,
+    `- Revision: \`${expectedSha}\``,
     `- Artifact digest: \`${env.ARTIFACT_DIGEST}\``,
     `- URL: ${rawUrl}`,
     "- Configuration: CSP, framing, MIME, referrer, permissions, 404 response",
@@ -219,6 +231,57 @@ export async function verifyProductionSite(env = process.env, options = {}) {
     "",
   ].join("\n");
   append(env.GITHUB_STEP_SUMMARY, summary);
+}
+
+export async function verifyLiveHostsMetadata(env = process.env, options = {}) {
+  const expectedSha = env.ARTIFACT_SHA || env.DEPLOYMENT_SHA;
+  const expectedRun = env.ARTIFACT_RUN_ID || env.GITHUB_RUN_ID;
+  const expectedMetadata = metadata(
+    env.RELEASE_VERSION,
+    expectedSha,
+    expectedRun,
+    env.RELEASE_ATTEMPT,
+  );
+  const hosts = options.hosts ?? [
+    PRODUCTION_URLS.net,
+    PRODUCTION_URLS.com,
+    ...CUSTOM_PRODUCTION_URLS,
+  ];
+  const request = options.request ?? requestPreview;
+  const sleep =
+    options.sleep ??
+    ((delay) => new Promise((resolve) => setTimeout(resolve, delay)));
+
+  for (const host of hosts) {
+    const base = host.replace(/\/$/, "");
+    const metadataUrl = `${base}/release.json?run=${env.GITHUB_RUN_ID}-${env.RELEASE_ATTEMPT}`;
+    let matched = false;
+    for (let attempt = 1; attempt <= READINESS_ATTEMPTS; attempt += 1) {
+      try {
+        const response = await request(metadataUrl, 200, {
+          "Cache-Control": "no-cache",
+        });
+        if (response.status === 200) {
+          const parsed = JSON.parse(
+            new TextDecoder("utf-8", { fatal: true }).decode(response.body),
+          );
+          verifyMetadata(parsed, expectedMetadata);
+          matched = true;
+          break;
+        }
+      } catch {
+        // Retry until CDN edge converges on the verified release metadata.
+      }
+      if (attempt < READINESS_ATTEMPTS) {
+        await sleep(READINESS_DELAY_MS);
+      }
+    }
+    if (!matched) {
+      throw new Error(
+        `Live host ${base} did not serve the expected release metadata.`,
+      );
+    }
+  }
 }
 
 const VALID_OUTCOMES = new Set(["success", "failure", "skipped"]);
@@ -236,6 +299,8 @@ export function planDualSiteRecovery({
   targetSha,
   previousVersion = null,
   previousSha = null,
+  rollbackArtifactAvailable = false,
+  isRollback = false,
   netOutcome,
   comOutcome,
   publishOutcome = "skipped",
@@ -271,6 +336,60 @@ export function planDualSiteRecovery({
     throw new Error("Invalid releaseState for dual-site recovery planning.");
   }
   const bothDeployed = netOutcome === "success" && comOutcome === "success";
+  const failedApps = [
+    ...(netOutcome !== "success" ? ["net"] : []),
+    ...(comOutcome !== "success" ? ["com"] : []),
+  ];
+  if (isRollback) {
+    if (!rollbackArtifactAvailable || releaseState !== "published") {
+      throw new Error(
+        "Exact-artifact rollback requires a published release with verified immutable assets.",
+      );
+    }
+    if (publishOutcome === "success" && !bothDeployed) {
+      throw new Error(
+        "Release publication is prohibited when either production site did not succeed.",
+      );
+    }
+    if (bothDeployed && publishOutcome === "success") {
+      return {
+        status: "converged",
+        releasePublished: true,
+        failedApps: [],
+        recoveryAction: "none",
+        changeType: null,
+        rollbackAction: null,
+      };
+    }
+    if (bothDeployed) {
+      return {
+        status: "publish-interrupted",
+        releasePublished: true,
+        failedApps: [],
+        recoveryAction: "re-dispatch-rollback",
+        changeType: "rollback",
+        rollbackAction: "dispatch-exact-artifact-rollback",
+      };
+    }
+    if (failedApps.length === 1) {
+      return {
+        status: "partial-drift",
+        releasePublished: true,
+        failedApps,
+        recoveryAction: "re-dispatch-rollback",
+        changeType: "rollback",
+        rollbackAction: "dispatch-exact-artifact-rollback",
+      };
+    }
+    return {
+      status: "unverified-live-state",
+      releasePublished: true,
+      failedApps,
+      recoveryAction: "inspect-both-apps-before-recovery",
+      changeType: "rollback",
+      rollbackAction: "dispatch-exact-artifact-rollback",
+    };
+  }
   const isBaselineReuse = hasPrevVersion && targetVersion === previousVersion;
   if (
     (publishOutcome === "success" ||
@@ -289,10 +408,6 @@ export function planDualSiteRecovery({
       "Observed release state contradicts a successful publish outcome.",
     );
   }
-  const failedApps = [
-    ...(netOutcome !== "success" ? ["net"] : []),
-    ...(comOutcome !== "success" ? ["com"] : []),
-  ];
   if (releaseState === "orphan-tag") {
     return {
       status: "orphan-tag-conflict",
@@ -314,7 +429,11 @@ export function planDualSiteRecovery({
     };
   }
   const changeType = isBaselineReuse ? "fix" : "material";
-  const rollbackAction = hasPrevVersion ? "revert-main-and-dispatch-fix" : null;
+  const rollbackAction = hasPrevVersion
+    ? rollbackArtifactAvailable
+      ? "dispatch-exact-artifact-rollback"
+      : "revert-main-and-dispatch-fix"
+    : null;
   if (bothDeployed) {
     if (releaseState === "published") {
       return {

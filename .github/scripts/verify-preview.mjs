@@ -100,7 +100,7 @@ export async function fetchPreview(url, options = {}) {
 
 export async function verifyPreview(url, options = {}) {
   if (
-    !/^https:\/\/victorious-ocean-0d4abea1e-[1-9][0-9]*\.3\.azurestaticapps\.net\/?(?![\s\S])/.test(
+    !/^https:\/\/victorious-ocean-0d4abea1e-[1-9][0-9]*(?:\.westus2)?\.3\.azurestaticapps\.net\/?(?![\s\S])/.test(
       url,
     )
   ) {

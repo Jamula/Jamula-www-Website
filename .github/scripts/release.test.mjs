@@ -9,14 +9,20 @@ import {
   selectRelease,
   metadata,
   verifyMetadata,
+  packageReleaseAsset,
+  verifyRollbackAsset,
+  verifyRollbackMetadata,
+  extractSelectionField,
   runReleaseCli,
 } from "./release.mjs";
 import {
   api,
   execute,
   verifyProductionSite,
+  verifyLiveHostsMetadata,
   planDualSiteRecovery,
   PRODUCTION_URLS,
+  CUSTOM_PRODUCTION_URLS,
 } from "./production-deployment.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -978,21 +984,37 @@ test("publication fails before writing on stale identity, main or history", () =
     .match(/        run: \|\n([\s\S]*)/)[1]
     .replace(/^          /gm, "");
   for (const [scenario, overrides, expected] of [
-    ["success", {}, [true, true]],
-    ["fix reuse", { CHANGE_TYPE: "fix", TEST_EXISTING: "1" }, [false, false]],
+    ["success", {}, [true, true, false]],
+    [
+      "fix reuse",
+      { CHANGE_TYPE: "fix", TEST_EXISTING: "1" },
+      [false, false, true],
+    ],
+    [
+      "rollback exact artifact",
+      {
+        CHANGE_TYPE: "rollback",
+        ROLLBACK_TAG: "v0.1.0",
+        ARTIFACT_SHA: oldSha,
+        ARTIFACT_RUN_ID: "42",
+        TEST_EXISTING: "1",
+        TEST_WITH_ASSETS: "1",
+      },
+      [false, false, false],
+    ],
     [
       "fix moved tag",
       { CHANGE_TYPE: "fix", TEST_EXISTING: "1", TEST_MOVED: "1" },
-      [false, false],
+      [false, false, false],
     ],
-    ["stale site", { TEST_VERSION: "0.0.9" }, [false, false]],
-    ["stale main", { TEST_MAIN: oldSha }, [false, false]],
-    ["changed history", { TEST_HISTORY: "1" }, [false, false]],
-    ["release creation failure", { TEST_FAILURE: "1" }, [true, false]],
+    ["stale site", { TEST_VERSION: "0.0.9" }, [false, false, false]],
+    ["stale main", { TEST_MAIN: oldSha }, [false, false, false]],
+    ["changed history", { TEST_HISTORY: "1" }, [false, false, false]],
+    ["release creation failure", { TEST_FAILURE: "1" }, [true, false, false]],
     [
       "main advanced after release creation",
       { TEST_MAIN_AFTER_RELEASE: "1" },
-      [true, true],
+      [true, true, false],
     ],
   ]) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "release-test-"));
@@ -1004,12 +1026,57 @@ test("publication fails before writing on stale identity, main or history", () =
         path.join(__dirname, "release.mjs"),
         path.join(directory, ".github/scripts/release.mjs"),
       );
+      if (overrides.CHANGE_TYPE !== "rollback") {
+        const distDir = path.join(directory, "sample-dist");
+        fs.mkdirSync(distDir, { recursive: true });
+        fs.writeFileSync(path.join(distDir, "index.html"), "<title>J</title>");
+        fs.writeFileSync(path.join(distDir, "404.html"), "Page not found");
+        fs.writeFileSync(path.join(distDir, "robots.txt"), "User-agent: *\n");
+        fs.writeFileSync(
+          path.join(distDir, "staticwebapp.config.json"),
+          "{}\n",
+        );
+        fs.writeFileSync(
+          path.join(distDir, "release.json"),
+          JSON.stringify({
+            version: "0.1.0",
+            revision: sha,
+            run: "1",
+            attempt: "1",
+          }),
+        );
+        packageReleaseAsset(
+          distDir,
+          path.join(directory, ".release-assets"),
+          "0.1.0",
+          sha,
+        );
+      }
+      const existingAssets = overrides.TEST_WITH_ASSETS
+        ? [
+            {
+              id: 10,
+              name: `swa-site-v0.1.0-${oldSha}.zip`,
+              state: "uploaded",
+            },
+            {
+              id: 11,
+              name: `swa-site-v0.1.0-${oldSha}.zip.sha256`,
+              state: "uploaded",
+            },
+          ]
+        : [];
+      const probedUrls = path.join(directory, "probed-urls.txt");
       const shell = `
         curl() {
+          local url=""
           while [[ $# -gt 0 ]]; do
-            if [[ "$1" == "--output" ]]; then file="$2"; shift 2; else shift; fi
+            if [[ "$1" == "--output" ]]; then file="$2"; shift 2
+            elif [[ "$1" == https://* ]]; then url="$1"; shift
+            else shift; fi
           done
-          printf '{"version":"%s","revision":"%s","run":"1","attempt":"1"}' "\${TEST_VERSION:-0.1.0}" "$DEPLOYMENT_SHA" > "$file"
+          printf '%s\\n' "$url" >> "${probedUrls.replaceAll("\\", "/")}"
+          printf '{"version":"%s","revision":"%s","run":"%s","attempt":"1"}' "\${TEST_VERSION:-0.1.0}" "\${ARTIFACT_SHA:-$DEPLOYMENT_SHA}" "\${ARTIFACT_RUN_ID:-1}" > "$file"
         }
         gh() {
           case "$*" in
@@ -1022,9 +1089,17 @@ test("publication fails before writing on stale identity, main or history", () =
             *tags?per_page=100*)
               if [[ -n "\${TEST_HISTORY:-}\${TEST_EXISTING:-}" ]]; then printf '[[{"name":"v0.1.0","commit":{"sha":"%s"}}]]' "$TEST_MAIN_HISTORY"; else printf '[[]]'; fi ;;
             *releases?per_page=100*)
-              if [[ -n "\${TEST_HISTORY:-}\${TEST_EXISTING:-}" ]]; then printf '[[{"tag_name":"v0.1.0","draft":false,"prerelease":false}]]'; else printf '[[]]'; fi ;;
+              if [[ -n "\${TEST_HISTORY:-}\${TEST_EXISTING:-}" ]]; then printf '[[{"tag_name":"v0.1.0","draft":false,"prerelease":false,"assets":%s}]]' '${JSON.stringify(existingAssets)}'; else printf '[[]]'; fi ;;
             *git/refs*) : > tag-created ;;
-            release\\ create*) [[ -z "\${TEST_FAILURE:-}" ]] || return 1; : > release-created ;;
+            release\\ create*)
+              [[ "$*" == *".release-assets/swa-site-v0.1.0-$DEPLOYMENT_SHA.zip"* ]] || return 98
+              [[ "$*" == *".release-assets/swa-site-v0.1.0-$DEPLOYMENT_SHA.zip.sha256"* ]] || return 97
+              [[ -z "\${TEST_FAILURE:-}" ]] || return 1
+              : > release-created ;;
+            release\\ upload*)
+              [[ "$*" == *".release-assets/swa-site-v0.1.0-$DEPLOYMENT_SHA.zip"* ]] || return 96
+              [[ "$*" == *".release-assets/swa-site-v0.1.0-$DEPLOYMENT_SHA.zip.sha256"* ]] || return 95
+              : > release-uploaded ;;
             *) return 99 ;;
           esac
         }
@@ -1049,9 +1124,12 @@ test("publication fails before writing on stale identity, main or history", () =
           RELEASE_SELECTION: JSON.stringify(
             selectRelease(
               overrides.TEST_EXISTING ? [tag("0.1.0")] : [],
-              overrides.TEST_EXISTING ? [release("0.1.0")] : [],
+              overrides.TEST_EXISTING
+                ? [{ ...release("0.1.0"), assets: existingAssets }]
+                : [],
               overrides.CHANGE_TYPE || "material",
               sha,
+              overrides.ROLLBACK_TAG || "",
             ),
           ),
         },
@@ -1059,11 +1137,23 @@ test("publication fails before writing on stale identity, main or history", () =
       assert.ifError(result.error);
       assert.equal(
         result.status === 0,
-        ["success", "fix reuse"].includes(scenario),
+        ["success", "fix reuse", "rollback exact artifact"].includes(scenario),
         result.stderr,
       );
+      if (result.status === 0) {
+        const urls = fs
+          .readFileSync(probedUrls, "utf8")
+          .trim()
+          .split("\n")
+          .map((entry) => entry.split("/release.json")[0]);
+        assert.deepEqual(urls, [
+          "https://net.example",
+          "https://com.example",
+          ...CUSTOM_PRODUCTION_URLS,
+        ]);
+      }
       assert.deepEqual(
-        ["tag-created", "release-created"].map((file) =>
+        ["tag-created", "release-created", "release-uploaded"].map((file) =>
           fs.existsSync(path.join(directory, file)),
         ),
         expected,
@@ -1601,4 +1691,836 @@ test("dual-site recovery rehearsal covers partial failures, first-release recove
       }),
     /Invalid job outcome/,
   );
+});
+
+test("selectRelease validates published rollback assets and rejects missing or malformed assets", () => {
+  const fixSha = "c".repeat(40);
+  const tags = [tag("0.1.0", oldSha), tag("0.1.1", sha)];
+  const releases = [
+    {
+      ...release("0.1.0"),
+      assets: [
+        { id: 1, name: `swa-site-v0.1.0-${oldSha}.zip`, state: "uploaded" },
+        {
+          id: 2,
+          name: `swa-site-v0.1.0-${oldSha}.zip.sha256`,
+          state: "uploaded",
+        },
+        {
+          id: 5,
+          name: `swa-site-v0.1.0-${fixSha}.zip`,
+          digest: "sha256:abc",
+        },
+        { id: 6, name: `swa-site-v0.1.0-${fixSha}.zip.sha256` },
+      ],
+    },
+    {
+      ...release("0.1.1"),
+      assets: [],
+    },
+  ];
+
+  const selected = selectRelease(tags, releases, "rollback", sha, "v0.1.0");
+  assert.equal(selected.version, "0.1.0");
+  assert.equal(selected.releaseSha, fixSha);
+  assert.equal(selected.assetName, `swa-site-v0.1.0-${fixSha}.zip`);
+  assert.equal(
+    selected.checksumAssetName,
+    `swa-site-v0.1.0-${fixSha}.zip.sha256`,
+  );
+  assert.match(selected.fingerprint, /^[0-9a-f]{64}$/);
+
+  // Rejects rollback_tag when change_type is material or fix
+  for (const mode of ["material", "fix"]) {
+    assert.throws(
+      () => selectRelease(tags, releases, mode, "d".repeat(40), "v0.1.0"),
+      /rollback_tag may only be specified/,
+    );
+  }
+
+  // Rejects missing or non-prefixed rollback_tag
+  for (const badTag of ["", "0.1.0", null]) {
+    assert.throws(
+      () => selectRelease(tags, releases, "rollback", sha, badTag),
+      /Rollback requires a published release tag/,
+    );
+  }
+
+  // Rejects unpublished tag
+  assert.throws(
+    () => selectRelease(tags, releases, "rollback", sha, "v0.1.9"),
+    /Published release not found/,
+  );
+
+  // Rejects release missing verified immutable assets (e.g. legacy v0.1.1 with assets: [])
+  assert.throws(
+    () => selectRelease(tags, releases, "rollback", sha, "v0.1.1"),
+    /missing verified immutable artifact assets/,
+  );
+
+  // Rejects release whose zip is missing its .sha256 sidecar or is still in starter/non-uploaded state
+  for (const incompleteAssets of [
+    undefined,
+    [{ id: 1, name: `swa-site-v0.1.0-${oldSha}.zip`, state: "uploaded" }],
+    [
+      { id: 1, name: `swa-site-v0.1.0-${oldSha}.zip`, state: "starter" },
+      {
+        id: 2,
+        name: `swa-site-v0.1.0-${oldSha}.zip.sha256`,
+        state: "uploaded",
+      },
+    ],
+  ]) {
+    assert.throws(
+      () =>
+        selectRelease(
+          [tag("0.1.0", oldSha)],
+          [{ ...release("0.1.0"), assets: incompleteAssets }],
+          "rollback",
+          sha,
+          "v0.1.0",
+        ),
+      /missing verified immutable artifact assets/,
+    );
+  }
+});
+
+test("packageReleaseAsset creates byte-identical PreviewArtifactValidator-compatible archives and rejects tampered or malformed rollback inputs", (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rollback-pkg-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+
+  const trustedConfigPath = path.join(
+    __dirname,
+    "../../www/public/staticwebapp.config.json",
+  );
+  const trustedConfig = fs.readFileSync(trustedConfigPath, "utf8");
+  const distDir = path.join(directory, "dist");
+  fs.mkdirSync(path.join(distDir, "assets"), { recursive: true });
+  fs.writeFileSync(path.join(distDir, "index.html"), "<title>Jamula</title>");
+  fs.writeFileSync(path.join(distDir, "404.html"), "Page not found — Jamula");
+  fs.writeFileSync(path.join(distDir, "robots.txt"), "User-agent: *\nAllow: /");
+  fs.writeFileSync(
+    path.join(distDir, "staticwebapp.config.json"),
+    trustedConfig,
+  );
+  fs.writeFileSync(
+    path.join(distDir, "release.json"),
+    JSON.stringify({
+      version: "0.1.0",
+      revision: oldSha,
+      run: "47732869212",
+      attempt: "1",
+    }) + "\n",
+  );
+  fs.writeFileSync(
+    path.join(distDir, "assets/app.js"),
+    "export const ok = true;\n",
+  );
+
+  const outOne = path.join(directory, "out-1");
+  const outTwo = path.join(directory, "out-2");
+  const first = packageReleaseAsset(distDir, outOne, "0.1.0", oldSha);
+  const second = packageReleaseAsset(distDir, outTwo, "0.1.0", oldSha);
+  assert.equal(first.digest, second.digest);
+  assert.deepEqual(
+    fs.readFileSync(first.assetPath),
+    fs.readFileSync(second.assetPath),
+  );
+
+  const verifiedAsset = verifyRollbackAsset(
+    first.assetPath,
+    first.checksumPath,
+    "0.1.0",
+    oldSha,
+  );
+  assert.equal(verifiedAsset.digest, first.digest);
+
+  // Verify PreviewArtifactValidator accepts and extracts the deterministic archive byte-for-byte
+  const extractedDir = path.join(directory, "extracted");
+  const dotnetRoot =
+    process.env.DOTNET_ROOT || path.join(os.homedir(), ".dotnet");
+  const dotnetExe = fs.existsSync(
+    path.join(
+      dotnetRoot,
+      process.platform === "win32" ? "dotnet.exe" : "dotnet",
+    ),
+  )
+    ? path.join(
+        dotnetRoot,
+        process.platform === "win32" ? "dotnet.exe" : "dotnet",
+      )
+    : "dotnet";
+  const validatorResult = spawnSync(
+    dotnetExe,
+    [
+      "run",
+      "--project",
+      path.join(__dirname, "../../scripts/validation/JamulaValidation.csproj"),
+      "--configuration",
+      "Release",
+      "--",
+      "validate-artifact",
+      first.assetPath,
+      extractedDir,
+      trustedConfigPath,
+    ],
+    {
+      encoding: "utf8",
+      env: { ...process.env, DOTNET_ROOT: dotnetRoot },
+    },
+  );
+  assert.equal(validatorResult.status, 0, validatorResult.stderr);
+  assert.deepEqual(
+    fs.readFileSync(path.join(extractedDir, "release.json")),
+    fs.readFileSync(path.join(distDir, "release.json")),
+  );
+  assert.deepEqual(
+    fs.readFileSync(path.join(extractedDir, "assets/app.js")),
+    fs.readFileSync(path.join(distDir, "assets/app.js")),
+  );
+
+  const restoredMeta = verifyRollbackMetadata(
+    path.join(extractedDir, "release.json"),
+    "0.1.0",
+    oldSha,
+  );
+  assert.deepEqual(restoredMeta, {
+    version: "0.1.0",
+    revision: oldSha,
+    run: "47732869212",
+    attempt: "1",
+  });
+
+  // Tampered archive bytes must fail SHA-256 verification
+  const tamperedZip = path.join(directory, first.assetName);
+  const tamperedSha = path.join(directory, first.checksumAssetName);
+  const mutatedBytes = Buffer.from(fs.readFileSync(first.assetPath));
+  mutatedBytes[0] ^= 0xff;
+  fs.writeFileSync(tamperedZip, mutatedBytes);
+  fs.copyFileSync(first.checksumPath, tamperedSha);
+  assert.throws(
+    () => verifyRollbackAsset(tamperedZip, tamperedSha, "0.1.0", oldSha),
+    /SHA-256 digest mismatch/,
+  );
+
+  // Malformed .sha256 sidecar, empty zip, missing files, wrong filenames, and invalid revisions fail closed
+  fs.copyFileSync(first.assetPath, tamperedZip);
+  fs.writeFileSync(tamperedSha, `${first.digest}  wrong-name.zip\n`);
+  assert.throws(
+    () => verifyRollbackAsset(tamperedZip, tamperedSha, "0.1.0", oldSha),
+    /Malformed rollback SHA-256 sidecar/,
+  );
+  fs.writeFileSync(tamperedSha, "not-a-sha256\n");
+  assert.throws(
+    () => verifyRollbackAsset(tamperedZip, tamperedSha, "0.1.0", oldSha),
+    /Malformed rollback SHA-256 sidecar/,
+  );
+  fs.writeFileSync(tamperedZip, Buffer.alloc(0));
+  assert.throws(
+    () => verifyRollbackAsset(tamperedZip, tamperedSha, "0.1.0", oldSha),
+    /invalid size/,
+  );
+  assert.throws(
+    () =>
+      verifyRollbackAsset(
+        path.join(directory, "missing", first.assetName),
+        tamperedSha,
+        "0.1.0",
+        oldSha,
+      ),
+    /sidecar is missing/,
+  );
+  assert.throws(
+    () =>
+      verifyRollbackAsset(
+        path.join(directory, "other.zip"),
+        tamperedSha,
+        "0.1.0",
+        oldSha,
+      ),
+    /Unexpected rollback release asset filename/,
+  );
+  assert.throws(
+    () =>
+      verifyRollbackAsset(first.assetPath, first.checksumPath, "0.1.0", "bad"),
+    /Invalid rollback target revision/,
+  );
+  assert.throws(
+    () => packageReleaseAsset(distDir, outOne, "0.1.0", "bad"),
+    /Invalid release revision/,
+  );
+
+  // Missing required static file and empty directory rejection
+  const incompleteDir = path.join(directory, "incomplete");
+  fs.mkdirSync(incompleteDir);
+  assert.throws(
+    () => packageReleaseAsset(incompleteDir, outOne, "0.1.0", oldSha),
+    /invalid file count/,
+  );
+  fs.writeFileSync(path.join(incompleteDir, "index.html"), "hi");
+  assert.throws(
+    () => packageReleaseAsset(incompleteDir, outOne, "0.1.0", oldSha),
+    /missing required static file/,
+  );
+
+  // Restored metadata validation failures
+  assert.throws(
+    () =>
+      verifyRollbackMetadata(
+        path.join(extractedDir, "release.json"),
+        "0.1.0",
+        "bad",
+      ),
+    /Invalid expected rollback revision/,
+  );
+  assert.throws(
+    () =>
+      verifyRollbackMetadata(
+        path.join(extractedDir, "release.json"),
+        "0.1.1",
+        oldSha,
+      ),
+    /does not match the selected rollback release/,
+  );
+  const badMetaPath = path.join(directory, "bad-release.json");
+  fs.writeFileSync(
+    badMetaPath,
+    JSON.stringify({
+      version: "0.1.0",
+      revision: oldSha,
+      run: "1",
+      attempt: "1",
+      extra: true,
+    }),
+  );
+  assert.throws(
+    () => verifyRollbackMetadata(badMetaPath, "0.1.0", oldSha),
+    /unexpected schema/,
+  );
+
+  // Selection field extraction and CLI commands
+  const selectionJson = JSON.stringify({
+    version: "0.1.0",
+    releaseSha: oldSha,
+    assetName: first.assetName,
+    checksumAssetName: first.checksumAssetName,
+    fingerprint: "f".repeat(64),
+  });
+  assert.equal(
+    extractSelectionField(selectionJson, "assetName"),
+    first.assetName,
+  );
+  assert.throws(
+    () => extractSelectionField(selectionJson, "unknown"),
+    /Unsupported release selection field/,
+  );
+  assert.throws(
+    () => extractSelectionField(JSON.stringify({ version: "" }), "version"),
+    /Missing release selection field/,
+  );
+
+  const cliOutput = path.join(directory, "cli-out.txt");
+  const cliLogs = [];
+  runReleaseCli(
+    [
+      "package",
+      distDir,
+      path.join(directory, "cli-pkg"),
+      "0.1.0",
+      oldSha,
+      cliOutput,
+    ],
+    fs.appendFileSync,
+    (line) => cliLogs.push(line),
+  );
+  runReleaseCli(
+    ["selection-field", selectionJson, "releaseSha"],
+    fs.appendFileSync,
+    (line) => cliLogs.push(line),
+  );
+  runReleaseCli(
+    [
+      "verify-rollback-asset",
+      first.assetPath,
+      first.checksumPath,
+      "0.1.0",
+      oldSha,
+    ],
+    fs.appendFileSync,
+    (line) => cliLogs.push(line),
+  );
+  runReleaseCli(
+    [
+      "verify-rollback-metadata",
+      path.join(extractedDir, "release.json"),
+      "0.1.0",
+      oldSha,
+      cliOutput,
+    ],
+    fs.appendFileSync,
+    (line) => cliLogs.push(line),
+  );
+  assert.equal(cliLogs[1], oldSha);
+  const writtenOutput = fs.readFileSync(cliOutput, "utf8");
+  assert.match(writtenOutput, /asset_name=swa-site-v0\.1\.0-/);
+  assert.match(
+    writtenOutput,
+    /deployed_sha=b{40}\ndeployed_run=47732869212\nattempt=1\n/,
+  );
+});
+
+test("dual-site rollback verification and planDualSiteRecovery exact-artifact rollback mode", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rollback-verify-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const configSource = path.join(
+    __dirname,
+    "../../www/public/staticwebapp.config.json",
+  );
+  const configPath = path.join(directory, "staticwebapp.config.json");
+  const config = JSON.parse(fs.readFileSync(configSource, "utf8"));
+  fs.writeFileSync(configPath, JSON.stringify(config));
+  const validHeaders = Object.fromEntries(
+    Object.entries(config.globalHeaders).map(([k, v]) => [k.toLowerCase(), v]),
+  );
+  validHeaders["strict-transport-security"] = "max-age=31536000";
+
+  // Verify deployment start + verifyProductionSite for rollback on both net and com
+  for (const app of ["net", "com"]) {
+    const calls = [];
+    const env = {
+      GITHUB_REPOSITORY: "Jamula/Jamula-www-Website",
+      GITHUB_SERVER_URL: "https://github.com",
+      DEPLOYMENT_SHA: sha,
+      ARTIFACT_SHA: oldSha,
+      ARTIFACT_RUN_ID: "47732869212",
+      RELEASE_VERSION: "0.1.0",
+      GITHUB_RUN_ID: "999",
+      RELEASE_ATTEMPT: "1",
+      CHANGE_TYPE: "rollback",
+      DEPLOYMENT_APP: app,
+      DEPLOYED_URL: PRODUCTION_URLS[app],
+      ARTIFACT_DIGEST: "sha256:restored",
+      GITHUB_OUTPUT: path.join(directory, `${app}-out.txt`),
+      GITHUB_STEP_SUMMARY: path.join(directory, `${app}-summary.md`),
+    };
+    execute(
+      "start",
+      [],
+      env,
+      (endpoint, body) => {
+        calls.push({ endpoint, body });
+        return "77";
+      },
+      fs.appendFileSync,
+    );
+    assert.equal(calls[0].body.ref, sha);
+    assert.equal(calls[0].body.payload.deployed_sha, oldSha);
+    assert.equal(calls[0].body.payload.change_type, "rollback");
+
+    await verifyProductionSite(env, {
+      configPath,
+      sleep: async () => {},
+      request: async (target) => {
+        if (target.includes("/release.json")) {
+          return {
+            status: 200,
+            headers: {},
+            body: Buffer.from(
+              JSON.stringify({
+                version: "0.1.0",
+                revision: oldSha,
+                run: "47732869212",
+                attempt: "1",
+              }),
+            ),
+          };
+        }
+        if (target.endsWith("/robots.txt")) {
+          return {
+            status: 200,
+            headers: { "content-type": "text/plain" },
+            body: Buffer.alloc(0),
+          };
+        }
+        if (target.endsWith("/__jamula_missing_route__")) {
+          return {
+            status: 404,
+            headers: {},
+            body: Buffer.from("Page not found"),
+          };
+        }
+        return {
+          status: 200,
+          headers: validHeaders,
+          body: Buffer.from("<title>Jamula</title>"),
+        };
+      },
+    });
+    assert.match(
+      fs.readFileSync(env.GITHUB_STEP_SUMMARY, "utf8"),
+      new RegExp(`Revision: \`${oldSha}\``),
+    );
+  }
+
+  // Verify all 6 live hosts (both SWA origins + 4 custom domains) converge on exact rollback metadata
+  let firstHostFlaked = false;
+  const hostDelays = [];
+  await verifyLiveHostsMetadata(
+    {
+      DEPLOYMENT_SHA: sha,
+      ARTIFACT_SHA: oldSha,
+      ARTIFACT_RUN_ID: "47732869212",
+      RELEASE_VERSION: "0.1.0",
+      GITHUB_RUN_ID: "999",
+      RELEASE_ATTEMPT: "1",
+    },
+    {
+      sleep: async (ms) => hostDelays.push(ms),
+      request: async (url) => {
+        if (!firstHostFlaked && url.startsWith("https://jamula.net/")) {
+          firstHostFlaked = true;
+          return { status: 503, headers: {}, body: Buffer.alloc(0) };
+        }
+        return {
+          status: 200,
+          headers: {},
+          body: Buffer.from(
+            JSON.stringify({
+              version: "0.1.0",
+              revision: oldSha,
+              run: "47732869212",
+              attempt: "1",
+            }),
+          ),
+        };
+      },
+    },
+  );
+  assert.deepEqual(hostDelays, [10000]);
+
+  await assert.rejects(
+    verifyLiveHostsMetadata(
+      {
+        DEPLOYMENT_SHA: sha,
+        RELEASE_VERSION: "0.1.0",
+        GITHUB_RUN_ID: "999",
+        RELEASE_ATTEMPT: "1",
+      },
+      {
+        hosts: ["https://jamula.com/"],
+        sleep: async () => {},
+        request: async () => ({
+          status: 200,
+          headers: {},
+          body: Buffer.from(
+            JSON.stringify({
+              version: "0.0.9",
+              revision: sha,
+              run: "999",
+              attempt: "1",
+            }),
+          ),
+        }),
+      },
+    ),
+    /Live host https:\/\/jamula\.com did not serve the expected release metadata/,
+  );
+
+  // planDualSiteRecovery exact-artifact rollback mode
+  assert.equal(
+    planDualSiteRecovery({
+      targetVersion: "0.1.1",
+      targetSha: sha,
+      previousVersion: "0.1.0",
+      previousSha: oldSha,
+      rollbackArtifactAvailable: true,
+      netOutcome: "success",
+      comOutcome: "failure",
+      publishOutcome: "skipped",
+    }).rollbackAction,
+    "dispatch-exact-artifact-rollback",
+  );
+
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: oldSha,
+      rollbackArtifactAvailable: true,
+      isRollback: true,
+      netOutcome: "success",
+      comOutcome: "success",
+      publishOutcome: "success",
+      releaseState: "published",
+    }),
+    {
+      status: "converged",
+      releasePublished: true,
+      failedApps: [],
+      recoveryAction: "none",
+      changeType: null,
+      rollbackAction: null,
+    },
+  );
+
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: oldSha,
+      rollbackArtifactAvailable: true,
+      isRollback: true,
+      netOutcome: "success",
+      comOutcome: "failure",
+      publishOutcome: "skipped",
+      releaseState: "published",
+    }),
+    {
+      status: "partial-drift",
+      releasePublished: true,
+      failedApps: ["com"],
+      recoveryAction: "re-dispatch-rollback",
+      changeType: "rollback",
+      rollbackAction: "dispatch-exact-artifact-rollback",
+    },
+  );
+
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: oldSha,
+      rollbackArtifactAvailable: true,
+      isRollback: true,
+      netOutcome: "failure",
+      comOutcome: "failure",
+      publishOutcome: "skipped",
+      releaseState: "published",
+    }),
+    {
+      status: "unverified-live-state",
+      releasePublished: true,
+      failedApps: ["net", "com"],
+      recoveryAction: "inspect-both-apps-before-recovery",
+      changeType: "rollback",
+      rollbackAction: "dispatch-exact-artifact-rollback",
+    },
+  );
+
+  assert.deepEqual(
+    planDualSiteRecovery({
+      targetVersion: "0.1.0",
+      targetSha: oldSha,
+      rollbackArtifactAvailable: true,
+      isRollback: true,
+      netOutcome: "success",
+      comOutcome: "success",
+      publishOutcome: "failure",
+      releaseState: "published",
+    }),
+    {
+      status: "publish-interrupted",
+      releasePublished: true,
+      failedApps: [],
+      recoveryAction: "re-dispatch-rollback",
+      changeType: "rollback",
+      rollbackAction: "dispatch-exact-artifact-rollback",
+    },
+  );
+
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: oldSha,
+        rollbackArtifactAvailable: false,
+        isRollback: true,
+        netOutcome: "success",
+        comOutcome: "success",
+        releaseState: "published",
+      }),
+    /requires a published release with verified immutable assets/,
+  );
+  assert.throws(
+    () =>
+      planDualSiteRecovery({
+        targetVersion: "0.1.0",
+        targetSha: oldSha,
+        rollbackArtifactAvailable: true,
+        isRollback: true,
+        netOutcome: "success",
+        comOutcome: "failure",
+        publishOutcome: "success",
+        releaseState: "published",
+      }),
+    /publication is prohibited/,
+  );
+});
+
+test("build rollback workflow step verifies digest, attestation, and PreviewArtifactValidator before staging byte-identical dist", (t) => {
+  const workflow = fs
+    .readFileSync(
+      path.join(__dirname, "../workflows/azure-static-web-apps.yml"),
+      "utf8",
+    )
+    .replace(/\r\n/g, "\n");
+  const rollbackStep = workflow
+    .split("      - name: Download and verify rollback release artifact\n")[1]
+    .split("      - name: Verify deployment configuration\n")[0];
+  const script = rollbackStep
+    .match(/        run: \|\n([\s\S]*)/)[1]
+    .replace(/^          /gm, "");
+
+  const repoRoot = path.resolve(__dirname, "../..");
+  const trustedConfigPath = path.join(
+    repoRoot,
+    "www/public/staticwebapp.config.json",
+  );
+  const trustedConfig = fs.readFileSync(trustedConfigPath, "utf8");
+  const dotnetRoot =
+    process.env.DOTNET_ROOT || path.join(os.homedir(), ".dotnet");
+
+  for (const [scenario, tamperZip, failAttestation, expectSuccess] of [
+    ["valid attested rollback", false, false, true],
+    ["tampered asset digest", true, false, false],
+    ["failed attestation verification", false, true, false],
+  ]) {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rollback-step-"));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+
+    fs.mkdirSync(path.join(directory, ".github/scripts"), { recursive: true });
+    fs.mkdirSync(path.join(directory, "www/public"), { recursive: true });
+    fs.copyFileSync(
+      path.join(__dirname, "release.mjs"),
+      path.join(directory, ".github/scripts/release.mjs"),
+    );
+    fs.writeFileSync(
+      path.join(directory, "www/public/staticwebapp.config.json"),
+      trustedConfig,
+    );
+
+    const sourceDist = path.join(directory, "source-dist");
+    fs.mkdirSync(sourceDist, { recursive: true });
+    fs.writeFileSync(
+      path.join(sourceDist, "index.html"),
+      "<title>Jamula</title>",
+    );
+    fs.writeFileSync(
+      path.join(sourceDist, "404.html"),
+      "Page not found — Jamula",
+    );
+    fs.writeFileSync(path.join(sourceDist, "robots.txt"), "User-agent: *\n");
+    fs.writeFileSync(
+      path.join(sourceDist, "staticwebapp.config.json"),
+      trustedConfig,
+    );
+    const originalMeta =
+      JSON.stringify({
+        version: "0.1.0",
+        revision: oldSha,
+        run: "47732869212",
+        attempt: "1",
+      }) + "\n";
+    fs.writeFileSync(path.join(sourceDist, "release.json"), originalMeta);
+
+    const releaseFixtures = path.join(directory, "release-fixtures");
+    const packaged = packageReleaseAsset(
+      sourceDist,
+      releaseFixtures,
+      "0.1.0",
+      oldSha,
+    );
+    if (tamperZip) {
+      const corrupted = Buffer.from(fs.readFileSync(packaged.assetPath));
+      corrupted[0] ^= 0xff;
+      fs.writeFileSync(packaged.assetPath, corrupted);
+    }
+
+    const selection = JSON.stringify({
+      version: "0.1.0",
+      releaseSha: oldSha,
+      assetName: packaged.assetName,
+      checksumAssetName: packaged.checksumAssetName,
+      fingerprint: "a".repeat(64),
+    });
+
+    const validationProject = path
+      .join(repoRoot, "scripts/validation/JamulaValidation.csproj")
+      .replaceAll("\\", "/");
+    const fixturesPosix = releaseFixtures.replaceAll("\\", "/");
+    const workspacePosix = directory.replaceAll("\\", "/");
+    const runnerTempPosix = path.join(directory, "tmp").replaceAll("\\", "/");
+    const outputFile = path.join(directory, "github-output.txt");
+
+    const shell = `
+      gh() {
+        if [[ "$1 $2" == "release download" ]]; then
+          local dir=""
+          while [[ $# -gt 0 ]]; do
+            if [[ "$1" == "--dir" ]]; then dir="$2"; shift 2; else shift; fi
+          done
+          cp "${fixturesPosix}/${packaged.assetName}" "$dir/"
+          cp "${fixturesPosix}/${packaged.checksumAssetName}" "$dir/"
+          return 0
+        fi
+        if [[ "$1 $2" == "attestation verify" ]]; then
+          [[ "$*" == *"--signer-workflow Jamula/Jamula-www-Website/.github/workflows/azure-static-web-apps.yml"* ]] || return 94
+          [[ "${failAttestation ? "1" : ""}" == "" ]] || return 93
+          : > "${workspacePosix}/attestation-verified"
+          return 0
+        fi
+        return 99
+      }
+      dotnet() {
+        local args=()
+        while [[ $# -gt 0 ]]; do
+          if [[ "$1" == "scripts/validation/JamulaValidation.csproj" ]]; then
+            args+=("${validationProject}")
+          else
+            args+=("$1")
+          fi
+          shift
+        done
+        command dotnet "\${args[@]}"
+      }
+      ${script}
+    `;
+
+    const result = spawnSync("bash", ["-c", shell], {
+      cwd: directory,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        DOTNET_ROOT: dotnetRoot,
+        PATH: `${dotnetRoot}${path.delimiter}${process.env.PATH || ""}`,
+        GITHUB_REPOSITORY: "Jamula/Jamula-www-Website",
+        GITHUB_WORKSPACE: workspacePosix,
+        RUNNER_TEMP: runnerTempPosix,
+        GITHUB_OUTPUT: outputFile,
+        RELEASE_VERSION: "0.1.0",
+        RELEASE_SELECTION: selection,
+      },
+    });
+    assert.ifError(result.error);
+    assert.equal(
+      result.status === 0,
+      expectSuccess,
+      `${scenario}: ${result.stderr}`,
+    );
+    if (expectSuccess) {
+      assert.equal(
+        fs.readFileSync(path.join(directory, "www/dist/release.json"), "utf8"),
+        originalMeta,
+      );
+      assert.match(
+        fs.readFileSync(outputFile, "utf8"),
+        new RegExp(
+          `^deployed_sha=${oldSha}\\ndeployed_run=47732869212\\nattempt=1\\n$`,
+        ),
+      );
+    } else {
+      assert.equal(
+        fs.existsSync(path.join(directory, "www/dist")),
+        false,
+        scenario,
+      );
+    }
+  }
 });

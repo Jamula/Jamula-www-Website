@@ -14,7 +14,10 @@ import {
 } from "./verify-preview.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const URL = "https://victorious-ocean-0d4abea1e-74.3.azurestaticapps.net";
+const URL =
+  "https://victorious-ocean-0d4abea1e-74.westus2.3.azurestaticapps.net";
+const NON_REGIONAL_URL =
+  "https://victorious-ocean-0d4abea1e-74.3.azurestaticapps.net";
 
 function fixture() {
   const config = JSON.parse(
@@ -66,19 +69,24 @@ function fixture() {
 }
 
 test("verifies the live preview contract without retries", async () => {
-  const f = fixture();
-  await verifyPreview(URL, f.options);
-  assert.deepEqual(f.calls, [
-    `${URL}/`,
-    `${URL}/robots.txt`,
-    `${URL}/__jamula_missing_route__`,
-  ]);
-  assert.deepEqual(f.delays, []);
+  for (const previewUrl of [URL, `${URL}/`, NON_REGIONAL_URL]) {
+    const base = previewUrl.replace(/\/$/, "");
+    const f = fixture();
+    await verifyPreview(previewUrl, f.options);
+    assert.deepEqual(f.calls, [
+      `${base}/`,
+      `${base}/robots.txt`,
+      `${base}/__jamula_missing_route__`,
+    ]);
+    assert.deepEqual(f.delays, []);
+  }
 });
 
 test("rejects unsafe preview URLs before any request", async () => {
   for (const url of [
     "https://victorious-ocean-0d4abea1e.3.azurestaticapps.net",
+    "https://victorious-ocean-0d4abea1e.westus2.3.azurestaticapps.net",
+    "https://victorious-ocean-0d4abea1e-74.eastus2.3.azurestaticapps.net",
     "https://jamula.net",
     URL.replace("https:", "http:"),
     `${URL}?redirect=elsewhere`,

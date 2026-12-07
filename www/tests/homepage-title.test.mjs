@@ -22,6 +22,18 @@ test("homepage retains its canonical URL after the approved title change", () =>
   assert.match(canonicals[0][0], /\bhref="https:\/\/jamula\.net\/"/);
 });
 
+test("homepage Open Graph URL and sitemap autodiscovery match canonical origin", () => {
+  const ogUrls = [...html.matchAll(/<meta\b[^>]*>/g)].filter(([tag]) =>
+    tag.includes('property="og:url"')
+  );
+  assert.equal(ogUrls.length, 1);
+  assert.match(ogUrls[0][0], /\bcontent="https:\/\/jamula\.net\/"/);
+
+  const sitemaps = [...html.matchAll(/<link\b[^>]*rel="sitemap"[^>]*>/g)];
+  assert.equal(sitemaps.length, 1);
+  assert.match(sitemaps[0][0], /\bhref="https:\/\/jamula\.net\/sitemap-index\.xml"/);
+});
+
 test("footer and analytics consent expose the selected release version", () => {
   const releaseVersion = process.env.PUBLIC_RELEASE_VERSION;
   const footerVersion = html.match(/Release v(\d+\.\d+\.\d+)/)?.[1];
