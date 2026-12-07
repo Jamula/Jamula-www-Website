@@ -33,11 +33,23 @@ public static class GovernanceValidator
         RegexOptions.Compiled);
 
     private static readonly Regex InlineCodeSpan = new(
-        @"(`+)[^`\n]*?\1",
+        @"(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex ReferenceDefinition = new(
+        @"(?m)^[ \t]{0,3}\[(?<label>(?:[^\[\]\\\n]|\\.)+)\]:[ \t]*\n?[ \t]*(?:<(?<dest>(?:[^<>\\\n]|\\.)*)>|(?<dest>\S+))(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$",
         RegexOptions.Compiled);
 
     private static readonly Regex MarkdownLink = new(
         @"!?\[(?:[^\[\]\\]|\\.)*\]\(\s*(?:<(?<dest>(?:[^<>\\\r\n]|\\.)*)>(?:\s+(?:""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?|(?<dest>(?:[^()\s\\]|\\.|(?<open>\()|(?<-open>\)))+(?(open)(?!)))(?:\s+(?:""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?)\s*\)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex ReferenceLinkUsage = new(
+        @"!?\[(?<first>(?:[^\[\]\\]|\\.)+)\](?:\[(?<second>(?:[^\[\]\\]|\\.)*)\])?",
+        RegexOptions.Compiled);
+
+    private static readonly Regex WhitespaceRun = new(
+        @"\s+",
         RegexOptions.Compiled);
 
     private static readonly Regex EscapedMarkdownChar = new(
@@ -121,38 +133,46 @@ public static class GovernanceValidator
         var broken = new List<string>();
         foreach (var file in markdownFiles)
         {
+            var relativeDoc = Path.GetRelativePath(fullRoot, file).Replace('\\', '/');
+            if (HasReparsePointUnderRoot(fullRoot, file))
+            {
+                broken.Add($"{relativeDoc} -> <reparse-point-source>");
+                continue;
+            }
+
             var normalized = File.ReadAllText(file).Replace("\r\n", "\n", StringComparison.Ordinal);
             var stripped = InlineCodeSpan.Replace(FencedCodeBlock.Replace(normalized, ""), "");
-            var relativeDoc = Path.GetRelativePath(fullRoot, file).Replace('\\', '/');
             var fileDir = Path.GetDirectoryName(file)!;
 
-            foreach (var rawTarget in MarkdownLink.Matches(stripped).Select(match => match.Groups["dest"].Value))
+            var definitions = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (key, dest) in ReferenceDefinition.Matches(stripped)
+                .Select(match => (
+                    Key: NormalizeReferenceLabel(match.Groups["label"].Value),
+                    Dest: match.Groups["dest"].Value)))
             {
-                var unescaped = EscapedMarkdownChar.Replace(rawTarget.Trim(), "$1");
-                if (unescaped.Length == 0 || IgnoredLinkTarget.IsMatch(unescaped))
-                {
-                    continue;
-                }
+                definitions.TryAdd(key, dest);
+            }
 
-                var relativePath = Uri.UnescapeDataString(unescaped.Split(['#', '?'], 2)[0]);
-                if (relativePath.Length == 0 || RootedOrDrivePath.IsMatch(relativePath))
-                {
-                    broken.Add($"{relativeDoc} -> {rawTarget}");
-                    continue;
-                }
+            var withoutDefs = ReferenceDefinition.Replace(stripped, "");
+            var targets = MarkdownLink.Matches(withoutDefs)
+                .Select(match => match.Groups["dest"].Value)
+                .ToList();
 
-                var normalizedSegment = relativePath
-                    .Replace('\\', Path.DirectorySeparatorChar)
-                    .Replace('/', Path.DirectorySeparatorChar)
-                    .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                var resolved = Path.GetFullPath(Path.Join(fileDir, normalizedSegment));
-                var insideRoot = resolved.Equals(fullRoot, StringComparison.Ordinal) ||
-                    resolved.StartsWith(rootPrefix, StringComparison.Ordinal);
-
-                if (!insideRoot || !Path.Exists(resolved) || HasReparsePointUnderRoot(fullRoot, resolved))
+            var withoutInline = MarkdownLink.Replace(withoutDefs, "");
+            foreach (var label in ReferenceLinkUsage.Matches(withoutInline)
+                .Select(match => match.Groups["second"] is { Success: true, Length: > 0 } second
+                    ? second.Value
+                    : match.Groups["first"].Value))
+            {
+                if (definitions.TryGetValue(NormalizeReferenceLabel(label), out var refTarget))
                 {
-                    broken.Add($"{relativeDoc} -> {rawTarget}");
+                    targets.Add(refTarget);
                 }
+            }
+
+            foreach (var rawTarget in targets)
+            {
+                ValidateLinkTarget(fullRoot, rootPrefix, fileDir, relativeDoc, rawTarget, broken);
             }
         }
 
@@ -160,6 +180,44 @@ public static class GovernanceValidator
         {
             throw new InvalidOperationException(
                 $"Broken relative Markdown links found: {string.Join(", ", broken)}");
+        }
+    }
+
+    private static string NormalizeReferenceLabel(string label) =>
+        WhitespaceRun.Replace(label.Trim(), " ").ToUpperInvariant();
+
+    private static void ValidateLinkTarget(
+        string fullRoot,
+        string rootPrefix,
+        string fileDir,
+        string relativeDoc,
+        string rawTarget,
+        List<string> broken)
+    {
+        var unescaped = EscapedMarkdownChar.Replace(rawTarget.Trim(), "$1");
+        if (unescaped.Length == 0 || IgnoredLinkTarget.IsMatch(unescaped))
+        {
+            return;
+        }
+
+        var relativePath = Uri.UnescapeDataString(unescaped.Split(['#', '?'], 2)[0]);
+        if (relativePath.Length == 0 || RootedOrDrivePath.IsMatch(relativePath))
+        {
+            broken.Add($"{relativeDoc} -> {rawTarget}");
+            return;
+        }
+
+        var normalizedSegment = relativePath
+            .Replace('\\', Path.DirectorySeparatorChar)
+            .Replace('/', Path.DirectorySeparatorChar)
+            .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var resolved = Path.GetFullPath(Path.Join(fileDir, normalizedSegment));
+        var insideRoot = resolved.Equals(fullRoot, StringComparison.Ordinal) ||
+            resolved.StartsWith(rootPrefix, StringComparison.Ordinal);
+
+        if (!insideRoot || !Path.Exists(resolved) || HasReparsePointUnderRoot(fullRoot, resolved))
+        {
+            broken.Add($"{relativeDoc} -> {rawTarget}");
         }
     }
 

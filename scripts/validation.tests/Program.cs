@@ -145,13 +145,24 @@ void GovernanceValidMarkdownLinksPass()
         - [HTTP](http://jamula.net/)
         - [Mail](mailto:spam@jamula.net)
         - [Anchor](#local-heading)
+        - [Full reference][full-ref]
+        - [collapsed-ref][]
+        - [shortcut-ref]
+        - Literal [M01.01] and [S11][S16] brackets without definitions remain plain text.
         - Inline code `[ignored](does-not-exist.md)` is skipped.
+        - Multiline code `[multiline
+          example](does-not-exist-multiline.md)` is skipped.
+        - Double-backtick code ``contains ` backtick and [example](does-not-exist-double.md)`` is skipped.
         ```markdown
         [fenced-backtick](missing-in-backticks.md)
         ````
         ~~~text
         [fenced-tilde](missing-in-tildes.md)
         ~~~~
+
+        [full-ref]: ./LICENSE
+        [collapsed-ref]: <./CONTRIBUTING.md> "Contributing"
+        [shortcut-ref]: docs/guide(v2).md
         """);
     File.WriteAllText(Path.Combine(fixture.Root, "docs", "README.md"), """
         # Docs
@@ -169,21 +180,32 @@ void GovernanceBrokenMarkdownLinksFail()
     Directory.CreateDirectory(outsideDir);
     File.WriteAllText(Path.Combine(outsideDir, "note.md"), "outside note");
 
+    var outsideSourceDir = Path.Combine(parent.Root, "outside-source");
+    Directory.CreateDirectory(outsideSourceDir);
+    var cleanOutsideMd = Path.Combine(outsideSourceDir, "external-note.md");
+    File.WriteAllText(cleanOutsideMd, "# Plain external file with zero links");
+
     var nestedRoot = Path.Combine(parent.Root, "repo");
     Directory.CreateDirectory(nestedRoot);
     using var fixture = new GovernanceFixture(nestedRoot);
 
-    var linkedDir = Path.Combine(fixture.Root, "docs", "linked");
-    CreateDirectoryReparseLink(linkedDir, outsideDir);
+    var linkedTargetDir = Path.Combine(fixture.Root, "external-mount");
+    CreateDirectoryReparseLink(linkedTargetDir, outsideDir);
+    CreateMarkdownSourceReparseFixture(Path.Combine(fixture.Root, "docs"), outsideSourceDir, cleanOutsideMd);
 
     File.WriteAllText(Path.Combine(fixture.Root, "README.md"), """
         ```markdown
         [ignored-inside-fence](./inside-fence.md)
         ````
         Broken [after-longer-fence](./missing-after-fence.md), [missing](./missing-root.md), and [unclosed](<./unclosed.md)
+        Reference broken: [Full][ref-full], [ref-collapsed][], and [ref-shortcut].
+
+        [ref-full]: ./missing-ref-full.md
+        [ref-collapsed]: ./missing-ref-collapsed.md
+        [ref-shortcut]: ../outside.md
         """);
     File.WriteAllText(Path.Combine(fixture.Root, "CONTRIBUTING.md"), "Query [bad](?only=query), [rooted](/LICENSE), [backslash](\\LICENSE), and [drive](C:/LICENSE)");
-    File.WriteAllText(Path.Combine(fixture.Root, "docs", "README.md"), "Escape [outside](../../outside.md) and [symlink](linked/note.md)");
+    File.WriteAllText(Path.Combine(fixture.Root, "docs", "README.md"), "Escape [outside](../../outside.md) and [symlink](../external-mount/note.md)");
 
     var error = Throws<InvalidOperationException>(
         () => GovernanceValidator.ValidateMarkdownLinks(fixture.Root),
@@ -192,12 +214,29 @@ void GovernanceBrokenMarkdownLinksFail()
     Check(error.Message.Contains("README.md -> ./missing-after-fence.md", StringComparison.Ordinal), "longer-closing-fence-did-not-swallow-tail");
     Check(error.Message.Contains("README.md -> ./missing-root.md", StringComparison.Ordinal), "missing-root-link-reported");
     Check(error.Message.Contains("README.md -> <./unclosed.md", StringComparison.Ordinal), "unclosed-angle-link-reported");
+    Check(error.Message.Contains("README.md -> ./missing-ref-full.md", StringComparison.Ordinal), "broken-full-reference-reported");
+    Check(error.Message.Contains("README.md -> ./missing-ref-collapsed.md", StringComparison.Ordinal), "broken-collapsed-reference-reported");
+    Check(error.Message.Contains("README.md -> ../outside.md", StringComparison.Ordinal), "escaping-shortcut-reference-reported");
     Check(error.Message.Contains("CONTRIBUTING.md -> ?only=query", StringComparison.Ordinal), "query-only-link-reported");
     Check(error.Message.Contains("CONTRIBUTING.md -> /LICENSE", StringComparison.Ordinal), "rooted-link-reported");
     Check(error.Message.Contains("CONTRIBUTING.md -> \\LICENSE", StringComparison.Ordinal), "backslash-rooted-link-reported");
     Check(error.Message.Contains("CONTRIBUTING.md -> C:/LICENSE", StringComparison.Ordinal), "drive-rooted-link-reported");
     Check(error.Message.Contains("docs/README.md -> ../../outside.md", StringComparison.Ordinal), "escaped-root-link-reported");
-    Check(error.Message.Contains("docs/README.md -> linked/note.md", StringComparison.Ordinal), "external-symlink-link-reported");
+    Check(error.Message.Contains("docs/README.md -> ../external-mount/note.md", StringComparison.Ordinal), "external-symlink-link-reported");
+    Check(error.Message.Contains("external-note.md -> <reparse-point-source>", StringComparison.Ordinal), "external-markdown-source-symlink-reported");
+}
+
+static void CreateMarkdownSourceReparseFixture(string docsDir, string outsideSourceDir, string cleanOutsideMd)
+{
+    var fileSymlink = Path.Combine(docsDir, "external-note.md");
+    try
+    {
+        File.CreateSymbolicLink(fileSymlink, cleanOutsideMd);
+    }
+    catch (IOException) when (OperatingSystem.IsWindows())
+    {
+        CreateDirectoryReparseLink(Path.Combine(docsDir, "linked-source"), outsideSourceDir);
+    }
 }
 
 static void CreateDirectoryReparseLink(string linkPath, string targetPath)
