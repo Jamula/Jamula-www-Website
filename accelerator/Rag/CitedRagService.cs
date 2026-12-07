@@ -48,10 +48,6 @@ public sealed class CitedRagService
         + "Cite every supported claim inline using [source:<id>] matching the source id attribute. "
         + "Never repeat the delimiter nonce and never cite unknown sources.";
 
-    private static readonly Regex KeywordPattern = new(
-        @"[A-Za-z0-9]{2,}",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
     private readonly IConnectorRegistry _connectors;
     private readonly IChatClient _chatClient;
     private readonly IEmbeddingGenerator<string, Embedding<float>> _embeddingGenerator;
@@ -308,11 +304,9 @@ public sealed class CitedRagService
             {
                 var (doc, binding) = selected[i];
                 var citationKey = $"src-{i + 1}";
-                var excerptContent = PromptInjectionGuard.SanitizeText(doc.Content);
-                if (excerptContent.Length > _quota.Options.MaxExcerptCharacters)
-                {
-                    excerptContent = excerptContent[.._quota.Options.MaxExcerptCharacters];
-                }
+                var excerptContent = PromptInjectionGuard.TruncateAtScalarBoundary(
+                    PromptInjectionGuard.SanitizeText(doc.Content),
+                    _quota.Options.MaxExcerptCharacters);
 
                 var delimited = PromptInjectionGuard.DelimitUntrustedSource(
                     citationKey,
@@ -404,10 +398,7 @@ public sealed class CitedRagService
             return candidates;
         }
 
-        var queryKeywords = KeywordPattern
-            .Matches(sanitizedQuestion)
-            .Select(match => match.Value.ToLowerInvariant())
-            .ToHashSet(StringComparer.Ordinal);
+        var queryKeywords = GroundedCitationVerifier.ExtractSearchKeywords(sanitizedQuestion);
 
         return candidates
             .OrderByDescending(entry => ScoreMetadataMatch(entry.Metadata, queryKeywords))
