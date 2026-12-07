@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 
 const BASELINE = "0.1.0";
 const SHA = /^[0-9a-f]{40}$/;
+const ASSET_ZIP_PATTERN =
+  /^swa-site-v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))-([0-9a-f]{40})\.zip$/;
 const MAX_RELEASE_ASSET_BYTES = 100 * 1024 * 1024;
 const MAX_RELEASE_FILES = 20_000;
 const REQUIRED_RELEASE_FILES = [
@@ -110,15 +112,12 @@ export function selectRelease(
         .filter((asset) => !asset.state || asset.state === "uploaded")
         .map((asset) => asset.name),
     );
-    const escapedVersion = targetVersion.replaceAll(".", "\\.");
-    const zipPattern = new RegExp(
-      `^swa-site-v${escapedVersion}-([0-9a-f]{40})\\.zip$`,
-    );
     const candidates = assets
       .filter((asset) => {
-        const match = zipPattern.exec(asset.name ?? "");
+        const match = ASSET_ZIP_PATTERN.exec(asset.name ?? "");
         return (
           match !== null &&
+          match[1] === targetVersion &&
           (!asset.state || asset.state === "uploaded") &&
           assetNames.has(`${asset.name}.sha256`)
         );
@@ -129,7 +128,7 @@ export function selectRelease(
         `Published release ${rollbackTag} is missing verified immutable artifact assets`,
       );
     const selectedZip = candidates[0];
-    const targetSha = zipPattern.exec(selectedZip.name)[1];
+    const targetSha = ASSET_ZIP_PATTERN.exec(selectedZip.name)[2];
     const checksumAssetName = `${selectedZip.name}.sha256`;
     const rollbackFingerprint = crypto
       .createHash("sha256")

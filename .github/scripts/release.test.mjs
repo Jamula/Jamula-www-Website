@@ -1075,7 +1075,7 @@ test("publication fails before writing on stale identity, main or history", () =
             elif [[ "$1" == https://* ]]; then url="$1"; shift
             else shift; fi
           done
-          printf '%s\\n' "$url" >> "${probedUrls.replaceAll("\\", "/")}"
+          printf '%s\\n' "$url" >> probed-urls.txt
           printf '{"version":"%s","revision":"%s","run":"%s","attempt":"1"}' "\${TEST_VERSION:-0.1.0}" "\${ARTIFACT_SHA:-$DEPLOYMENT_SHA}" "\${ARTIFACT_RUN_ID:-1}" > "$file"
         }
         gh() {
@@ -2456,14 +2456,14 @@ test("build rollback workflow step verifies digest, attestation, and PreviewArti
           while [[ $# -gt 0 ]]; do
             if [[ "$1" == "--dir" ]]; then dir="$2"; shift 2; else shift; fi
           done
-          cp "${fixturesPosix}/${packaged.assetName}" "$dir/"
-          cp "${fixturesPosix}/${packaged.checksumAssetName}" "$dir/"
+          cp "$TEST_FIXTURES_DIR/$TEST_ASSET_NAME" "$dir/"
+          cp "$TEST_FIXTURES_DIR/$TEST_CHECKSUM_NAME" "$dir/"
           return 0
         fi
         if [[ "$1 $2" == "attestation verify" ]]; then
           [[ "$*" == *"--signer-workflow Jamula/Jamula-www-Website/.github/workflows/azure-static-web-apps.yml"* ]] || return 94
-          [[ "${failAttestation ? "1" : ""}" == "" ]] || return 93
-          : > "${workspacePosix}/attestation-verified"
+          [[ -z "\${TEST_FAIL_ATTESTATION:-}" ]] || return 93
+          : > "$GITHUB_WORKSPACE/attestation-verified"
           return 0
         fi
         return 99
@@ -2472,7 +2472,7 @@ test("build rollback workflow step verifies digest, attestation, and PreviewArti
         local args=()
         while [[ $# -gt 0 ]]; do
           if [[ "$1" == "scripts/validation/JamulaValidation.csproj" ]]; then
-            args+=("${validationProject}")
+            args+=("$TEST_VALIDATION_CSPROJ")
           else
             args+=("$1")
           fi
@@ -2496,6 +2496,11 @@ test("build rollback workflow step verifies digest, attestation, and PreviewArti
         GITHUB_OUTPUT: outputFile,
         RELEASE_VERSION: "0.1.0",
         RELEASE_SELECTION: selection,
+        TEST_FIXTURES_DIR: fixturesPosix,
+        TEST_ASSET_NAME: packaged.assetName,
+        TEST_CHECKSUM_NAME: packaged.checksumAssetName,
+        TEST_FAIL_ATTESTATION: failAttestation ? "1" : "",
+        TEST_VALIDATION_CSPROJ: validationProject,
       },
     });
     assert.ifError(result.error);
