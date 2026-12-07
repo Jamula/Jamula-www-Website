@@ -271,6 +271,7 @@
       "reports": ["mcp.cobertura.xml"],
       "sources": [
         "scripts/mcp/GroundedAdvisor.cs",
+        "scripts/mcp/HostingBoundaryProbe.cs",
         "scripts/mcp/JamulaMcpTools.cs",
         "scripts/mcp/McpGuardrails.cs",
         "scripts/mcp/McpTelemetry.cs",
@@ -279,6 +280,7 @@
       ],
       "sourceReports": {
         "scripts/mcp/GroundedAdvisor.cs": "mcp.cobertura.xml",
+        "scripts/mcp/HostingBoundaryProbe.cs": "mcp.cobertura.xml",
         "scripts/mcp/JamulaMcpTools.cs": "mcp.cobertura.xml",
         "scripts/mcp/McpGuardrails.cs": "mcp.cobertura.xml",
         "scripts/mcp/McpTelemetry.cs": "mcp.cobertura.xml",

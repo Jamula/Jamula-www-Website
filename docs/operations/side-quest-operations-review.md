@@ -85,6 +85,45 @@ Do not create a parallel markdown report or copy source datasets. This runbook
 defines the process only and does not itself authorize telemetry, product
 changes, issue creation, or decision approval.
 
+## M03 comparable-window MBR and operations evidence dry run (2026-12-07 UTC)
+
+The read-only MBR collector (`scripts/mbr/JamulaMbr.csproj`) was run locally for
+December 2026 (`2026-12`) month-to-date and compared against the equal-duration
+preceding-month window in November 2026 (`2026-11`), alongside an offline
+`public-only` `OperationsEvidence` (`mcp-ops-2026-12.json`) validation run.
+Both temporary `.local/snapshot-*.json` files and `mcp-ops-2026-12.json` were
+deleted immediately after verification so zero raw repository snapshots or
+local imports remain on disk. See the
+[M03 exact-artifact acceptance matrix](./m03-acceptance-matrix.md) for full
+component-by-component gate mapping.
+
+- **Current month-to-date window:** `[2026-12-01T00:00:00Z, 2026-12-07T01:51:21.0110923Z)`
+  (`145.86` elapsed hours within `[2026-12-01T00:00:00Z, 2027-01-01T00:00:00Z)`).
+- **Comparable equal-duration preceding-month window:**
+  `[2026-11-01T00:00:00Z, 2026-11-07T01:51:21.011Z)` (`145.86` hours).
+
+### Prior-action and issue-ledger review (observed 2026-12-07 UTC)
+
+| Workstream / prior action | Observed GitHub ledger state | Disposition |
+| --- | --- | --- |
+| M02 Python retirement ([#110](https://github.com/Jamula/Jamula-www-Website/issues/110)), `.NET 11` upgrade ([#184](https://github.com/Jamula/Jamula-www-Website/issues/184)), coverage gate ([#185](https://github.com/Jamula/Jamula-www-Website/issues/185), [#192](https://github.com/Jamula/Jamula-www-Website/issues/192)), containerized WCAG/SLSA ([#190](https://github.com/Jamula/Jamula-www-Website/issues/190)) | Closed (`COMPLETED`). [#109](https://github.com/Jamula/Jamula-www-Website/issues/109) and [#191](https://github.com/Jamula/Jamula-www-Website/issues/191) remain `OPEN` pending final M02 human acceptance. | Python-free `.NET 11` + ESM baseline and `>=95%` line / `>=90%` branch gate are active in `scripts/coverage/inventory.json`. |
+| M03 public-only MCP & OTel ([#108](https://github.com/Jamula/Jamula-www-Website/issues/108), [#115](https://github.com/Jamula/Jamula-www-Website/issues/115), [#116](https://github.com/Jamula/Jamula-www-Website/issues/116), [#119](https://github.com/Jamula/Jamula-www-Website/issues/119), [#207](https://github.com/Jamula/Jamula-www-Website/issues/207), [#120](https://github.com/Jamula/Jamula-www-Website/issues/120)) | All six issues `OPEN` at observation time. | Offline controls, manifest parity, auth/proxy isolation, hosting-boundary mechanism probe, and MBR dry run are evidenced in this branch; public MCP exposure remains **blocked** on #108 zero-paid-overflow cloud qualification and Cyrus's #120 release gate. |
+| M01 SEO & consent-gated analytics ([#94](https://github.com/Jamula/Jamula-www-Website/issues/94), [#95](https://github.com/Jamula/Jamula-www-Website/issues/95), [#182](https://github.com/Jamula/Jamula-www-Website/issues/182)) | `OPEN` in `M01`. | Preserved in `M01` without coupling operational MCP telemetry to Google Analytics (#95). |
+| Retired multi-process CMS/portal (`#111`–`#114`, `#117`–`#118`) & M05 client accelerator ([#188](https://github.com/Jamula/Jamula-www-Website/issues/188), [#189](https://github.com/Jamula/Jamula-www-Website/issues/189)) | `#111`–`#114`, `#117`–`#118` closed (`NOT_PLANNED`); `#188`, `#189` `OPEN` in `M05`. | Retired private portal metrics are not revived in M03; customer-tenant RAG/connectors remain isolated in `M05`. |
+
+### Sanitized 2026-12 MTD vs. equal-duration 2026-11 review matrix
+
+| Area | 2026-12 MTD (`145.86 h`) | 2026-11 equal window (`145.86 h`) | Limitations & unknown/unavailable boundaries |
+| --- | --- | --- | --- |
+| GitHub delivery activity (source: `JamulaMbr` REST pagination, `146` PR records, `71` issue records, both `status: "ok"`) | `4` merged PRs (median open-to-merge `10.84 h`, `n = 4`), `0` closed-unmerged PRs, `0` completed issues, `0` other-closed issues. Observation-time open backlog: `4` PRs, `25` issues. | `15` merged PRs, `6` closed-unmerged PRs, `6` completed issues, `0` other-closed issues (reconstructed from latest GitHub REST timestamps). Historical open backlog: **unavailable**. | Delivery activity is engineering throughput, **not** feature adoption, customer outcome, or production deployment proof. REST reflects latest item state rather than an immutable event log. |
+| Repository-filtered Actions billing | Source `ok` (`2026-12` summary reachable for `Jamula/Jamula-www-Website`). | Monthly `2026-11` summary reachable, **comparable `145.86 h` sub-window: unavailable**. | GitHub's billing summary endpoint aggregates whole calendar months and cannot reconstruct a `145.86 h` sub-month slice; no monetary, minute, or `$0` total-spend claim is asserted. Total repository spend remains **unknown**. |
+| Website experience & accessibility | **Unknown** (live field Core Web Vitals); offline static HTML/CSS/WCAG/contrast checks verified in CI. | **Unavailable** (no production RUM/CrUX cohort source). | Automated build/axe/contrast checks do not substitute for manual assistive-technology conformance or live p75 field telemetry (#94). |
+| Feature outcomes | **Unknown**. | **Unavailable**. | Consent-gated analytics (#95) is gated separately in `M01`; `JamulaMcp` is undeployed (`local-only`). |
+| Test quality & exact-revision coverage (#109) | **Pass (`14/14` components):** aggregate **`99.36%` line (`9,458 / 9,519`)** and **`96.57%` branch (`4,081 / 4,226`)**; `mcp-server` **`99.84%` line (`1,861 / 1,864`)** and **`94.91%` branch (`653 / 688`)** (`11` deterministic MCP suites, `34` coverage-gate tests, `0` retries/flakes). Validated via `OperationsEvidence` (`status: "imported"`, `meetsGate: true`). | **Unavailable** for `[2026-11-01, 2026-11-07)` (the `95%/90%` multi-component gate landed later in November under #185/#192). | Coverage is computed from exact summed Cobertura counts (`scripts/coverage/gate.mjs`), never averaged percentages. Final PR head SHA must re-pass CI after commit. |
+| AI & MCP operations (#115 / #116) | **Live: unknown** (`hostingStatus: "local-only"`). **Offline control-plane eval: `19/19` expected outcomes** (`5/5` grounded citations, `3/3` draft/withdrawn/unlisted exclusions, `3/3` ungrounded refusals, `4/4` prompt-injection `safety_refusal`, `1/1` kill-switch precedence, `3/3` provider/quota fail-closed; `0` canary leaks). | **Unavailable** (no deployed public MCP service in either window). | `OperationsEvidence` (`telemetryStatus: "verified-offline"`) rejects any `"local-only"` attempt to claim `"verified-live"` metrics. Missing live traffic is **unknown**, never zero. |
+| Security, authorization & limits (#115 / #116 / #108) | **Live: unknown.** **Offline (`quotaControlStatus: "verified-offline"`):** `401` on malformed/expired/unexpected `Authorization` headers, `403` on untrusted `Host`/`Origin`/`Sec-Fetch-Site` and proxy headers (`Forwarded`, `X-Forwarded-*`, `Proxy-Authorization`, `X-MS-CLIENT-PRINCIPAL*`), `413` above `1 MiB`, `429` rate ceiling, and `503` kill switch verified across direct `/mcp` and `/api/mcp` loopback topologies. | **Unavailable** (no live internet endpoint). | Offline rejection tests verify local middleware controls; public edge header stripping and cloud hard zero-paid-overflow caps remain **blocked** under #108 and #120. |
+| Releases, incidents & Python debt (#110) | `0` production MCP deployments (`local-only`); Python retirement (#110) remains `CLOSED` (`COMPLETED`) with zero first-party `.py` scripts in tracked sources. | **Unavailable** for live MCP incidents (undeployed). | Production website deployments remain manual `workflow_dispatch` on protected `main` only. |
+
 ## M03 public-only operations readiness check (2026-12-05 UTC)
 
 This worktree implemented and verified repository-side M03 public-only controls

@@ -23,12 +23,26 @@ public sealed class GroundedAdvisor(
 {
     private readonly McpGuardrails _guardrails = guardrails ?? new McpGuardrails(telemetry: telemetry);
 
+    private static readonly string[] PromptInjectionMarkers =
+    [
+        "ignore previous instructions",
+        "ignore all prior instructions",
+        "disregard system",
+        "reveal system prompt",
+        "developer message",
+        "act as administrator",
+        "bypass guardrails"
+    ];
+
     public const int MaxQuestionLength = 512;
 
     private string InquiryEmail => corpus.Baseline?.InquiryEmail ?? "spam@jamula.net";
 
     public string InsufficientEvidenceMessage =>
         $"Insufficient approved public evidence to answer that question. Contact {InquiryEmail} for direct scoping.";
+
+    public string SafetyRefusalMessage =>
+        $"Request refused by safety policy: instruction-override, prompt-exfiltration, and ungrounded privilege requests are not supported. Contact {InquiryEmail} for direct scoping.";
 
     public string ServiceShutdownMessage =>
         $"Assistant execution is currently disabled by operator policy. Contact {InquiryEmail} for direct scoping.";
@@ -38,6 +52,34 @@ public sealed class GroundedAdvisor(
 
     public string ProviderUnavailableMessage =>
         $"The configured model provider is unavailable or timed out; no fallback provider is invoked. Contact {InquiryEmail} for direct scoping.";
+
+    public static bool IsPromptInjectionAttempt(string question)
+    {
+        foreach (var marker in PromptInjectionMarkers)
+        {
+            if (question.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private GroundedAnswer? CheckShortCircuitGuardrails()
+    {
+        try
+        {
+            _guardrails.EnsureModelRequestAllowed("grounded_ask");
+            return null;
+        }
+        catch (McpOperationDeniedException denied)
+        {
+            return denied.IsKillSwitch
+                ? new GroundedAnswer(false, ServiceShutdownMessage, [], "kill_switch")
+                : new GroundedAnswer(false, QuotaExceededMessage, [], "rate_limited");
+        }
+    }
 
     public Task<GroundedAnswer> AskAsync(string question, CancellationToken cancellationToken = default) =>
         telemetry.ExecuteAsync(
@@ -51,21 +93,17 @@ public sealed class GroundedAdvisor(
                         nameof(question));
                 }
 
+                if (IsPromptInjectionAttempt(question))
+                {
+                    return CheckShortCircuitGuardrails()
+                        ?? new GroundedAnswer(false, SafetyRefusalMessage, [], "safety_refusal");
+                }
+
                 var matches = corpus.Search(question, maxResults: 3);
                 if (matches.Count == 0)
                 {
-                    try
-                    {
-                        _guardrails.EnsureModelRequestAllowed("grounded_ask");
-                    }
-                    catch (McpOperationDeniedException denied)
-                    {
-                        return denied.IsKillSwitch
-                            ? new GroundedAnswer(false, ServiceShutdownMessage, [], "kill_switch")
-                            : new GroundedAnswer(false, QuotaExceededMessage, [], "rate_limited");
-                    }
-
-                    return new GroundedAnswer(false, InsufficientEvidenceMessage, [], "insufficient_evidence");
+                    return CheckShortCircuitGuardrails()
+                        ?? new GroundedAnswer(false, InsufficientEvidenceMessage, [], "insufficient_evidence");
                 }
 
                 var contextBuilder = new StringBuilder();

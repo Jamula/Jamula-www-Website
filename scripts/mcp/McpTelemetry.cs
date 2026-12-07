@@ -20,6 +20,7 @@ public sealed class McpTelemetry : IDisposable
     private readonly Counter<long> _quotaDenials;
     private readonly Counter<long> _killSwitchActivations;
     private readonly Counter<long> _providerErrors;
+    private readonly Counter<long> _authDenials;
 
     public McpTelemetry()
     {
@@ -47,6 +48,10 @@ public sealed class McpTelemetry : IDisposable
             "jamula.mcp.provider.errors",
             unit: "{error}",
             description: "Count of content-free provider error categories for optional IChatClient calls.");
+        _authDenials = _meter.CreateCounter<long>(
+            "jamula.mcp.auth.denials",
+            unit: "{denial}",
+            description: "Count of content-free authentication, authorization, proxy-header, and origin isolation denials.");
     }
 
     public T ExecuteTool<T>(string toolName, Func<T> operation, Func<T, string>? classifyOutcome = null)
@@ -138,6 +143,16 @@ public sealed class McpTelemetry : IDisposable
             { "mcp.error.category", category }
         };
         _providerErrors.Add(1, tags);
+    }
+
+    public void RecordAuthDenial(string operationName, string reason)
+    {
+        var tags = new TagList
+        {
+            { "mcp.operation", operationName },
+            { "mcp.auth.reason", reason }
+        };
+        _authDenials.Add(1, tags);
     }
 
     private void RecordCompletion(Activity? activity, string toolName, string outcome, long startTimestamp)

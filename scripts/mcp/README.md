@@ -6,15 +6,19 @@ A local Model Context Protocol (`MCP`) server and vendor-neutral
 ## Scope, manifest boundary, and cost controls
 
 `JamulaMcp` binds strictly to `127.0.0.1`, rejects unexpected `Host`,
-`Origin`, and `Sec-Fetch-Site` headers with `403 Forbidden` before endpoint
-dispatch, and serves read-only, manifest-verified tools over Jamula's single
+`Origin`, `Sec-Fetch-Site`, and proxy-forwarding headers (`Forwarded`,
+`X-Forwarded-*`, `X-Original-URL`, `X-Rewrite-URL`, `Proxy-Authorization`,
+`X-MS-CLIENT-PRINCIPAL*`) with `403 Forbidden`
+and rejects unexpected or malformed `Authorization` headers with `401 Unauthorized`
+before endpoint dispatch, and serves read-only, manifest-verified tools over Jamula's single
 owner-approved publication manifest (`www/src/content/publication-manifest.json`)
 with content-suppressed `.NET 11` OpenTelemetry (`ActivitySource` and `Meter`)
 instrumentation and per-window rate/quota kill switches. This is a local endpoint,
 not a publicly hosted service; public hosting and a hard zero-spend boundary
 have not been qualified. See the
-[current hosting assessment](../../docs/architecture/side-quests-feasibility.md)
-and the [MCP telemetry, quota, and transport runbook](../../docs/operations/mcp-telemetry-runbook.md).
+[current hosting assessment](../../docs/architecture/side-quests-feasibility.md),
+the [MCP telemetry, quota, and transport runbook](../../docs/operations/mcp-telemetry-runbook.md),
+and the [M03 exact-artifact acceptance matrix](../../docs/operations/m03-acceptance-matrix.md).
 
 `PublicCorpus` fails closed on missing or non-`approved` owner/entry approvals,
 normalized SHA-256 digest mismatches, missing files, frontmatter `draft: true`
@@ -47,9 +51,10 @@ Operator controls are configured via environment variables (documented in
 
 Modern MCP requests must include `MCP-Protocol-Version`; requests that identify
 themselves as modern without it, or carry mismatched version metadata, are
-rejected. Legacy and headerless requests remain supported, with a 1 MiB
-request-body limit. Duplicate keys directly in their `params` or `_meta`
-objects are rejected with a JSON-RPC invalid-request error.
+rejected. Legacy and headerless requests remain supported, and all `/mcp`
+request bodies enforce a 1 MiB limit (`413 Payload Too Large`). Duplicate keys
+directly in legacy or headerless `params` or `_meta` objects are rejected with a
+JSON-RPC invalid-request error.
 
 The registered tools make no model calls. An MCP client may bring its own model
 and incur inference charges; hosting, network, telemetry, and other infrastructure
@@ -68,5 +73,6 @@ explicit outcomes, and grounded responses record content-free
 ```powershell
 dotnet run --project scripts\mcp\JamulaMcp.csproj --configuration Release -- --port 5180
 dotnet run --project scripts\mcp\JamulaMcp.csproj --configuration Release -- --verify-corpus www\src\content\publication-manifest.json
+dotnet run --project scripts\mcp\JamulaMcp.csproj --configuration Release -- --probe-hosting-boundary
 dotnet run --project scripts\mcp\tests\JamulaMcp.Tests.csproj --configuration Release
 ```

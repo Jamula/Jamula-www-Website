@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using JamulaMcp;
@@ -13,7 +14,15 @@ return await McpHost.RunMainAsync(args);
 public static class McpHost
 {
     private const string FirstMetadataProtocolVersion = "2026-07-28";
-    private const int MaxLegacyRequestBytes = 1024 * 1024;
+    public const int MaxMcpRequestBytes = 1024 * 1024;
+
+    private static readonly HashSet<string> ProhibitedProxyHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Forwarded",
+        "X-Original-URL",
+        "X-Rewrite-URL",
+        "Proxy-Authorization"
+    };
 
     public static async Task<int> RunMainAsync(
         string[] args,
@@ -24,11 +33,19 @@ public static class McpHost
         var writer = output ?? Console.Out;
         if (args.Length == 2 && args[0] == "--verify-corpus")
         {
-            var candidatePath = File.Exists(args[1]) || Directory.Exists(args[1])
-                ? args[1]
-                : Path.GetFullPath(Path.Join(Directory.GetCurrentDirectory(), "..", "..", args[1]));
+            var candidatePath = ResolveCorpusArgumentPath(args[1]);
             var corpus = PublicCorpus.LoadFromDirectory(candidatePath);
             writer.WriteLine($"Verified manifest {corpus.ManifestVersion}: {corpus.Entries.Count} public corpus entries ({corpus.ListTechNotes().Count} tech notes).");
+            return 0;
+        }
+
+        if (args.Length is 1 or 2 && args[0] == "--probe-hosting-boundary")
+        {
+            var manifestTarget = args.Length == 2
+                ? ResolveCorpusArgumentPath(args[1])
+                : ResolveDefaultManifestPath(Directory.GetCurrentDirectory());
+            var report = await HostingBoundaryProbe.RunAsync(manifestTarget, cancellationToken: cancellationToken);
+            writer.WriteLine(HostingBoundaryProbe.SerializeReport(report));
             return 0;
         }
 
@@ -41,7 +58,7 @@ public static class McpHost
         }
         else if (args.Length != 0)
         {
-            Console.Error.WriteLine("Usage: dotnet run --project scripts/mcp/JamulaMcp.csproj [-- --port <0..65535> | --verify-corpus <manifest-or-content-dir>]");
+            Console.Error.WriteLine("Usage: dotnet run --project scripts/mcp/JamulaMcp.csproj [-- --port <0..65535> | --verify-corpus <manifest-or-content-dir> | --probe-hosting-boundary [manifest-or-content-dir]]");
             return 2;
         }
 
@@ -56,6 +73,11 @@ public static class McpHost
         await app.WaitForShutdownAsync(cancellationToken);
         return 0;
     }
+
+    private static string ResolveCorpusArgumentPath(string argument) =>
+        File.Exists(argument) || Directory.Exists(argument)
+            ? argument
+            : Path.GetFullPath(Path.Join(Directory.GetCurrentDirectory(), "..", "..", argument));
 
     public static string ResolveDefaultManifestPath(string workingDirectory)
     {
@@ -100,6 +122,7 @@ public static class McpHost
 
         var app = builder.Build();
         var guardrails = app.Services.GetRequiredService<McpGuardrails>();
+        var telemetry = app.Services.GetRequiredService<McpTelemetry>();
         app.Use(async (context, next) =>
         {
             context.Response.Headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'";
@@ -108,6 +131,8 @@ public static class McpHost
             context.Response.Headers["Referrer-Policy"] = "no-referrer";
 
             var request = context.Request;
+            var isMcpRoute = request.Path.StartsWithSegments("/mcp");
+            var operationName = isMcpRoute ? "mcp_http" : "health_http";
             var expectedHost = string.Create(CultureInfo.InvariantCulture, $"127.0.0.1:{context.Connection.LocalPort}");
             if (!AllowsRequest(
                 request.Host.Value,
@@ -115,11 +140,43 @@ public static class McpHost
                 request.Headers["Sec-Fetch-Site"].ToString(),
                 expectedHost))
             {
+                telemetry.RecordAuthDenial(operationName, "untrusted_origin_or_host");
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;
             }
 
-            if (request.Path.StartsWithSegments("/mcp"))
+            if (HasProhibitedProxyHeader(request.Headers))
+            {
+                telemetry.RecordAuthDenial(operationName, "proxy_header_rejected");
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+
+            if (request.Headers.ContainsKey("Authorization"))
+            {
+                var authReason = ClassifyAuthorizationRejection(request.Headers.Authorization.ToString());
+                telemetry.RecordAuthDenial(operationName, authReason);
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                context.Response.Headers.WWWAuthenticate =
+                    "Bearer error=\"invalid_token\", error_description=\"Jamula public MCP is anonymous read-only and rejects Authorization credentials.\"";
+                context.Response.ContentType = "application/json";
+                var authError = new JsonRpcError
+                {
+                    Error = new JsonRpcErrorDetail
+                    {
+                        Code = -32001,
+                        Message = "Unexpected or unauthenticated Authorization header rejected; public MCP tools accept anonymous read-only requests only."
+                    }
+                };
+                await JsonSerializer.SerializeAsync(
+                    context.Response.Body,
+                    authError,
+                    McpJsonUtilities.ProtocolOptions.GetTypeInfo<JsonRpcError>(),
+                    context.RequestAborted);
+                return;
+            }
+
+            if (isMcpRoute)
             {
                 try
                 {
@@ -153,18 +210,15 @@ public static class McpHost
                     return;
                 }
 
-                using var _ = guardrails.BeginHttpRequestScope();
-                var protocolVersion = request.Headers["MCP-Protocol-Version"].ToString();
-                // ISO-dated legacy versions need inspection before the SDK selects legacy behavior.
-                if (HttpMethods.IsPost(request.Method) &&
-                    request.HasJsonContentType() &&
-                    string.CompareOrdinal(protocolVersion, FirstMetadataProtocolVersion) < 0)
+                if (request.ContentLength > MaxMcpRequestBytes)
                 {
-                    await HandleLegacyMcpRequestAsync(context, next, protocolVersion);
+                    context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                    await context.Response.WriteAsync("MCP request exceeds the 1 MiB size limit.", context.RequestAborted);
                     return;
                 }
 
-                await next();
+                using var _ = guardrails.BeginHttpRequestScope();
+                await HandleBoundedMcpRequestAsync(context, next);
                 return;
             }
 
@@ -186,29 +240,22 @@ public static class McpHost
         return app;
     }
 
-    private static async Task HandleLegacyMcpRequestAsync(
-        HttpContext context, Func<Task> next, string protocolVersion)
+    private static async Task HandleBoundedMcpRequestAsync(HttpContext context, Func<Task> next)
     {
         var request = context.Request;
-        if (request.ContentLength > MaxLegacyRequestBytes)
-        {
-            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
-            await context.Response.WriteAsync("Legacy or headerless MCP request exceeds the size limit.");
-            return;
-        }
-
         var originalBody = request.Body;
         await using var bufferedBody = new MemoryStream();
         var chunk = new byte[8192];
         int read;
         while ((read = await originalBody.ReadAsync(chunk, context.RequestAborted)) != 0)
         {
-            if (bufferedBody.Length + read > MaxLegacyRequestBytes)
+            if (bufferedBody.Length + read > MaxMcpRequestBytes)
             {
                 context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
-                await context.Response.WriteAsync("Legacy or headerless MCP request exceeds the size limit.");
+                await context.Response.WriteAsync("MCP request exceeds the 1 MiB size limit.", context.RequestAborted);
                 return;
             }
+
             bufferedBody.Write(chunk, 0, read);
         }
 
@@ -216,80 +263,16 @@ public static class McpHost
         request.Body = bufferedBody;
         try
         {
-            JsonRpcMessage? message = null;
-            try
+            var protocolVersion = request.Headers["MCP-Protocol-Version"].ToString();
+            // ISO-dated legacy versions need inspection before the SDK selects legacy behavior.
+            if (HttpMethods.IsPost(request.Method) &&
+                request.HasJsonContentType() &&
+                string.CompareOrdinal(protocolVersion, FirstMetadataProtocolVersion) < 0)
             {
-                message = await request.ReadFromJsonAsync(
-                    McpJsonUtilities.ProtocolOptions.GetTypeInfo<JsonRpcMessage>(),
-                    context.RequestAborted);
-            }
-            catch (JsonException)
-            {
-                // Replay malformed input so the SDK returns its standard JSON-RPC error.
-            }
-
-            var parameters = message switch
-            {
-                JsonRpcRequest rpcRequest => rpcRequest.Params,
-                JsonRpcNotification notification => notification.Params,
-                _ => null
-            };
-            var declaresModernHeaders = request.Headers.ContainsKey("Mcp-Method") ||
-                request.Headers.ContainsKey("Mcp-Name") ||
-                request.Headers.Keys.Any(key => key.StartsWith("Mcp-Param-", StringComparison.OrdinalIgnoreCase));
-            var isDiscovery = message is JsonRpcRequest { Method: "server/discover" };
-            var errorCode = (int)McpErrorCode.HeaderMismatch;
-            string? errorMessage = null;
-            try
-            {
-                var metadata = (parameters as JsonObject)?["_meta"] as JsonObject;
-                var declaresModernMetadata = metadata is not null &&
-                    (metadata.ContainsKey(MetaKeys.ProtocolVersion) ||
-                     metadata.ContainsKey(MetaKeys.ClientInfo) ||
-                     metadata.ContainsKey(MetaKeys.ClientCapabilities) ||
-                     metadata.ContainsKey(MetaKeys.LogLevel) ||
-                     metadata.ContainsKey(MetaKeys.SubscriptionId));
-                var versionMismatch = protocolVersion.Length != 0 &&
-                    metadata?.ContainsKey(MetaKeys.ProtocolVersion) == true &&
-                    (metadata[MetaKeys.ProtocolVersion] is not JsonValue versionValue ||
-                     !versionValue.TryGetValue<string>(out var metadataVersion) ||
-                     !string.Equals(protocolVersion, metadataVersion, StringComparison.Ordinal));
-                if ((protocolVersion.Length == 0 &&
-                     (declaresModernMetadata || declaresModernHeaders || isDiscovery)) ||
-                    versionMismatch)
-                {
-                    errorMessage = "The MCP-Protocol-Version header is missing or does not match request metadata.";
-                }
-            }
-            catch (ArgumentException)
-            {
-                // JsonObject materializes its keys lazily and rejects duplicates here.
-                errorCode = (int)McpErrorCode.InvalidRequest;
-                errorMessage = "Request parameters or metadata contain duplicate keys.";
-            }
-
-            if (errorMessage is not null)
-            {
-                var error = new JsonRpcError
-                {
-                    Id = message is JsonRpcRequest rpcRequest ? rpcRequest.Id : default,
-                    Error = new JsonRpcErrorDetail
-                    {
-                        Code = errorCode,
-                        Message = errorMessage
-                    }
-                };
-                context.Response.StatusCode = StatusCodes.Status400BadRequest;
-                context.Response.ContentType = "application/json";
-                await JsonSerializer.SerializeAsync(
-                    context.Response.Body,
-                    error,
-                    McpJsonUtilities.ProtocolOptions.GetTypeInfo<JsonRpcError>(),
-                    context.RequestAborted);
+                await ValidateAndDispatchLegacyMcpRequestAsync(context, next, protocolVersion, bufferedBody);
                 return;
             }
 
-            bufferedBody.Position = 0;
             await next();
         }
         finally
@@ -298,8 +281,113 @@ public static class McpHost
         }
     }
 
+    private static async Task ValidateAndDispatchLegacyMcpRequestAsync(
+        HttpContext context,
+        Func<Task> next,
+        string protocolVersion,
+        MemoryStream bufferedBody)
+    {
+        var request = context.Request;
+        JsonRpcMessage? message = null;
+        try
+        {
+            message = await request.ReadFromJsonAsync(
+                McpJsonUtilities.ProtocolOptions.GetTypeInfo<JsonRpcMessage>(),
+                context.RequestAborted);
+        }
+        catch (JsonException)
+        {
+            // Replay malformed input so the SDK returns its standard JSON-RPC error.
+        }
+
+        var parameters = message switch
+        {
+            JsonRpcRequest rpcRequest => rpcRequest.Params,
+            JsonRpcNotification notification => notification.Params,
+            _ => null
+        };
+        var declaresModernHeaders = request.Headers.ContainsKey("Mcp-Method") ||
+            request.Headers.ContainsKey("Mcp-Name") ||
+            request.Headers.Keys.Any(key => key.StartsWith("Mcp-Param-", StringComparison.OrdinalIgnoreCase));
+        var isDiscovery = message is JsonRpcRequest { Method: "server/discover" };
+        var errorCode = (int)McpErrorCode.HeaderMismatch;
+        string? errorMessage = null;
+        try
+        {
+            var metadata = (parameters as JsonObject)?["_meta"] as JsonObject;
+            var declaresModernMetadata = metadata is not null &&
+                (metadata.ContainsKey(MetaKeys.ProtocolVersion) ||
+                 metadata.ContainsKey(MetaKeys.ClientInfo) ||
+                 metadata.ContainsKey(MetaKeys.ClientCapabilities) ||
+                 metadata.ContainsKey(MetaKeys.LogLevel) ||
+                 metadata.ContainsKey(MetaKeys.SubscriptionId));
+            var versionMismatch = protocolVersion.Length != 0 &&
+                metadata?.ContainsKey(MetaKeys.ProtocolVersion) == true &&
+                (metadata[MetaKeys.ProtocolVersion] is not JsonValue versionValue ||
+                 !versionValue.TryGetValue<string>(out var metadataVersion) ||
+                 !string.Equals(protocolVersion, metadataVersion, StringComparison.Ordinal));
+            if ((protocolVersion.Length == 0 &&
+                 (declaresModernMetadata || declaresModernHeaders || isDiscovery)) ||
+                versionMismatch)
+            {
+                errorMessage = "The MCP-Protocol-Version header is missing or does not match request metadata.";
+            }
+        }
+        catch (ArgumentException)
+        {
+            // JsonObject materializes its keys lazily and rejects duplicates here.
+            errorCode = (int)McpErrorCode.InvalidRequest;
+            errorMessage = "Request parameters or metadata contain duplicate keys.";
+        }
+
+        if (errorMessage is not null)
+        {
+            var error = new JsonRpcError
+            {
+                Id = message is JsonRpcRequest rpcRequest ? rpcRequest.Id : default,
+                Error = new JsonRpcErrorDetail
+                {
+                    Code = errorCode,
+                    Message = errorMessage
+                }
+            };
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            context.Response.ContentType = "application/json";
+            await JsonSerializer.SerializeAsync(
+                context.Response.Body,
+                error,
+                McpJsonUtilities.ProtocolOptions.GetTypeInfo<JsonRpcError>(),
+                context.RequestAborted);
+            return;
+        }
+
+        bufferedBody.Position = 0;
+        await next();
+    }
+
     public static bool AllowsRequest(string? host, string origin, string fetchSite, string expectedHost) =>
         host == expectedHost &&
         (origin.Length == 0 || origin == $"http://{expectedHost}") &&
         fetchSite is "" or "same-origin" or "none";
+
+    public static bool HasProhibitedProxyHeader(IHeaderDictionary headers)
+    {
+        foreach (var headerName in headers.Keys)
+        {
+            if (ProhibitedProxyHeaders.Contains(headerName) ||
+                headerName.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase) ||
+                headerName.StartsWith("X-MS-CLIENT-PRINCIPAL", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static string ClassifyAuthorizationRejection(string rawAuthorization) =>
+        !AuthenticationHeaderValue.TryParse(rawAuthorization, out var parsed) ||
+        string.IsNullOrWhiteSpace(parsed.Parameter)
+            ? "malformed_authorization_header"
+            : "unexpected_authorization_header";
 }
