@@ -1,48 +1,127 @@
 # Side-quests feasibility assessment
 
-## Current M03.01 public MCP assessment (2026-11-28 UTC)
+## Current M03.01 public MCP assessment (2026-12-07 UTC)
 
 The owner retargeted [#108](https://github.com/Jamula/Jamula-www-Website/issues/108#issuecomment-7215088685)
 and [#116](https://github.com/Jamula/Jamula-www-Website/issues/116#issuecomment-7215089515)
 to a read-only public-corpus MCP server whose caller brings any model. The current
 `scripts/mcp` implementation is a **loopback-only local server**, not a public
-service. It binds `127.0.0.1`, requires the exact loopback Host, checks browser
-Origin and Fetch-Site, and exposes `/mcp`; those local protections are not evidence
-that an internet-facing deployment is safe. Its optional `GroundedAdvisor` model
+service. It binds `127.0.0.1`, requires the exact loopback `Host`, checks browser
+`Origin` and `Sec-Fetch-Site`, rejects proxy-forwarding/spoofed-principal headers
+(`403 Forbidden`) and unexpected or malformed `Authorization` headers (`401 Unauthorized`
+without echoing token material), and exposes `/mcp`; those local protections are not
+evidence that an internet-facing deployment is safe. Its optional `GroundedAdvisor` model
 client seam is not exposed as an MCP tool. Server inference is not used by the
 registered tools; caller inference and infrastructure can still cost money.
 
-**Status: no hosting option is selected or qualified.** The earlier CMS/portal
+**Status: no public hosting option is selected or qualified.** The earlier CMS/portal
 assessment below is historical evidence, not the current M03 requirements or
 approval to deploy. A public endpoint, zero-spend guarantee, production
 readiness, and exact-copy approval for related public MCP wording are not
-established here.
+established here. See the [M03 exact-artifact acceptance matrix](../operations/m03-acceptance-matrix.md)
+for the complete issue-by-issue requirement mapping and release blockers.
 
 ### Common workload and decision gates
 
-The candidate must serve Streamable HTTP MCP at `/mcp` with discovery and
-read-only public-corpus tools, preserving the SDK's protocol validation. The
+The candidate must serve Streamable HTTP MCP at `/mcp` (or an owner-approved
+`/api/mcp` route contract) with discovery and read-only public-corpus tools,
+preserving the SDK's protocol validation. The
 [2026-07-28 MCP transport specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
 describes stateless operation and mirrored-header validation; the
 [C# SDK versioning guidance](https://csharp.sdk.modelcontextprotocol.io/v2/versioning.html)
 documents protocol support. Current corpus limits include 256 KiB per source
-file, a 512-character search query, and 1-10 results; they are not a general
-HTTP request-size, traffic, or spend limit. The local MCP host separately limits
-legacy and headerless request bodies to 1 MiB; this does not establish a public
-traffic or spend boundary. No representative traffic, concurrency, CPU duration,
-response size, bandwidth, retention, or model usage has been measured.
+file, a 512-character search query, and 1-10 results; `McpHost` and
+`HostingBoundaryProbe` enforce a 1 MiB (`1,048,576` byte) HTTP request-body ceiling
+on `/mcp` across both modern (`2026-07-28`) and legacy (`2025-03-26`) requests.
+Local body and rate limits do not establish a public internet traffic or cloud-spend boundary.
 
-For comparison only, use the same **1,000 requests/day** and **100,000
-requests/day** planning scenarios for each candidate, with a 30-day month
-(30,000 and 3,000,000 requests). These are not forecasts, authorized load tests,
-or approved capacity targets. The higher scenario reaches Cloudflare Workers'
-published Free daily account limit and, assuming external billable requests,
-exceeds Container Apps Consumption's published 2,000,000-request monthly
-subscription grant before considering any other usage.
-The hourly burst and CPU/memory distribution must be specified and measured
-before comparing candidates. Monthly, one-year, and three-year total costs
-remain **unknown** for both scenarios, including caller model, network, logging,
-other services, taxes, and usage outside a shared grant.
+### Local hosting-boundary mechanism probe and workload unit benchmark (mechanism evidence only)
+
+To compare candidate routing topologies and establish deterministic unit-workload
+inputs without provisioning cloud services or changing DNS, `scripts/mcp/HostingBoundaryProbe.cs`
+(`dotnet run --project scripts/mcp/JamulaMcp.csproj --configuration Release -- --probe-hosting-boundary`)
+exercises two local loopback edge-proxy topologies in front of `McpHost`:
+
+1. **Topology A (`direct-mcp-path`):** Edge gateway serves static public routes
+   (`GET /`, `GET /tech/`) alongside direct `POST /mcp` reverse-proxy routing.
+2. **Topology B (`managed-api-prefix-rewrite`):** Edge gateway models platforms
+   constrained to `/api/*` backend integration (such as Azure Static Web Apps):
+   direct `POST /mcp` returns `404 Not Found`, while `/api/mcp` rewrites to backend
+   `/mcp` alongside uninterrupted static routes (`GET /`, `GET /tech/`).
+
+> **Evidence boundary:** All measurements below (`observedAtUtc: 2026-12-07T01:30:13Z`,
+> manifest `2026-12-05.1`, `.NET 11.0.100` Release on local loopback) are **local
+> mechanism evidence only** (`publicHostingQualified: false`, `zeroSpendProven: false`).
+> They do **not** measure WAN TLS handshakes, cold starts, cloud WAF/CDN overhead,
+> multi-tenant noisy neighbors, or billing-meter lag, and they do **not** prove
+> public cloud readiness or zero-spend operation.
+
+#### Verified local mechanism checks across both topologies
+
+| Mechanism check | Topology A (`/mcp`) | Topology B (`/api/mcp` -> `/mcp`) | Boundary limitation |
+| --- | --- | --- | --- |
+| Static `/` and `/tech/` co-serving | Passed (`200 OK`, `Cache-Control: public, max-age=300`) | Passed (`200 OK`; direct `/mcp` returns `404` as expected on `/api/*`-only edges) | Topology B requires clients to configure `/api/mcp` or an upstream path router outside `/api`-constrained hosts. |
+| Preview `X-Robots-Tag: noindex` isolation | Passed (`X-Robots-Tag: noindex` + `Cache-Control: no-store` on `/`, `/tech/`, and `/mcp`) | Passed (`X-Robots-Tag: noindex` + `Cache-Control: no-store` on `/`, `/tech/`, and `/api/mcp`) | Cloud PR preview isolation still requires account-level verification without production secrets. |
+| Streamable HTTP (`2026-07-28`) & `ModelContextProtocol.Client` | Passed (`server/discover`, `tools/list`, `tools/call`, `Cache-Control: no-store`; missing version -> `400` `-32020`) | Passed (`HttpClientTransport` against `/api/mcp`, legacy `2025-03-26`, missing version -> `400` `-32020`) | Does not verify cloud gateway header stripping or idle timeout behavior on public networks. |
+| Auth (`401`) & proxy-header (`403`) isolation | Passed (`Authorization` -> `401` + `WWW-Authenticate`, zero token echo; `X-Forwarded-For` -> `403`) | Passed (`Authorization` -> `401` + `WWW-Authenticate`, zero token echo; `X-Forwarded-For` -> `403`) | Public reverse proxies inject `X-Forwarded-*` headers; any future cloud edge must strip/terminate untrusted client headers at a verified boundary. |
+| `1 MiB` (`1,048,576 B`) body-size cap | Passed (`> 1 MiB` -> `413 Payload Too Large`) | Passed (`> 1 MiB` -> `413 Payload Too Large`) | Edge bandwidth before rejection can still incur cloud ingress/WAF charges unless capped upstream. |
+| Independent MCP backend outage & hot replacement | Passed (stopping Backend v1 -> `502` on `/mcp` while `/` & `/tech/` stay `200`; swapping to Backend v2 restores `200` without restarting edge) | Passed (stopping Backend v1 -> `502` on `/api/mcp` while `/` & `/tech/` stay `200`; swapping to Backend v2 restores `200` without restarting edge) | Proves local process decoupling only, not zero-downtime cloud deployment or independent SWA artifact slots. |
+| Fail-closed `503` kill switch & `429` hard quota | Passed (`ServiceKillSwitch` -> `503` `-32001`; window cap -> `429` `-32029` + `Retry-After`; zero fallback) | Passed (`ServiceKillSwitch` -> `503` `-32001`; window cap -> `429` `-32029` + `Retry-After`; zero fallback) | Application-layer `429`/`503` still executes edge request handling and therefore **cannot** prevent cloud per-request billing on its own. |
+
+#### Measured local loopback unit metrics (25 post-warmup iterations per operation)
+
+| Topology | Operation | Req bytes | Resp bytes | p50 latency (ms) | p95 latency (ms) | Single-process CPU / req (ms, client+edge+backend) | Managed alloc / req (bytes) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `direct-mcp-path` (`/mcp`) | `tools/list` | 261 | 1,311 | 0.874 | 1.155 | 0.000 | 52,551 |
+| `direct-mcp-path` (`/mcp`) | `tools/call:get_jamula_overview` | 305 | 885 | 0.808 | 1.536 | 0.625 | 53,976 |
+| `direct-mcp-path` (`/mcp`) | `tools/call:list_tech_notes` | 301 | 902 | 0.758 | 1.203 | 0.625 | 52,125 |
+| `direct-mcp-path` (`/mcp`) | `tools/call:search_public_corpus` | 359 | 907 | 0.740 | 1.411 | 0.625 | 72,359 |
+| `managed-api-prefix-rewrite` (`/api/mcp`) | `tools/list` | 261 | 1,311 | 1.212 | 3.874 | 2.500 | 52,669 |
+| `managed-api-prefix-rewrite` (`/api/mcp`) | `tools/call:get_jamula_overview` | 305 | 885 | 1.008 | 1.669 | 2.500 | 54,205 |
+| `managed-api-prefix-rewrite` (`/api/mcp`) | `tools/call:list_tech_notes` | 301 | 902 | 1.071 | 2.159 | 2.500 | 53,861 |
+| `managed-api-prefix-rewrite` (`/api/mcp`) | `tools/call:search_public_corpus` | 359 | 907 | 1.094 | 3.063 | 2.500 | 72,929 |
+
+> **CPU measurement scope:** `HostingBoundaryProbe.MeasureWorkloadBurstAsync` reads
+> `Environment.CpuUsage.TotalTime`, which measures **single-process combined client +
+> edge + backend CPU** across the loopback `HttpClient` caller, ASP.NET Core edge
+> gateway, and `McpHost` backend in one OS process (subject to Windows `15.625 ms`
+> clock-tick quantization over `25` samples, i.e., `0.625 ms/req` per observed OS tick;
+> `0.000 ms` reflects `0` elapsed ticks during that 25-sample burst). Backend-only CPU
+> was **not** isolated in a separate OS process. Across the observed sample, Topology A
+> averages `0.469 ms/req` (`[0.000, 0.625, 0.625, 0.625]`), Topology B averages
+> `2.500 ms/req` (`[2.500, 2.500, 2.500, 2.500]`), and the 8-row equal-mix average used
+> by `BuildScenarioProjections` is `1.484 ms/req` (`1.484375 ms`).
+
+### Shared numeric scenario evaluation (`1,000 req/day` vs. `100,000 req/day`)
+
+Using the probe's **single-process combined client + edge + backend CPU**
+(`Environment.CpuUsage.TotalTime`, subject to Windows `15.625 ms` clock-tick
+quantization over `25` samples: `1.484 ms/req` equal-mix across all `8` rows,
+`0.469 ms/req` across Topology A, and `2.500 ms/req` across Topology B; backend-only
+CPU is unmeasured), equal-mix response payload average (`1,001.25 B` JSON
+body/response), and single-process managed allocation average (`58,084 B` / `~56.7 KiB`
+per invocation):
+
+- **Scenario 1 (`1,000 requests/day` = `30,000 requests/month`, `365,000/year`, `1,095,000/3-year`):**
+  `44.53` single-process combined CPU-seconds/month equal-mix (`14.06 CPU-s/month`
+  for Topology A vs. `75.00 CPU-s/month` for Topology B) and `28.65 MiB`/month of
+  JSON response body payload (excluding TLS/HTTP headers, cold starts, and abuse traffic).
+- **Scenario 2 (`100,000 requests/day` = `3,000,000 requests/month`, `36,500,000/year`, `109,500,000/3-year`):**
+  `4,453.12` single-process combined CPU-seconds/month equal-mix (`1,406.25 CPU-s/month`
+  for Topology A vs. `7,500.00 CPU-s/month` for Topology B) and `2,864.60 MiB`
+  (`~2.80 GiB`)/month of JSON response body payload (excluding TLS/HTTP headers,
+  cold starts, and abuse traffic).
+
+These are shared engineering comparison scenarios, not traffic forecasts, authorized
+load tests, or approved capacity targets. Single-process CPU-seconds
+(`Environment.CpuUsage.TotalTime`) and per-invocation managed allocations do **not**
+measure container replica active/idle duration, allocated vCPU-seconds, or GiB-seconds.
+
+| Candidate | Scenario 1 (`1,000 req/day` / `30k/mo`) | Scenario 2 (`100,000 req/day` / `3M/mo`) | 1-mo / 1-yr / 3-yr cost & overage posture | Concrete unmet hard blockers |
+| --- | --- | --- | --- | --- |
+| **Azure Static Web Apps Free (`/api` managed Functions)** | Warm unit payload (`28.65 MiB/mo`) is small, **but** `.NET 11` ASP.NET Core `McpHost` cannot deploy as a supported `.NET 10` isolated SWA Function and `/mcp` is not routable (only `/api/*`). | Unproven managed-Function throttling/cold-start ceilings under sustained 100k/day bursts; application `429` still consumes Function invocations. | Fixed plan `$0` on Free, **unknown** 1-mo / 1-yr / 3-yr total cost (labor, migration to Azure Functions isolated model, telemetry export, and unverified account spend caps). Paid Standard is prohibited. | 1. No direct `/mcp` routing (only `/api/*`).<br>2. Managed runtime lists `.NET 10` isolated, not `.NET 11` ASP.NET Core.<br>3. Independent MCP release without full static site redeploy is unsupported.<br>4. Account-level hard zero-paid-overflow cap is unverified. |
+| **Cloudflare Workers Free (`10 ms` CPU cap, `100k/day` account limit)** | `1,000 req/day` uses `1%` of the `100,000/day` account limit; single-process combined client + edge + backend `.NET` CPU (`0.469 ms` Topology A avg, `2.500 ms` Topology B avg, `1.484 ms` equal-mix; `15.625 ms` Windows tick quantization over 25 samples) is below `10 ms` locally, **but** backend-only Worker isolate CPU is unmeasured and `.NET 11` Kestrel cannot run natively on V8 isolates (WASI is experimental/partial, and Wasm startup/serialization CPU is unmeasured against `10 ms`). | **Exhausts `100%` of the `100,000/day` Free account-wide limit** with zero headroom for retries, health checks, or any other Worker in the account; excess fails closed on Free or bills on Paid. | Free tier `$0` list only if never upgraded; 1-mo / 1-yr / 3-yr total cost **unknown** (DNS migration labor, Wasm/TS rewrite & maintenance, Observability `0.5 GB/day` cap, taxes/domains). Published spending limits on Paid lag and are **not** hard `$0` caps. | 1. Current `.NET 11` ASP.NET Core MCP server cannot run natively on Workers.<br>2. `100k/day` scenario hits 100% of Free daily cap with zero margin.<br>3. Requires unauthorized DNS/zone proxy changes across four hostnames.<br>4. Account commercial eligibility and telemetry retention (`<=7d` Free vs `<=30d` ops review) are unverified. |
+| **Azure Container Apps Consumption (shared monthly grant)** | `30,000 req/month` is within the `2,000,000`-request monthly subscription grant if unused elsewhere, **but** `180,000` vCPU-second and `360,000` GiB-second resource-grant fit is **unknown**: Azure Container Apps Consumption bills allocated vCPU and GiB over replica active/idle duration (including cold starts, scale-down grace windows, and concurrent request residency), whereas `HostingBoundaryProbe` measures process CPU ticks (`Environment.CpuUsage.TotalTime`) and per-invocation managed allocations rather than container replica duration or GiB-seconds. | **`3,000,000 req/month` exceeds the `2,000,000`-request monthly grant by `1,000,000` billable requests** before counting health probes or any other subscription resource; `180,000` vCPU-second and `360,000` GiB-second resource-grant fit is also **unknown** because Container Apps Consumption bills allocated vCPU and GiB over replica active/idle duration (including cold starts, scale-down grace windows, and concurrent request residency), whereas `HostingBoundaryProbe` measures process CPU ticks (`Environment.CpuUsage.TotalTime`) and per-invocation managed allocations rather than container replica duration or GiB-seconds. | **Non-zero / billable excess** in Scenario 2 and uncapped in both scenarios: Consumption bills automatically past the shared grant, and linking to SWA requires **paid SWA Standard** (also unsupported on PR previews). 1-mo / 1-yr / 3-yr total cost **unknown / non-zero**. | 1. Shared subscription grant is **not** a hard `$0` billing cap; excess is billed automatically.<br>2. Scenario 2 (`3M/mo`) breaches the `2M/mo` request grant by `50%`.<br>3. SWA BYO API integration requires paid Standard, proxies `/api` only, and excludes PR previews.<br>4. Application `429`/`503` runs after ingress billing. |
 
 Qualification requires an owner-authorized, isolated, disposable, secretless
 candidate; account-specific evidence of **no paid overflow**, fail-closed abuse

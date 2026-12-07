@@ -1389,6 +1389,7 @@ test("CoverageGate_InventoryClassifiesMcpServerAndSupportsAsymmetricThresholds",
   );
   const measuredPaths = [
     "scripts/mcp/GroundedAdvisor.cs",
+    "scripts/mcp/HostingBoundaryProbe.cs",
     "scripts/mcp/JamulaMcpTools.cs",
     "scripts/mcp/McpGuardrails.cs",
     "scripts/mcp/McpTelemetry.cs",

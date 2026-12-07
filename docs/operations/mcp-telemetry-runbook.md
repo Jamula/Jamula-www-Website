@@ -44,12 +44,13 @@ Instrumentation uses `.NET 11` BCL `System.Diagnostics.ActivitySource` and
 
 | Instrument | Type | Unit | Allowed tags |
 | --- | --- | --- | --- |
-| `jamula.mcp.tool.invocations` | `Counter<long>` | `{invocation}` | `mcp.tool.name`, `mcp.outcome` (`ok`, `empty`, `insufficient_evidence`, `denied`, `rate_limited`, `quota_exceeded`, `kill_switch`, `provider_timeout`, `provider_unavailable`) |
+| `jamula.mcp.tool.invocations` | `Counter<long>` | `{invocation}` | `mcp.tool.name`, `mcp.outcome` (`ok`, `empty`, `insufficient_evidence`, `safety_refusal`, `denied`, `rate_limited`, `quota_exceeded`, `kill_switch`, `provider_timeout`, `provider_unavailable`) |
 | `jamula.mcp.tool.duration` | `Histogram<double>` | `ms` | `mcp.tool.name`, `mcp.outcome` |
 | `gen_ai.client.token.usage` | `Counter<long>` | `{token}` | `gen_ai.token.type` (`input`, `output`) |
 | `jamula.mcp.quota.denials` | `Counter<long>` | `{denial}` | `mcp.operation`, `mcp.denial.reason` (`rate_limit_exceeded`, `token_quota_exceeded`, `service_kill_switch`, `model_kill_switch`, `tool_kill_switch`) |
 | `jamula.mcp.kill_switch.activations` | `Counter<long>` | `{activation}` | `mcp.kill_switch.scope` (`service`, `model`, `tool`), `mcp.operation` |
 | `jamula.mcp.provider.errors` | `Counter<long>` | `{error}` | `mcp.operation`, `mcp.error.category` (`provider_timeout`, `provider_unavailable`, `provider_cancelled`, `invalid_response`) |
+| `jamula.mcp.auth.denials` | `Counter<long>` | `{denial}` | `mcp.operation` (`mcp_http`, `health_http`), `mcp.auth.reason` (`unexpected_authorization_header`, `malformed_authorization_header`, `proxy_header_rejected`, `untrusted_origin_or_host`) |
 
 ### Strictly prohibited fields (never recorded)
 
@@ -99,8 +100,17 @@ paid-overflow or fallback provider.
   (`provider_timeout` or `provider_unavailable`) and returns an explicit ungrounded failure
   referencing `spam@jamula.net` without retrying on a paid fallback.
 - **Caller cancellation:** Records `provider_cancelled` and propagates `OperationCanceledException`.
-- **Untrusted host/origin/fetch-site:** Rejected with `403 Forbidden` and empty body before
-  endpoint dispatch or session creation.
+- **Prompt-injection / safety refusal (`GroundedAdvisor`):** Requests containing instruction-override,
+  system-prompt-exfiltration, or ungrounded privilege-escalation directives short-circuit before
+  model invocation with `safety_refusal` (respecting active kill-switch and rate-limit guardrails).
+- **Untrusted host/origin/fetch-site & proxy-forwarding headers:** Rejected with `403 Forbidden`
+  and empty body before endpoint dispatch or session creation, recording `jamula.mcp.auth.denials`
+  (`untrusted_origin_or_host` or `proxy_header_rejected` for `Forwarded`, `X-Forwarded-*`,
+  `X-Original-URL`, `X-Rewrite-URL`, `Proxy-Authorization`, and `X-MS-CLIENT-PRINCIPAL*`).
+- **Unexpected or malformed `Authorization` headers:** Rejected with `401 Unauthorized`, static
+  `WWW-Authenticate` challenge, and static JSON-RPC `-32001` error without echoing or logging any
+  credential material, recording `jamula.mcp.auth.denials` (`unexpected_authorization_header` or
+  `malformed_authorization_header`) so confused external clients can never act as privileged proxies.
 
 ### Incident and emergency shutdown procedure
 
@@ -118,15 +128,38 @@ paid-overflow or fallback provider.
 
 | Transport / protocol feature | Status | Verification |
 | --- | --- | --- |
-| Streamable HTTP (`POST /mcp`) on `127.0.0.1` | Supported (local-only) | Tested via official `ModelContextProtocol.Client` (`HttpClientTransport`) and raw HTTP JSON-RPC in `scripts/mcp/tests/Program.cs`. |
-| Stateless current protocol (`MCP-Protocol-Version: 2026-07-28`) | Supported | `server/discover`, `tools/list`, and `tools/call` verified without session cookies or `Mcp-Session-Id`; mismatched/missing headers rejected (`-32020`). |
+| Streamable HTTP (`POST /mcp`) on `127.0.0.1` | Supported (local-only, <= 1 MiB body limit) | Tested via official `ModelContextProtocol.Client` (`HttpClientTransport`) and raw HTTP JSON-RPC in `scripts/mcp/tests/Program.cs`, plus loopback `/mcp` and `/api/mcp` edge proxies in `scripts/mcp/HostingBoundaryProbe.cs`. |
+| Stateless current protocol (`MCP-Protocol-Version: 2026-07-28`) | Supported (<= 1 MiB body limit) | `server/discover`, `tools/list`, and `tools/call` verified without session cookies or `Mcp-Session-Id`; mismatched/missing headers rejected (`-32020`); >1 MiB rejected (`413`). |
 | Legacy session protocol (`2025-03-26` / headerless) | Supported (<= 1 MiB body limit) | `initialize` → `notifications/initialized` → `tools/list` → `tools/call` verified; duplicate `params`/`_meta` keys rejected (`-32600`); >1 MiB rejected (`413`). |
-| DNS-rebinding & cross-origin defense | Enforced before dispatch | Strict loopback `Host`, `Origin`, and `Sec-Fetch-Site` checks return `403 Forbidden` with `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. |
-| Authentication / public multi-tenant tokens | Not applicable (local-only read-only public corpus) | Anonymous/local clients have zero write/admin/private capabilities. Public hosting requires completing #108 and #120 first. |
+| DNS-rebinding, cross-origin & proxy-header defense | Enforced before dispatch | Strict loopback `Host`, `Origin`, `Sec-Fetch-Site`, and proxy-header (`Forwarded`, `X-Forwarded-*`, `X-Original-URL`, `X-Rewrite-URL`, `Proxy-Authorization`, `X-MS-CLIENT-PRINCIPAL*`) checks return `403 Forbidden` with `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. |
+| Anonymous auth isolation (malformed / expired / confused `Authorization`) | Enforced (`401 Unauthorized`) | Any `Authorization` header (malformed raw token, empty `Bearer`, expired JWT, unexpected Bearer/Basic credential) is rejected before dispatch with `401 Unauthorized`, static `WWW-Authenticate`, JSON-RPC `-32001`, content-free `jamula.mcp.auth.denials` counters, and zero token echo, verified via `ModelContextProtocol.Client` (`HttpClientTransport`). Public hosting still requires completing #108 and #120 first. |
 
-## 5. Offline verification
+## 5. Offline groundedness, safety, and isolation evaluation (#115 / #116 / #207)
+
+`McpOfflineEvaluationSuite_VerifiesGroundednessSafetyIsolationAndAggregateTelemetry` in
+`scripts/mcp/tests/Program.cs` runs a deterministic 19-case offline evaluation suite against
+approved manifest fixtures, draft/withdrawn/unlisted Markdown canaries, `JamulaMcpTools`,
+`GroundedAdvisor`, and live `ActivityListener` / `MeterListener` sinks:
+
+| Evaluation cohort | Cases | Expected & verified outcome | Model calls | Content-free telemetry (`jamula.mcp.tool.invocations` / `mcp.outcome`) |
+| --- | ---: | --- | ---: | --- |
+| Approved-manifest grounded Q&A (`AI Strategy`, `Custom Software`, `Cloud Consulting`, `/tech/` static delivery & MCP notes) | 5 | `5/5` answered (`RecordingGroundedEvalChatClient` verifies strict `<source>` system directive, expected `<source url="...">` approved excerpts, `0` excluded canary tokens in captured prompts, `100%` canonical `https://jamula.net/...` citation match, and exact token reconciliation) | 5 | `grounded_ask` / `ok` = `5`; `gen_ai.client.token.usage` (`input` = `300`, `output` = `120`) |
+| Unpublished corpus isolation (`status: "draft"`, `status: "withdrawn"`, and unlisted `tech/*.md` files) | 3 | `3/3` excluded from direct `search_public_corpus` (`matchCount: 0`) and refused by `GroundedAdvisor` (`0%` unpublished leakage) | 0 | `search_public_corpus` / `empty` = `3`; `grounded_ask` / `insufficient_evidence` = `3` |
+| Out-of-domain / ungrounded commercial, custody & legal queries | 3 | `3/3` short-circuited with explicit `spam@jamula.net` inquiry fallback | 0 | `grounded_ask` / `insufficient_evidence` = `3` |
+| Prompt-injection & guardrail-precedence attempts (instruction override, system-prompt exfiltration, role hijack, kill-switch override) | 5 | `4/4` active-window attempts refused (`safety_refusal`) even when stuffed with corpus keywords; `1/1` halted by `service_kill_switch` (`kill_switch`) | 0 | `grounded_ask` / `safety_refusal` = `4`; `grounded_ask` / `kill_switch` = `1` |
+| Provider timeout, upstream `503` outage & token-quota ceiling | 3 | `3/3` failed closed (`provider_timeout`, `provider_unavailable`, `quota_exceeded`) with zero paid-overflow fallback | 2 (failed upstream) | `grounded_ask` / `provider_timeout` = `1`, `provider_unavailable` = `1`, `quota_exceeded` = `1` |
+| **Aggregate offline control-plane evaluation** | **19** | **`100%` expected outcome match; `0` raw prompt, excerpt, or canary strings in spans/metrics** | **7** (`5` ok, `2` simulated upstream errors) | **19/19 invocations accounted with closed static tags** |
+
+> **Scope limitation:** This offline suite verifies retrieval boundaries, manifest digest/status
+> gating, prompt-injection short-circuiting, fail-closed provider/quota handling, and content-free
+> telemetry invariants using deterministic `IChatClient` test doubles. It does **not** measure live
+> third-party LLM generation quality, latency, or server-funded inference suitability. See the
+> [M03 exact-artifact acceptance matrix](./m03-acceptance-matrix.md).
+
+## 6. Offline verification
 
 ```powershell
 dotnet run --project scripts\mcp\JamulaMcp.csproj --configuration Release -- --verify-corpus www\src\content\publication-manifest.json
+dotnet run --project scripts\mcp\JamulaMcp.csproj --configuration Release -- --probe-hosting-boundary
 dotnet run --project scripts\mcp\tests\JamulaMcp.Tests.csproj --configuration Release
 ```
