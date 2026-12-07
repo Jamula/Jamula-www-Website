@@ -498,6 +498,17 @@ Check(GroundedCitationVerifier.Verify(
     "NONCE123").Answered,
     "Directly negated Japanese permission ('許可されません') must align with '禁止されます'.");
 
+var crossRoleBorrowDoc = new ConnectorDocument(
+    new ConnectorSourceMetadata("m365-graph", "sp-borrow", "Borrow.md", "v1", "https://contoso.sharepoint.com/Borrow.md", "text/markdown", 120, now),
+    "Admin users review kill-switch updates. Viewer users are allowed kill-switch updates.",
+    "FP-BORROW");
+var crossRoleBorrowMap = new Dictionary<string, ConnectorDocument>(StringComparer.Ordinal) { ["src-1"] = crossRoleBorrowDoc };
+Check(!GroundedCitationVerifier.Verify(
+    "Admin users are allowed kill-switch updates [source:src-1].",
+    crossRoleBorrowMap,
+    "NONCE123").Answered,
+    "Polarity must be supported by the aligned subject/predicate clause rather than borrowed from an unrelated role sentence.");
+
 // 4. End-to-end CitedRagService offline integration tests.
 var memberships = new InMemoryCustomerMembershipStore();
 var acls = new InMemoryResourceAclStore();

@@ -285,7 +285,6 @@ public static class GroundedCitationVerifier
             return true;
         }
 
-        var fullSourceSemantics = AnalyzeClause(string.Join(" ", sanitizedSources));
         var claimClauses = SplitIntoClauses(claimWithoutCitations)
             .Select(AnalyzeClause)
             .Where(clause => clause.AllTokens.Count > 0)
@@ -326,29 +325,15 @@ public static class GroundedCitationVerifier
                     return true;
                 }
 
-                var bestWithAxis = bestClauses
-                    .Where(src => src.AxisPoles[axis].HasPos || src.AxisPoles[axis].HasNeg)
-                    .ToArray();
-
-                if (bestWithAxis.Length > 0)
+                // Every aligned best-matching source clause must explicitly support the asserted pole on this axis.
+                if (claimPos && bestClauses.Any(src => !src.AxisPoles[axis].HasPos || src.AxisPoles[axis].HasNeg))
                 {
-                    if (claimPos && bestWithAxis.Any(src => !src.AxisPoles[axis].HasPos || src.AxisPoles[axis].HasNeg))
-                    {
-                        return true;
-                    }
-
-                    if (claimNeg && bestWithAxis.Any(src => !src.AxisPoles[axis].HasNeg || src.AxisPoles[axis].HasPos))
-                    {
-                        return true;
-                    }
+                    return true;
                 }
-                else
+
+                if (claimNeg && bestClauses.Any(src => !src.AxisPoles[axis].HasNeg || src.AxisPoles[axis].HasPos))
                 {
-                    var (fullPos, fullNeg) = fullSourceSemantics.AxisPoles[axis];
-                    if ((claimPos && !fullPos && fullNeg) || (claimNeg && !fullNeg && fullPos))
-                    {
-                        return true;
-                    }
+                    return true;
                 }
             }
 
