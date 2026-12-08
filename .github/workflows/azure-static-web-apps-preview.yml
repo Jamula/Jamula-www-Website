@@ -107,8 +107,8 @@ jobs:
           ARTIFACT_DIGEST: ${{ steps.gate.outputs.digest }}
         run: |
           set -euo pipefail
-          expected="https://victorious-ocean-0d4abea1e-${PR_NUMBER}.3.azurestaticapps.net"
-          if [[ "${DEPLOYED_URL%/}" != "$expected" ]]; then
+          expected="^https://victorious-ocean-0d4abea1e-${PR_NUMBER}(\.westus2)?\.3\.azurestaticapps\.net$"
+          if [[ ! "${DEPLOYED_URL%/}" =~ $expected ]]; then
             echo "::error::The deployment URL is not the selected PR preview."
             exit 1
           fi

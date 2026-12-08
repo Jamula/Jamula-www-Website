@@ -7,11 +7,12 @@
 
 1. **Pinned action contract:** `.github/workflows/azure-static-web-apps-preview.yml` invokes `Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1`, whose Docker entrypoint executes `/bin/staticsites/StaticSitesClient $INPUT_ACTION`.
 2. **Upload vs. close asymmetry under `workflow_run`:**
-   - For `action: upload`, passing `deployment_environment: <pr-number>` with `production_branch: main` creates an isolated **named preview environment** (`https://victorious-ocean-0d4abea1e-<pr-number>.3.azurestaticapps.net`) without exposing `SWA_NET_DEPLOYMENT_TOKEN` to untrusted PR branches.
+   - For `action: upload`, passing `deployment_environment: <pr-number>` with `production_branch: main` creates an isolated **named preview environment** on `swa-jamula-web-prod` (`westus2`) at `https://victorious-ocean-0d4abea1e-<pr-number>.westus2.3.azurestaticapps.net` (verified against `^https://victorious-ocean-0d4abea1e-${PR_NUMBER}(\.westus2)?\.3\.azurestaticapps\.net$`) without exposing `SWA_NET_DEPLOYMENT_TOKEN` to untrusted PR branches.
    - For `action: close`, Azure Static Web Apps `StaticSitesClient` expects a native `pull_request` workflow event (`GITHUB_EVENT_NAME=pull_request`) against a PR-tracked environment. Under `workflow_run`, even with `deployment_environment: 202` and a synthesized `.preview/event.json` copied to `$GITHUB_EVENT_PATH`, Azure's content server rejected run `46114271793` (2026-11-28) with:
      `BadRequest: Request is missing the pull request id`.
 3. **Free-tier quota exhaustion symptom:** Because failed `close` runs left closed PR named preview environments behind, the Free-tier SWA (`ashy-beach-033c7d01e`, 3 staging-environment maximum) rejected run `46741964177` (2026-12-01, PR `#211`) with:
    `BadRequest: This Static Web App already has the maximum number of staging environments`.
+4. **West US 2 regional preview hostname finding (run `47736222302`):** On `swa-jamula-web-prod` (`victorious-ocean-0d4abea1e` in `rg-jamula-web-prod`, `westus2`, subscription `7faa7eb7-9d9c-4629-bda5-06116254506b`), run `47736222302` (`2026-12-07T02:32:37Z`, PR `#211`, commit `ee58f193e751f8e2aa14566a84cd524a5b1eae47`, artifact `sha256:bef435db4fda135b4a61afe39146859154c0a9747764bc57d52922545ad41fd2`) succeeded in `Deploy selected PR preview` and emitted regional preview URL `https://victorious-ocean-0d4abea1e-211.westus2.3.azurestaticapps.net`, whereas the default production origin omits `.westus2` (`https://victorious-ocean-0d4abea1e.3.azurestaticapps.net`). Both `.github/workflows/azure-static-web-apps-preview.yml` and `.github/scripts/verify-preview.mjs` now strictly allow only numeric PR preview URLs matching `https://victorious-ocean-0d4abea1e-<pr-number>[.westus2].3.azurestaticapps.net` while continuing to reject production origins and foreign regions.
 
 ## Enforced workflow safeguards
 
@@ -61,7 +62,7 @@ az staticwebapp environment list \
 To complete live verification for `#206` after clearing stale staging slots:
 
 - [ ] Clear obsolete closed PR staging environments using the operator cleanup procedure above.
-- [ ] Open a disposable test PR touching `www/` (e.g., harmless comment or test artifact), verify `Azure Static Web Apps` builds `swa-site-<sha>` secretlessly, and verify `Azure Static Web Apps Preview` uploads to `https://victorious-ocean-0d4abea1e-<pr>.3.azurestaticapps.net`.
+- [ ] Open a disposable test PR touching `www/` (e.g., harmless comment or test artifact), verify `Azure Static Web Apps` builds `swa-site-<sha>` secretlessly, and verify `Azure Static Web Apps Preview` uploads to `https://victorious-ocean-0d4abea1e-<pr>.westus2.3.azurestaticapps.net`.
 - [ ] Confirm live preview headers include `X-Robots-Tag: noindex, nofollow`, configured CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `Permissions-Policy` via `verify-preview.mjs`.
 - [ ] Close the disposable PR; confirm the preview workflow emits the `Manual preview cleanup required` summary without calling `action: close` or failing with `BadRequest`.
 - [ ] Delete the disposable preview environment via Option A or B, verify the preview URL disappears, and confirm both production apps (`net` and `com`) remain untouched.
