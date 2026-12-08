@@ -2,6 +2,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import path from "node:path";
 import zlib from "node:zlib";
+import childProcess from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const BASELINE = "0.1.0";
@@ -505,13 +506,89 @@ export function extractSelectionField(selectionJson, field) {
   return value;
 }
 
+const MAX_GH_API_BUFFER_BYTES = 64 * 1024 * 1024;
+
+export function ghApiJson(args, run = childProcess.execFileSync) {
+  return JSON.parse(
+    run("gh", args, {
+      encoding: "utf8",
+      maxBuffer: MAX_GH_API_BUFFER_BYTES,
+      stdio: ["ignore", "pipe", "inherit"],
+    }),
+  );
+}
+
+export function selectReleaseFromGitHub(
+  env = process.env,
+  queryJson = ghApiJson,
+) {
+  const {
+    GITHUB_REPOSITORY: repo,
+    CHANGE_TYPE: classification,
+    DEPLOYMENT_SHA: revision,
+    ROLLBACK_TAG: rollbackTag = "",
+    ROLLBACK_SHA: rollbackSha = "",
+    ROLLBACK_RUN_ID: rollbackRunId = "",
+  } = env;
+  if (!repo || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo))
+    throw new Error("Invalid GITHUB_REPOSITORY");
+  if (rollbackRunId !== "" && !/^[1-9]\d*$/.test(rollbackRunId))
+    throw new Error("Invalid rollback_run_id");
+  const tags = queryJson([
+    "api",
+    "--paginate",
+    "--slurp",
+    `repos/${repo}/tags?per_page=100`,
+  ]).flat();
+  const releases = queryJson([
+    "api",
+    "--paginate",
+    "--slurp",
+    `repos/${repo}/releases?per_page=100`,
+  ]).flat();
+  let rollbackRun = null;
+  let runArtifacts = [];
+  if (rollbackRunId !== "") {
+    rollbackRun = queryJson([
+      "api",
+      `repos/${repo}/actions/runs/${rollbackRunId}`,
+    ]);
+    runArtifacts = queryJson([
+      "api",
+      "--paginate",
+      "--slurp",
+      `repos/${repo}/actions/runs/${rollbackRunId}/artifacts?per_page=100`,
+    ]).flatMap((page) => (Array.isArray(page) ? page : (page.artifacts ?? [])));
+  }
+  return selectRelease(tags, releases, classification, revision, {
+    rollbackTag,
+    rollbackSha,
+    rollbackRunId,
+    rollbackRun,
+    runArtifacts,
+  });
+}
+
 export function runReleaseCli(
   argv,
   append = fs.appendFileSync,
   log = console.log,
+  env = process.env,
+  queryJson = ghApiJson,
 ) {
   const [command, ...args] = argv;
-  if (command === "select") {
+  if (command === "select-live") {
+    const [outputFile] = args;
+    const selected = selectReleaseFromGitHub(env, queryJson);
+    const serialized = JSON.stringify(selected);
+    if (outputFile) {
+      append(
+        outputFile,
+        `version=${selected.version}\nselection=${serialized}\n`,
+      );
+    }
+    log(serialized);
+  } else if (command === "select") {
     const [
       tagsFile,
       releasesFile,

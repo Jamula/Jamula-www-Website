@@ -7,6 +7,8 @@ import childProcess, { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   selectRelease,
+  selectReleaseFromGitHub,
+  ghApiJson,
   metadata,
   verifyMetadata,
   packageReleaseAsset,
@@ -938,6 +940,10 @@ test("release wiring preserves isolation, serialization and publication ordering
   assert.match(workflow, /cancel-in-progress:.*pull_request/);
   assert.match(workflow, /\|\| 'production'/);
   assert.match(prepare, /Non-main or stale release revision[\s\S]*exit 1/);
+  assert.match(
+    prepare,
+    /node \.github\/scripts\/release\.mjs select-live "\$GITHUB_OUTPUT"/,
+  );
   assert.match(workflow, /name: swa-site-\$\{\{ env\.DEPLOYMENT_SHA \}\}/);
   assert.match(attest, /needs: \[prepare, build\]/);
   assert.match(attest, /github\.event_name == 'workflow_dispatch'/);
@@ -952,6 +958,11 @@ test("release wiring preserves isolation, serialization and publication ordering
   assert.doesNotMatch(attest, /secrets\.|environment:/);
   assert.match(publish, /needs: \[prepare, build, deploy, deploy-com\]/);
   assert.match(publish, /contents: write/);
+  assert.match(
+    publish,
+    /name: swa-release-assets-\$\{\{ env\.DEPLOYMENT_SHA \}\}-\$\{\{ github\.run_id \}\}-\$\{\{ needs\.build\.outputs\.release_attempt \}\}/,
+  );
+  assert.match(publish, /node \.github\/scripts\/release\.mjs select-live/);
   assert.match(
     workflow.split("\n  publish:")[0],
     /permissions:\n  contents: read/,
@@ -1130,7 +1141,7 @@ test("publication fails before writing on stale identity, main or history", () =
       const probedUrls = path.join(directory, "probed-urls.txt");
       const shell = `
         node() {
-          if [[ "$1 $2" == ".github/scripts/production-deployment.mjs"*"verify-hosts"* || ( "$1" == ".github/scripts/production-deployment.mjs" && "$2" == "verify-hosts" ) ]]; then
+          if [[ "$1" == ".github/scripts/production-deployment.mjs" && "$2" == "verify-hosts" ]]; then
             command node --input-type=module -e '
               import fs from "node:fs";
               import { verifyLiveHostsMetadata } from "./.github/scripts/production-deployment.mjs";
@@ -1152,6 +1163,36 @@ test("publication fails before writing on stale identity, main or history", () =
                   };
                 },
               });
+            ' -- eval.mjs
+            return $?
+          fi
+          if [[ "$1" == ".github/scripts/release.mjs" && "$2" == "select-live" ]]; then
+            command node --input-type=module -e '
+              import { runReleaseCli } from "./.github/scripts/release.mjs";
+              const hasExisting = Boolean(process.env.TEST_HISTORY || process.env.TEST_EXISTING);
+              runReleaseCli(
+                ["select-live"],
+                undefined,
+                console.log,
+                process.env,
+                (ghArgs) => {
+                  const joined = ghArgs.join(" ");
+                  if (joined.includes("/tags?")) {
+                    return hasExisting
+                      ? [[{ name: "v0.1.0", commit: { sha: process.env.TEST_MAIN_HISTORY } }]]
+                      : [[]];
+                  }
+                  if (joined.includes("/releases?")) {
+                    return hasExisting
+                      ? [[{ tag_name: "v0.1.0", draft: false, prerelease: false, assets: JSON.parse(process.env.TEST_EXISTING_ASSETS) }]]
+                      : [[]];
+                  }
+                  if (joined.includes("/artifacts?")) {
+                    return JSON.parse(process.env.TEST_RUN_ARTIFACTS);
+                  }
+                  return JSON.parse(process.env.TEST_ROLLBACK_RUN);
+                },
+              );
             ' -- eval.mjs
             return $?
           fi
@@ -2502,6 +2543,94 @@ test("packageReleaseAsset creates byte-identical PreviewArtifactValidator-compat
     writtenOutput,
     /deployed_sha=b{40}\ndeployed_run=47732869212\nattempt=1\n/,
   );
+
+  // Shared select-live helper and ghApiJson adapter (including > 1 MiB paginated responses)
+  const largePayload = ghApiJson(
+    ["api", "repos/Jamula/Jamula-www-Website/releases?per_page=100"],
+    (cmd, ghArgs, options) => {
+      assert.equal(cmd, "gh");
+      assert.equal(ghArgs[0], "api");
+      assert.equal(options.maxBuffer, 64 * 1024 * 1024);
+      return childProcess.execFileSync(
+        process.execPath,
+        [
+          "-e",
+          'process.stdout.write(JSON.stringify([{ tag_name: "v0.1.0", notes: "x".repeat(1500000) }]))',
+        ],
+        options,
+      );
+    },
+  );
+  assert.equal(largePayload[0].tag_name, "v0.1.0");
+  assert.equal(largePayload[0].notes.length, 1500000);
+  assert.throws(
+    () => selectReleaseFromGitHub({ GITHUB_REPOSITORY: "invalid" }),
+    /Invalid GITHUB_REPOSITORY/,
+  );
+  assert.throws(
+    () =>
+      selectReleaseFromGitHub({
+        GITHUB_REPOSITORY: "Jamula/Jamula-www-Website",
+        CHANGE_TYPE: "rollback",
+        DEPLOYMENT_SHA: sha,
+        ROLLBACK_TAG: "v0.1.0",
+        ROLLBACK_RUN_ID: "0",
+      }),
+    /Invalid rollback_run_id/,
+  );
+
+  const liveOutput = path.join(directory, "live-output.txt");
+  const liveLogs = [];
+  const mockQuery = (ghArgs) => {
+    const endpoint = ghArgs.at(-1);
+    if (endpoint.includes("/tags?")) return [[tag("0.1.0", oldSha)]];
+    if (endpoint.includes("/releases?"))
+      return [[{ ...release("0.1.0"), assets: [] }]];
+    if (endpoint.includes("/artifacts?"))
+      return [
+        { artifacts: [sampleRunArtifact] },
+        [sampleRunArtifact].slice(0, 0),
+        {},
+      ];
+    return {
+      id: 47732869212,
+      event: "workflow_dispatch",
+      head_branch: "main",
+      conclusion: "success",
+      head_sha: oldSha,
+    };
+  };
+  runReleaseCli(
+    ["select-live", liveOutput],
+    fs.appendFileSync,
+    (line) => liveLogs.push(line),
+    {
+      GITHUB_REPOSITORY: "Jamula/Jamula-www-Website",
+      CHANGE_TYPE: "material",
+      DEPLOYMENT_SHA: sha,
+    },
+    mockQuery,
+  );
+  assert.equal(JSON.parse(liveLogs[0]).version, "0.1.1");
+  assert.match(
+    fs.readFileSync(liveOutput, "utf8"),
+    /^version=0\.1\.1\nselection=/,
+  );
+
+  runReleaseCli(
+    ["select-live"],
+    fs.appendFileSync,
+    (line) => liveLogs.push(line),
+    {
+      GITHUB_REPOSITORY: "Jamula/Jamula-www-Website",
+      CHANGE_TYPE: "rollback",
+      DEPLOYMENT_SHA: sha,
+      ROLLBACK_TAG: "v0.1.0",
+      ROLLBACK_RUN_ID: "47732869212",
+    },
+    mockQuery,
+  );
+  assert.equal(JSON.parse(liveLogs[1]).source, "actions-artifact");
 });
 
 test("dual-site rollback verification and planDualSiteRecovery exact-artifact rollback mode", async (t) => {
@@ -2548,8 +2677,9 @@ test("dual-site rollback verification and planDualSiteRecovery exact-artifact ro
       },
       fs.appendFileSync,
     );
-    assert.equal(calls[0].body.ref, sha);
+    assert.equal(calls[0].body.ref, oldSha);
     assert.equal(calls[0].body.payload.deployed_sha, oldSha);
+    assert.equal(calls[0].body.payload.workflow_sha, sha);
     assert.equal(calls[0].body.payload.change_type, "rollback");
 
     await verifyProductionSite(env, {
