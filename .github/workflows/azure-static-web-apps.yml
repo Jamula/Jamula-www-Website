@@ -108,33 +108,7 @@ jobs:
           ROLLBACK_TAG: ${{ inputs.rollback_tag }}
           ROLLBACK_SHA: ${{ inputs.rollback_sha }}
           ROLLBACK_RUN_ID: ${{ inputs.rollback_run_id }}
-        run: |
-          set -euo pipefail
-          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/tags?per_page=100" > release-tags.json
-          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > release-history.json
-          run_file=""
-          artifacts_file=""
-          if [[ -n "$ROLLBACK_RUN_ID" ]]; then
-            if [[ ! "$ROLLBACK_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
-              echo "::error::Invalid rollback_run_id."
-              exit 1
-            fi
-            run_file="rollback-run.json"
-            artifacts_file="rollback-artifacts.json"
-            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ROLLBACK_RUN_ID}" > "$run_file"
-            gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${ROLLBACK_RUN_ID}/artifacts?per_page=100" > "$artifacts_file"
-          fi
-          node .github/scripts/release.mjs select \
-            release-tags.json \
-            release-history.json \
-            "$CHANGE_TYPE" \
-            "$DEPLOYMENT_SHA" \
-            "$GITHUB_OUTPUT" \
-            "$ROLLBACK_TAG" \
-            "$ROLLBACK_SHA" \
-            "$ROLLBACK_RUN_ID" \
-            "$run_file" \
-            "$artifacts_file"
+        run: node .github/scripts/release.mjs select-live "$GITHUB_OUTPUT"
 
   build:
     name: Build verified artifact
@@ -533,7 +507,7 @@ jobs:
         if: inputs.change_type == 'material'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: swa-release-assets-${{ env.DEPLOYMENT_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: swa-release-assets-${{ env.DEPLOYMENT_SHA }}-${{ github.run_id }}-${{ needs.build.outputs.release_attempt }}
           path: release-assets
       - name: Recheck main and release history, then publish
         shell: bash
@@ -566,21 +540,7 @@ jobs:
           fi
           latest_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
           [[ "$latest_main" == "$DEPLOYMENT_SHA" ]] || { echo "::error::main advanced; release not published."; exit 1; }
-          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/tags?per_page=100" > release-tags.json
-          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > release-history.json
-          run_file=""
-          artifacts_file=""
-          if [[ -n "${ROLLBACK_RUN_ID:-}" ]]; then
-            if [[ ! "$ROLLBACK_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
-              echo "::error::Invalid rollback_run_id."
-              exit 1
-            fi
-            run_file="rollback-run.json"
-            artifacts_file="rollback-artifacts.json"
-            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ROLLBACK_RUN_ID}" > "$run_file"
-            gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${ROLLBACK_RUN_ID}/artifacts?per_page=100" > "$artifacts_file"
-          fi
-          selection="$(node .github/scripts/release.mjs select release-tags.json release-history.json "$CHANGE_TYPE" "$DEPLOYMENT_SHA" "" "${ROLLBACK_TAG:-}" "${ROLLBACK_SHA:-}" "${ROLLBACK_RUN_ID:-}" "$run_file" "$artifacts_file")"
+          selection="$(node .github/scripts/release.mjs select-live)"
           [[ "$selection" == "$RELEASE_SELECTION" ]] || { echo "::error::Release history changed; publication aborted."; exit 1; }
           if [[ "$CHANGE_TYPE" == "material" ]]; then
             gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/v$RELEASE_VERSION" -f "sha=$DEPLOYMENT_SHA"

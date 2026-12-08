@@ -62,23 +62,27 @@ export function execute(
       !["net", "com"].includes(app)
     )
       throw new Error("Invalid production deployment identity");
+    const payload = {
+      release_tag: `v${version}`,
+      release_url: `${server}/${repo}/releases/tag/v${version}`,
+      deployed_sha: deployedSha,
+      run_id: run,
+      build_attempt: attempt,
+      change_type: classification,
+    };
+    if (deployedSha !== sha) {
+      payload.workflow_sha = sha;
+    }
     const id = request(
       base,
       {
-        ref: sha,
+        ref: deployedSha,
         auto_merge: false,
         required_contexts: [],
         environment: `production-${app}`,
         production_environment: true,
         description: `Jamula ${app} deployment for v${version}`,
-        payload: {
-          release_tag: `v${version}`,
-          release_url: `${server}/${repo}/releases/tag/v${version}`,
-          deployed_sha: deployedSha,
-          run_id: run,
-          build_attempt: attempt,
-          change_type: classification,
-        },
+        payload,
       },
       ".id",
     );
