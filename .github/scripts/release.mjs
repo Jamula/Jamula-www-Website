@@ -506,10 +506,13 @@ export function extractSelectionField(selectionJson, field) {
   return value;
 }
 
+const MAX_GH_API_BUFFER_BYTES = 64 * 1024 * 1024;
+
 export function ghApiJson(args, run = childProcess.execFileSync) {
   return JSON.parse(
     run("gh", args, {
       encoding: "utf8",
+      maxBuffer: MAX_GH_API_BUFFER_BYTES,
       stdio: ["ignore", "pipe", "inherit"],
     }),
   );

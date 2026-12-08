@@ -2544,18 +2544,25 @@ test("packageReleaseAsset creates byte-identical PreviewArtifactValidator-compat
     /deployed_sha=b{40}\ndeployed_run=47732869212\nattempt=1\n/,
   );
 
-  // Shared select-live helper and ghApiJson adapter
-  assert.deepEqual(
-    ghApiJson(
-      ["api", "repos/Jamula/Jamula-www-Website/tags"],
-      (cmd, ghArgs) => {
-        assert.equal(cmd, "gh");
-        assert.equal(ghArgs[0], "api");
-        return '[{"name":"v0.1.0"}]';
-      },
-    ),
-    [{ name: "v0.1.0" }],
+  // Shared select-live helper and ghApiJson adapter (including > 1 MiB paginated responses)
+  const largePayload = ghApiJson(
+    ["api", "repos/Jamula/Jamula-www-Website/releases?per_page=100"],
+    (cmd, ghArgs, options) => {
+      assert.equal(cmd, "gh");
+      assert.equal(ghArgs[0], "api");
+      assert.equal(options.maxBuffer, 64 * 1024 * 1024);
+      return childProcess.execFileSync(
+        process.execPath,
+        [
+          "-e",
+          'process.stdout.write(JSON.stringify([{ tag_name: "v0.1.0", notes: "x".repeat(1500000) }]))',
+        ],
+        options,
+      );
+    },
   );
+  assert.equal(largePayload[0].tag_name, "v0.1.0");
+  assert.equal(largePayload[0].notes.length, 1500000);
   assert.throws(
     () => selectReleaseFromGitHub({ GITHUB_REPOSITORY: "invalid" }),
     /Invalid GITHUB_REPOSITORY/,
