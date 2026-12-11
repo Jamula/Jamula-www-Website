@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -2544,17 +2545,116 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
             Directory.Delete(tamperedDir, recursive: true);
         }
 
-        // Simulated loopback self-check failure -> fail closed
-        var failedProbeReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
-            frozenManifestPath,
-            selfCheckOverride: (_, _) => throw new InvalidOperationException("synthetic loopback boundary failure"));
-        Check(!failedProbeReceipt.AllChecksPassed &&
-              !failedProbeReceipt.LocalLoopbackAccepted &&
-              !failedProbeReceipt.PublicHostingAuthorized &&
-              failedProbeReceipt.FailureCode == "boundary_check_failed" &&
-              failedProbeReceipt.DiagnosticDetail is not null &&
-              failedProbeReceipt.DiagnosticDetail.Contains("synthetic loopback boundary failure", StringComparison.Ordinal),
-            "failed loopback self-check must fail closed with boundary_check_failed");
+        // UTF-8 BOM prepended to an approved Markdown note -> fail closed (PublicCorpus strips BOM, strict UTF-8 retains it)
+        var bomNoteDir = CreateFrozenM03Fixture();
+        try
+        {
+            var bomNotePath = Path.Combine(bomNoteDir, "tech", "evidence-gated-static-delivery.md");
+            var originalNoteBytes = File.ReadAllBytes(bomNotePath);
+            byte[] utf8BomPrefixed = [0xEF, 0xBB, 0xBF, .. originalNoteBytes];
+            File.WriteAllBytes(bomNotePath, utf8BomPrefixed);
+            var bomNoteReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+                Path.Combine(bomNoteDir, "publication-manifest.json"));
+            Check(!bomNoteReceipt.AllChecksPassed &&
+                  !bomNoteReceipt.LocalLoopbackAccepted &&
+                  !bomNoteReceipt.PublicHostingAuthorized &&
+                  bomNoteReceipt.FailureCode == "manifest_validation_failed" &&
+                  bomNoteReceipt.DiagnosticDetail!.Contains("strict UTF-8 SHA-256", StringComparison.Ordinal),
+                "UTF-8 BOM-prefixed approved note must fail closed against strict UTF-8 digest verification");
+        }
+        finally
+        {
+            Directory.Delete(bomNoteDir, recursive: true);
+        }
+
+        // Missing relative manifest path from a nested directory must NOT silently fall back to ../../
+        var savedCwd = Directory.GetCurrentDirectory();
+        try
+        {
+            Directory.SetCurrentDirectory(Path.Combine(repoRoot, "scripts", "mcp"));
+            using var nestedOut = new StringWriter();
+            var nestedExit = await McpHost.RunMainAsync(
+                ["--verify-acceptance-gate", "www/src/content/publication-manifest.json"],
+                output: nestedOut);
+            using var nestedDoc = JsonDocument.Parse(nestedOut.ToString());
+            Check(nestedExit == 1 &&
+                  nestedDoc.RootElement.GetProperty("failureCode").GetString() == "manifest_or_entry_not_found",
+                "CLI --verify-acceptance-gate must resolve relative paths strictly against cwd without ../.. fallback");
+        }
+        finally
+        {
+            Directory.SetCurrentDirectory(savedCwd);
+        }
+
+        // Denied read access on manifest file -> fail closed with manifest_access_denied
+        var deniedDir = CreateFrozenM03Fixture();
+        var deniedManifestPath = Path.Combine(deniedDir, "publication-manifest.json");
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                using var denyProc = Process.Start(new ProcessStartInfo("icacls")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    ArgumentList = { deniedManifestPath, "/deny", "*S-1-1-0:(R)" }
+                })!;
+                await denyProc.WaitForExitAsync();
+                Check(denyProc.ExitCode == 0, "icacls deny setup must succeed");
+            }
+            else
+            {
+                File.SetUnixFileMode(deniedManifestPath, UnixFileMode.None);
+            }
+
+            var deniedReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(deniedManifestPath);
+            Check(!deniedReceipt.AllChecksPassed &&
+                  !deniedReceipt.LocalLoopbackAccepted &&
+                  !deniedReceipt.PublicHostingAuthorized &&
+                  deniedReceipt.FailureCode == "manifest_access_denied" &&
+                  !string.IsNullOrWhiteSpace(deniedReceipt.DiagnosticDetail),
+                "unreadable manifest due to denied permissions must fail closed with manifest_access_denied");
+        }
+        finally
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                using var restoreProc = Process.Start(new ProcessStartInfo("icacls")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    ArgumentList = { deniedManifestPath, "/remove:d", "*S-1-1-0" }
+                })!;
+                await restoreProc.WaitForExitAsync();
+            }
+            else
+            {
+                File.SetUnixFileMode(deniedManifestPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            Directory.Delete(deniedDir, recursive: true);
+        }
+
+        // Simulated loopback self-check failures across InvalidOperationException, HttpRequestException, McpException, and IOException -> boundary_check_failed
+        foreach (var probeEx in new Exception[]
+        {
+            new InvalidOperationException("synthetic loopback boundary failure"),
+            new HttpRequestException("synthetic loopback HTTP failure"),
+            new McpException("synthetic MCP client failure"),
+            new IOException("synthetic loopback socket IO failure")
+        })
+        {
+            var failedProbeReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+                frozenManifestPath,
+                selfCheckOverride: (_, _) => Task.FromException(probeEx));
+            Check(!failedProbeReceipt.AllChecksPassed &&
+                  !failedProbeReceipt.LocalLoopbackAccepted &&
+                  !failedProbeReceipt.PublicHostingAuthorized &&
+                  failedProbeReceipt.FailureCode == "boundary_check_failed" &&
+                  failedProbeReceipt.DiagnosticDetail is not null &&
+                  failedProbeReceipt.DiagnosticDetail.Contains(probeEx.Message, StringComparison.Ordinal),
+                $"failed loopback self-check ({probeEx.GetType().Name}) must fail closed with boundary_check_failed");
+        }
 
         // Internal HttpClient timeout (TaskCanceledException without caller cancellation) -> fail-closed receipt
         var timeoutProbeReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(

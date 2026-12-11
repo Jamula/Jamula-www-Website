@@ -12,6 +12,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -196,7 +197,16 @@ public static class HostingBoundaryProbe
                     var fileName = $"{publishedNote.Id}.md";
                     var destNotePath = Path.Join(snapshotTechDir, fileName);
                     File.Copy(Path.Join(sourceTechDir, fileName), destNotePath);
-                    _ = StrictUtf8NoBom.GetString(await File.ReadAllBytesAsync(destNotePath, cancellationToken));
+                    var strictNoteRaw = StrictUtf8NoBom.GetString(
+                        await File.ReadAllBytesAsync(destNotePath, cancellationToken));
+                    if (!string.Equals(
+                            PublicCorpus.ComputeNormalizedSha256(strictNoteRaw),
+                            publishedNote.Sha256,
+                            StringComparison.Ordinal))
+                    {
+                        throw new InvalidDataException(
+                            $"Published entry '{publishedNote.Id}' failed strict UTF-8 SHA-256 verification.");
+                    }
                 }
 
                 var manifestBytes = await File.ReadAllBytesAsync(snapshotManifestPath, cancellationToken);
@@ -226,7 +236,30 @@ public static class HostingBoundaryProbe
                 }
 
                 var checkRunner = selfCheckOverride ?? RunAcceptanceSelfChecksAsync;
-                await checkRunner(snapshotManifestPath, cancellationToken);
+                try
+                {
+                    await checkRunner(snapshotManifestPath, cancellationToken);
+                }
+                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    return CreateFailedReceipt(serverVersion, serverAssemblySha256, "boundary_check_timeout", ex.Message);
+                }
+                catch (HttpRequestException ex)
+                {
+                    return CreateFailedReceipt(serverVersion, serverAssemblySha256, "boundary_check_failed", ex.Message);
+                }
+                catch (McpException ex)
+                {
+                    return CreateFailedReceipt(serverVersion, serverAssemblySha256, "boundary_check_failed", ex.Message);
+                }
+                catch (IOException ex)
+                {
+                    return CreateFailedReceipt(serverVersion, serverAssemblySha256, "boundary_check_failed", ex.Message);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return CreateFailedReceipt(serverVersion, serverAssemblySha256, "boundary_check_failed", ex.Message);
+                }
 
                 return new AcceptanceGateReceipt(
                     ServerVersion: serverVersion,
@@ -244,10 +277,6 @@ public static class HostingBoundaryProbe
                 Directory.Delete(snapshotDir, recursive: true);
             }
         }
-        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            return CreateFailedReceipt(serverVersion, serverAssemblySha256, "boundary_check_timeout", ex.Message);
-        }
         catch (DecoderFallbackException ex)
         {
             return CreateFailedReceipt(serverVersion, serverAssemblySha256, "manifest_invalid_utf8", ex.Message);
@@ -256,13 +285,13 @@ public static class HostingBoundaryProbe
         {
             return CreateFailedReceipt(serverVersion, serverAssemblySha256, "manifest_validation_failed", ex.Message);
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            return CreateFailedReceipt(serverVersion, serverAssemblySha256, "manifest_access_denied", ex.Message);
+        }
         catch (IOException ex)
         {
             return CreateFailedReceipt(serverVersion, serverAssemblySha256, "manifest_or_entry_not_found", ex.Message);
-        }
-        catch (InvalidOperationException ex)
-        {
-            return CreateFailedReceipt(serverVersion, serverAssemblySha256, "boundary_check_failed", ex.Message);
         }
     }
 

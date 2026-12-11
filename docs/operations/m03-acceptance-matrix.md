@@ -109,15 +109,15 @@ At PR [#223](https://github.com/Jamula/Jamula-www-Website/pull/223) merge (`fcb3
 | `accelerator-rag` | `1,095 / 1,125` | `97.33%` | `566 / 606` | `93.40%` | `PASS` |
 | `accelerator-api` | `436 / 439` | `99.32%` | `148 / 152` | `97.37%` | `PASS` |
 | `accelerator-apphost` | `36 / 37` | `97.30%` | `12 / 12` | `100.00%` | `PASS` |
-| **`mcp-server`** *(7 measured `.cs` sources including `HostingBoundaryProbe.cs` & `--verify-acceptance-gate`)* | **`2,164 / 2,167`** | **`99.86%`** | **`703 / 738`** | **`95.26%`** | **`PASS`** |
-| **Aggregate (summed counts across all 14 components)** | **`10,890 / 10,985`** | **`99.14%`** | **`4,641 / 4,829`** | **`96.11%`** | **`PASS`** |
+| **`mcp-server`** *(7 measured `.cs` sources including `HostingBoundaryProbe.cs` & `--verify-acceptance-gate`)* | **`2,181 / 2,184`** | **`99.86%`** | **`705 / 740`** | **`95.27%`** | **`PASS`** |
+| **Aggregate (summed counts across all 14 components)** | **`10,907 / 11,002`** | **`99.14%`** | **`4,643 / 4,831`** | **`96.11%`** | **`PASS`** |
 
 #### `mcp-server` per-file Cobertura breakdown
 
 | Source file | Lines covered / valid | Line % | Branches covered / valid | Branch % |
 | --- | ---: | ---: | ---: | ---: |
 | `scripts/mcp/GroundedAdvisor.cs` | `134 / 134` | `100.00%` | `43 / 46` | `93.48%` |
-| `scripts/mcp/HostingBoundaryProbe.cs` | `908 / 908` | `100.00%` | `115 / 116` | `99.14%` |
+| `scripts/mcp/HostingBoundaryProbe.cs` | `925 / 925` | `100.00%` | `117 / 118` | `99.15%` |
 | `scripts/mcp/JamulaMcpTools.cs` | `60 / 60` | `100.00%` | `11 / 12` | `91.67%` |
 | `scripts/mcp/McpGuardrails.cs` | `217 / 217` | `100.00%` | `87 / 102` | `85.29%` |
 | `scripts/mcp/McpTelemetry.cs` | `108 / 108` | `100.00%` | `31 / 34` | `91.18%` |

@@ -51,7 +51,7 @@ public static class McpHost
 
         if (args.Length == 2 && args[0] == "--verify-acceptance-gate" && !string.IsNullOrWhiteSpace(args[1]))
         {
-            var manifestTarget = ResolveCorpusArgumentPath(args[1]);
+            var manifestTarget = Path.GetFullPath(args[1]);
             var receipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
                 manifestTarget,
                 cancellationToken: cancellationToken);
