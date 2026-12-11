@@ -1,0 +1,117 @@
+# Post-`v0.1.0` SEO, Canonical Discovery, and Google Search Console Baseline
+
+**Status:** Post-`v0.1.0` technical SEO, authoritative DNS, 4-origin canonical/sitemap parity, and built-site performance baseline for [#94](https://github.com/Jamula/Jamula-www-Website/issues/94) (`M01.03 P1`), cross-referencing [#183](https://github.com/Jamula/Jamula-www-Website/issues/183) (`M01.01`), [#217](https://github.com/Jamula/Jamula-www-Website/pull/217) (`Jamula-Website` subscription cutover), [#180](https://github.com/Jamula/Jamula-www-Website/issues/180) (`M01.99`), [#209](https://github.com/Jamula/Jamula-www-Website/issues/209) (`M01.08`), [#95](https://github.com/Jamula/Jamula-www-Website/issues/95) (`M01.02`), and [#109](https://github.com/Jamula/Jamula-www-Website/issues/109) (`M02.03`).
+**Verified live production release:** [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0) (`e753976bed605d3a59a1d971a57ff6f678e43a37`, GitHub Actions run `47732869212`, attempt `1`), verified `2026-12-07 UTC` and re-verified `2026-12-10` (`2026-12-11 UTC`).
+**Evidence and secret-hygiene boundary:** Public HTTP, XML, and authoritative DNS checks verify technical crawlability, canonical signaling, and domain-verification record continuity only; they do **not** establish Google Search Console account ingestion, live indexing coverage, search clicks/impressions/CTR/position, or Chrome UX Report (CrUX) field Core Web Vitals. Raw `google-site-verification` token strings are intentionally omitted from tracked repository documentation, and zero/low-impression Search Console snapshots are classified as `insufficient-evidence` rather than failure or a ranking claim.
+
+---
+
+## 1. Authoritative DNS and Search Console Ownership Baseline
+
+### 1.1 Authoritative DNS verification (`ns1.bdm.microsoftonline.com` / `13.107.236.208`)
+
+Read-only DNS `TXT` queries against the authoritative Microsoft 365 nameserver `ns1.bdm.microsoftonline.com` (`13.107.236.208`) on `2026-12-07 UTC` ([#94 comment `7471192114`](https://github.com/Jamula/Jamula-www-Website/issues/94#issuecomment-7471192114)) and `2026-12-10` (`2026-12-11 UTC`) confirm that Google Search Console domain-ownership records remained intact across the `7faa7eb7-9d9c-4629-bda5-06116254506b` (`rg-jamula-web-prod`) Azure Static Web Apps cutover ([#217](https://github.com/Jamula/Jamula-www-Website/pull/217)):
+
+| Domain       | Authoritative nameserver                         | Verified `google-site-verification` TXT count | Role in Jamula search architecture                                                       | Verification status                                |
+| ------------ | ------------------------------------------------ | --------------------------------------------: | ---------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `jamula.net` | `ns1.bdm.microsoftonline.com` (`13.107.236.208`) |   `2` (`google-site-verification=<redacted>`) | Canonical public indexing domain (`sc-domain:jamula.net`)                                | **Verified** (`2026-12-07 UTC` & `2026-12-11 UTC`) |
+| `jamula.com` | `ns1.bdm.microsoftonline.com` (`13.107.236.208`) |   `1` (`google-site-verification=<redacted>`) | Secondary direct-served domain (`sc-domain:jamula.com`, host/canonical diagnostics only) | **Verified** (`2026-12-07 UTC` & `2026-12-11 UTC`) |
+
+### 1.2 Owner-confirmed Search Console property and sitemap history
+
+- **Domain property ownership (`2026-11-02`):** Cyrus confirmed verified Google Search Console domain ownership for both `jamula.net` (`sc-domain:jamula.net`) and `jamula.com` (`sc-domain:jamula.com`) ([#94 comment `6570900837`](https://github.com/Jamula/Jamula-www-Website/issues/94#issuecomment-6570900837)). Per `#94` and [`accessibility-seo-performance.md`](../experience/accessibility-seo-performance.md) §5.1, `sc-domain:jamula.net` is the canonical Search Console baseline property; `sc-domain:jamula.com` is inspected only for cross-domain canonicalization diagnostics.
+- **Canonical sitemap submission (`2026-11-02`):** Cyrus previously confirmed `Success` for `https://jamula.net/sitemap-index.xml` in the verified `jamula.net` Sitemaps report prior to the `/tech/` collection launch ([#94 comment `6570987778`](https://github.com/Jamula/Jamula-www-Website/issues/94#issuecomment-6570987778)). Following the `v0.1.0` (`e753976`) deployment expanding `sitemap-0.xml` from `2` to `4` canonical URLs, post-release Search Console Indexing/Pages and Search Performance exports remain the final owner-only step (§4).
+- **Official vendor documentation baseline:**
+  - Google Search Central / Search Console Help, _Verify your site ownership_, <https://support.google.com/webmasters/answer/9008080?hl=en> (publisher: Google, verified `2026-11-01` and re-checked `2026-12-10`): DNS `TXT` verification covers domain properties (`sc-domain:`) across `http`/`https` and apex/`www` subdomains as long as the verification token remains published in authoritative DNS.
+  - Google Search Central / Search Console Help, _Manage your sitemaps using the Sitemaps report_, <https://support.google.com/webmasters/answer/7451001?hl=en> (publisher: Google, verified `2026-11-01` and re-checked `2026-12-10`): Sitemap `Success` confirms fetch/parsing of the sitemap index, not guaranteed indexing or ranking of listed URLs.
+  - Google Search Central, _Page Indexing report_, <https://support.google.com/webmasters/answer/7440203?hl=en> (publisher: Google, verified `2026-12-10`): Distinguishes benign discovery/crawl queue states (`Discovered - currently not indexed`, `Crawled - currently not indexed`) and expected alternate-host canonicalization (`Alternate page with proper canonical tag`) from actionable crawl, `robots.txt`, `noindex`, `404`/`5xx`, or canonical-conflict defects.
+
+---
+
+## 2. Live 4-Origin Canonical, Redirect, Robots, and Sitemap Parity (`v0.1.0`)
+
+Live read-only HTTP/HTTPS verification on `2026-12-10` (`2026-12-11 UTC`) across all four approved production hostnames ([`two-free-static-apps.md`](../architecture/two-free-static-apps.md)) confirmed identical release provenance (`{"version":"0.1.0","revision":"e753976bed605d3a59a1d971a57ff6f678e43a37","run":"47732869212","attempt":"1"}` at `/release.json`) and zero canonical, redirect, or crawl-directive drift:
+
+| Hostname         | Same-host HTTP upgrade (`http://<host>/privacy/?probe=1`) | Indexable routes (`/`, `/privacy/`, `/tech/`, `/tech/evidence-gated-static-delivery/`) | Unmatched route probe (`/__nonexistent_seo_probe__`)                                            | `/robots.txt`                                                                            | `/sitemap-index.xml` -> `/sitemap-0.xml`                                                     |
+| ---------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `jamula.net`     | `301` -> `https://jamula.net/privacy/?probe=1`            | HTTP `200`; `<link rel="canonical" href="https://jamula.net/...">`                     | HTTP `404` (`Page not found — Jamula`, `<link rel="canonical" href="https://jamula.net/404/">`) | HTTP `200`; `User-agent: *`, `Allow: /`, `Sitemap: https://jamula.net/sitemap-index.xml` | HTTP `200` (`text/xml` / `application/xml`); `4` canonical `https://jamula.net` `<loc>` URLs |
+| `www.jamula.net` | `301` -> `https://www.jamula.net/privacy/?probe=1`        | HTTP `200`; `<link rel="canonical" href="https://jamula.net/...">`                     | HTTP `404` (`Page not found — Jamula`, `<link rel="canonical" href="https://jamula.net/404/">`) | HTTP `200`; `User-agent: *`, `Allow: /`, `Sitemap: https://jamula.net/sitemap-index.xml` | HTTP `200`; references `https://jamula.net/sitemap-0.xml`                                    |
+| `jamula.com`     | `301` -> `https://jamula.com/privacy/?probe=1`            | HTTP `200`; `<link rel="canonical" href="https://jamula.net/...">`                     | HTTP `404` (`Page not found — Jamula`, `<link rel="canonical" href="https://jamula.net/404/">`) | HTTP `200`; `User-agent: *`, `Allow: /`, `Sitemap: https://jamula.net/sitemap-index.xml` | HTTP `200`; references `https://jamula.net/sitemap-0.xml`                                    |
+| `www.jamula.com` | `301` -> `https://www.jamula.com/privacy/?probe=1`        | HTTP `200`; `<link rel="canonical" href="https://jamula.net/...">`                     | HTTP `404` (`Page not found — Jamula`, `<link rel="canonical" href="https://jamula.net/404/">`) | HTTP `200`; `User-agent: *`, `Allow: /`, `Sitemap: https://jamula.net/sitemap-index.xml` | HTTP `200`; references `https://jamula.net/sitemap-0.xml`                                    |
+
+Canonical `<loc>` inventory served by `https://jamula.net/sitemap-0.xml` (`547 B`, referenced by `https://jamula.net/sitemap-index.xml` `181 B`):
+
+1. `https://jamula.net/`
+2. `https://jamula.net/privacy/`
+3. `https://jamula.net/tech/`
+4. `https://jamula.net/tech/evidence-gated-static-delivery/`
+
+---
+
+## 3. Built-Site SEO Asset Inventory, Lab CWV Baseline, and Field Data Status
+
+### 3.1 Offline built-site SEO & asset byte audit (`auditBuiltSeoBaseline`)
+
+Running `node www/scripts/measure-local-performance.mjs --audit-seo-dist www/dist` (`PUBLIC_RELEASE_VERSION=0.1.0`, implemented in [`www/scripts/measure-local-performance.mjs`](../../www/scripts/measure-local-performance.mjs) and tested in [`www/tests/measure-local-performance.test.mjs`](../../www/tests/measure-local-performance.test.mjs)) verifies `robots.txt` (`74 B`), `sitemap-index.xml` (`181 B`), `sitemap-0.xml` (`547 B`), homepage `Organization` JSON-LD (`@id: "https://jamula.net/#organization"`, `url: "https://jamula.net/"`, `logo: "https://jamula.net/apple-touch-icon.png"`), `404.html` sitemap exclusion, and static asset transfer budgets ([`accessibility-seo-performance.md`](../experience/accessibility-seo-performance.md) §6.2):
+
+| Built route (`www/dist`)                                                                   | Canonical `<link rel="canonical">`                        | In `sitemap-0.xml` | `Organization` JSON-LD |  HTML bytes (`<=75 KiB`) |  CSS bytes (`<=100 KiB`) | First-party JS bytes (`<=225 KiB`) | Initial image/font bytes (`<=450 KiB` / `<=120 KiB`) | Pre-consent 3P JS (`<=75 KiB`) | Initial static resource sum (`<=900 KiB`) |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------- | ------------------ | ---------------------- | -----------------------: | -----------------------: | ---------------------------------: | ---------------------------------------------------: | -----------------------------: | ----------------------------------------: |
+| `/` (`index.html`)                                                                         | `https://jamula.net/`                                     | Yes                | Yes (`valid`)          | `15,021 B` (`14.67 KiB`) | `15,709 B` (`15.34 KiB`) |             `9,185 B` (`8.97 KiB`) |                       `1,131 B` (`1.10 KiB`) / `0 B` |                          `0 B` |                  `41,046 B` (`40.08 KiB`) |
+| `/privacy/` (`privacy/index.html`)                                                         | `https://jamula.net/privacy/`                             | Yes                | No                     |   `8,907 B` (`8.70 KiB`) |   `7,555 B` (`7.38 KiB`) |             `9,185 B` (`8.97 KiB`) |                       `1,131 B` (`1.10 KiB`) / `0 B` |                          `0 B` |                  `26,778 B` (`26.15 KiB`) |
+| `/tech/` (`tech/index.html`)                                                               | `https://jamula.net/tech/`                                | Yes                | No                     |   `8,649 B` (`8.45 KiB`) |   `7,555 B` (`7.38 KiB`) |             `9,185 B` (`8.97 KiB`) |                       `1,131 B` (`1.10 KiB`) / `0 B` |                          `0 B` |                  `26,520 B` (`25.90 KiB`) |
+| `/tech/evidence-gated-static-delivery/` (`tech/evidence-gated-static-delivery/index.html`) | `https://jamula.net/tech/evidence-gated-static-delivery/` | Yes                | No                     | `10,365 B` (`10.12 KiB`) |   `7,555 B` (`7.38 KiB`) |             `9,185 B` (`8.97 KiB`) |                       `1,131 B` (`1.10 KiB`) / `0 B` |                          `0 B` |                  `28,236 B` (`27.57 KiB`) |
+| `/404.html` (`404.html`)                                                                   | `https://jamula.net/404/`                                 | **No** (excluded)  | No                     |   `5,327 B` (`5.20 KiB`) |   `7,555 B` (`7.38 KiB`) |             `9,185 B` (`8.97 KiB`) |                       `1,131 B` (`1.10 KiB`) / `0 B` |                          `0 B` |                  `23,198 B` (`22.65 KiB`) |
+
+### 3.2 Cross-reference: 50-sample `--network=none` lab CWV vs. live CrUX / Search Console field data
+
+Per [`side-quests-quality-baseline.md`](../security/side-quests-quality-baseline.md) §§5.2–5.4, synthetic container lab metrics and real-user field telemetry remain strictly separated:
+
+| Evidence layer                                                                                                                                 | Scope & method                                                                                                                                             | Current recorded baseline                                                                                                                                                                                                                                                                                                                                                                                                            | Status & permitted claim boundary                                                                                                                                                                                                           |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Containerized `--network=none` lab Core Web Vitals** ([`side-quests-quality-baseline.md`](../security/side-quests-quality-baseline.md) §5.3) | `5` routes × `2` viewports (`desktop` `1365×768`, `mobile` `390×844`) × `5` cold-cache Playwright Chromium runs = **`50` samples** (`0` external requests) | Loopback transfer sum `24,398 B`–`42,546 B` (`<=900 KiB` budget; includes HTTP headers + favicon fetch); median `LCP` `40.0`–`60.0 ms` (lab `<=2,500 ms`); median `FCP` `40.0`–`60.0 ms` (lab `<=1,800 ms`); median `TTFB` `6.4`–`11.6 ms` (lab `<=800 ms`); `CLS` `0` across all 4 indexable routes and `0.001769` desktop median on `/404.html` (`verify-wcag-cls.mjs` interactive dismissal `maxObservedCls: 0`, budget `<=0.1`). | **Lab diagnostic pass only.** Unthrottled loopback container runs omit WAN TLS/CDN latency, mobile CPU throttling, and real-user interaction (`INP` is not measured in passive loads). Never cite as public speed or field CWV conformance. |
+| **Live CrUX / Search Console Core Web Vitals field data** (`p75 LCP <= 2.5 s`, `INP <= 200 ms`, `CLS <= 0.1`)                                  | Public Chrome UX Report (CrUX) 28-day rolling p75 field dataset surfaced in Search Console Core Web Vitals report                                          | **`unavailable` / `provisional`** — newly cut-over low-traffic consulting domain has not accumulated a public CrUX route/device cohort, and consent-gated GA4 (`#95`) remains default-off pending owner disposition ([`m01-preflight-and-buyer-trust.md`](m01-preflight-and-buyer-trust.md)).                                                                                                                                        | **Unavailable (`provisional`).** No p75 field Core Web Vitals claim is permitted until sufficient real-user sample volume exists per route and device class.                                                                                |
+| **Google Search Console Search Performance & Page Indexing snapshot** (`sc-domain:jamula.net`)                                                 | Owner-exported Search results (`Clicks,Impressions,CTR,Position`) and Page Indexing status validated via `--validate-gsc-export`                           | **Pending owner export (`insufficient-evidence` expected on initial low/zero-impression window).** Repository-side offline validator is ready in [`www/scripts/measure-local-performance.mjs`](../../www/scripts/measure-local-performance.mjs).                                                                                                                                                                                     | **Pending owner action (§4).** Snapshots with `< 30` impressions validate with `status: "insufficient-evidence"` (`ok: true`, exit code `0`, `rankingClaimPermitted: false`).                                                               |
+
+---
+
+## 4. 3-Step Operator Runbook to Capture and Validate the `#94` Search Console Baseline
+
+To close the final owner-only checkbox on [#94](https://github.com/Jamula/Jamula-www-Website/issues/94) without granting OAuth credentials, third-party access, or committing raw account exports:
+
+1. **Export Search Performance CSVs from `sc-domain:jamula.net`:**
+   - Sign in to Google Search Console and select the verified **`jamula.net` Domain property** (`sc-domain:jamula.net`).
+   - Open **Performance -> Search results**, confirm `Search type: Web` and a post-`v0.1.0` date range (for example, `2026-12-07` through the export date), click **Export -> Download CSV**, and extract `Dates.csv` into an untracked scratch directory (`artifacts/gsc-baseline/Dates.csv`).
+
+2. **Export Page Indexing status and record Sitemap metadata in `artifacts/gsc-baseline/`:**
+   - In `sc-domain:jamula.net`, open **Indexing -> Sitemaps** and confirm `https://jamula.net/sitemap-index.xml` shows status `Success` (`4` discovered URLs).
+   - Open **Indexing -> Pages** (and/or URL Inspection for the `4` canonical routes) and save `artifacts/gsc-baseline/Indexing.csv` plus `artifacts/gsc-baseline/metadata.json`:
+
+   ```csv
+   URL,Status,GoogleCanonical
+   https://jamula.net/,Submitted and indexed,https://jamula.net/
+   https://jamula.net/privacy/,Discovered - currently not indexed,
+   https://jamula.net/tech/,Discovered - currently not indexed,
+   https://jamula.net/tech/evidence-gated-static-delivery/,Discovered - currently not indexed,
+   ```
+
+   ```json
+   {
+     "property": "sc-domain:jamula.net",
+     "sitemapUrl": "https://jamula.net/sitemap-index.xml",
+     "sitemapStatus": "Success"
+   }
+   ```
+
+   _(Replace each row's `Status` and `GoogleCanonical` with the exact values shown in Search Console; never edit clicks, impressions, CTR, or position.)_
+
+3. **Run the offline validator, post the JSON output to `#94`, and remove scratch files:**
+   - From the repository root, run:
+
+   ```powershell
+   node www/scripts/measure-local-performance.mjs --validate-gsc-export artifacts/gsc-baseline
+   ```
+
+   - **Expected outcome:**
+     - Exit code `0` with `"status": "insufficient-evidence"` when `impressions < 30` and zero technical crawl/canonical defects exist (or `"status": "baseline-recorded"` once `impressions >= 30`), with `"rankingClaimPermitted": false`.
+     - Exit code `1` with `"status": "failed"` if the property, date window, sitemap status, or any canonical URL exhibits a concrete crawl/canonical error (`404`, `5xx`, `robots.txt` block, `noindex`, or canonical mismatch) — file a separate scoped fix issue for any reported `technicalDefects` entry.
+   - Paste the validator's JSON summary into [#94](https://github.com/Jamula/Jamula-www-Website/issues/94) to record the dated post-`v0.1.0` baseline, then delete `artifacts/gsc-baseline` before running `git status`.
