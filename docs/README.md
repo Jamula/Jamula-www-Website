@@ -6,34 +6,34 @@ dated planning records, not evidence that a control, vendor, phase, professional
 review, or public claim is current or approved. Check each artifact's status and
 source date before relying on it.
 
-The [current delivery roadmap](roadmap/current-roadmap.md) is the single authoritative active issue map, dependency sequence, and release-gate ledger across `M01`–`M05`. The [current architecture and trust boundaries](architecture/current-architecture.md) distinguishes implemented offline/loopback components on `main` from undeployed or human-gated live endpoints.
+The [current delivery roadmap](roadmap/current-roadmap.md) is the single authoritative active issue map, dependency sequence, and release-gate ledger across `M01`–`M05` (`16` closed issues including `100%` of `M02` and `M05`; `9` open external/human-gated issues: `#94`, `#95`, `#120`, `#180`, `#181`, `#186`, `#187`, `#193`, `#209`). The [current architecture and trust boundaries](architecture/current-architecture.md) distinguishes live `v0.1.0` production and implemented repository components on `main` (`be27146`) from undeployed, client-hosted, or human-gated external boundaries.
 
 ## Architecture & milestone topology
 
 ```mermaid
 flowchart LR
-  subgraph M02["M02 — .NET 11 & 14-Component 95%/90% Gate"]
+  subgraph M02["M02 — .NET 11 & 14-Component 95%/90% Gate (Closed)"]
     NET11[".NET 11 Governance, Monitor & MBR<br/>scripts/{validation,monitor,mbr}"]
     COV["Asymmetric Cobertura Gate<br/>14 Components >=95% Line / >=90% Branch"]
     NET11 --> COV
   end
 
-  subgraph M01["M01 — Public Website & Buyer Trust"]
-    MAN["publication-manifest.json (#207)"]
+  subgraph M01["M01 — Public Website & Buyer Trust (v0.1.0 Live)"]
+    MAN["publication-manifest.json (#207 Closed)"]
     WEB["Astro 7 Static Site (www/)<br/>Woven Plane · /tech/ · /llms.txt"]
-    SWA["Two Free Azure Static Web Apps<br/>jamula.net (canonical) + jamula.com<br/>(Pending #180/#183 v0.1.0 Dispatch)"]
+    SWA["Two Free Azure Static Web Apps (West US 2)<br/>LIVE v0.1.0 across jamula.net + jamula.com<br/>(>80h Green Monitor · #94/#95/#180/#181/#209 Open)"]
     MAN --> WEB
-    WEB -.->|"Authorized manual workflow_dispatch"| SWA
+    WEB -->|"Authorized workflow_dispatch (material | fix | rollback)"| SWA
   end
 
-  subgraph M03["M03 — Caller-Brings-LLM MCP & OTel"]
-    MCP["JamulaMcp (.NET 11, 127.0.0.1)<br/>McpGuardrails + Content-Free OTel<br/>($0 server inference · Public host gated #108/#120)"]
+  subgraph M03["M03 — Caller-Brings-LLM MCP & OTel (#120 Open)"]
+    MCP["JamulaMcp (.NET 11, 127.0.0.1)<br/>McpGuardrails + Probe + Content-Free OTel<br/>($0 server inference · Public host blocked #120)"]
     MAN --> MCP
   end
 
   subgraph M04_M05["M04–M05 — Turnkey Ops & Client IP"]
-    OPS["M04: Turnkey SaaS Runbooks<br/>M365 Bookings · CRM · Stripe Hosted (#193 Gate)"]
-    ACC["M05: 7-Project .NET 11 Aspire + Bicep<br/>Single-Tenant VNet/KV/Entra + Cited RAG (#194 Gate)"]
+    OPS["M04: Turnkey SaaS Runbooks<br/>M365 Bookings · CRM · Stripe Hosted (#186/#187/#193 Open)"]
+    ACC["M05: 7-Project .NET 11 Aspire + Bicep<br/>Single-Tenant VNet/KV/Entra + Cited RAG (100% Closed)"]
   end
 
   M02 --> M01
@@ -49,37 +49,43 @@ flowchart LR
   Astro Content Collections, and static [`/llms.txt`](../www/src/pages/llms.txt.ts) /
   [`/llms-full.txt`](../www/src/pages/llms-full.txt.ts) indexes governed by the
   owner-approved [`www/src/content/publication-manifest.json`](../www/src/content/publication-manifest.json),
-  plus `.NET 11` governance, monitoring, MBR, and loopback read-only MCP tooling
-  under `scripts/`, the offline-verified `7`-project client-deployable `.NET 11`
-  Aspire RAG accelerator under [`accelerator/`](../accelerator/), and native ESM
-  CI verifiers under `.github/scripts/*.mjs` (pinned by root [`global.json`](../global.json),
+  plus `.NET 11` governance, monitoring (including `JamulaMonitor --audit-readiness`),
+  MBR, and loopback read-only MCP tooling under `scripts/`, the offline-verified
+  `7`-project client-deployable `.NET 11` Aspire RAG accelerator under [`accelerator/`](../accelerator/),
+  and native ESM CI verifiers under `.github/scripts/*.mjs` (pinned by root [`global.json`](../global.json),
   [`Directory.Build.props`](../Directory.Build.props), and [`Jamula.slnx`](../Jamula.slnx));
   local development and release commands are in the root [README](../README.md).
-- The production deployment workflow
+- Inaugural production release [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
+  (`e753976bed605d3a59a1d971a57ff6f678e43a37`, workflow run [#47732869212](https://github.com/Jamula/Jamula-www-Website/actions/runs/47732869212))
+  is live across all four HTTPS origins (`jamula.net`, `www.jamula.net`,
+  `jamula.com`, and `www.jamula.com`) with `>80` consecutive hours of green
+  scheduled `uptime-apex-monitor.yml` checks (`#182`, `#183`, and `#204` closed).
+  The production deployment workflow
   ([`.github/workflows/azure-static-web-apps.yml`](../.github/workflows/azure-static-web-apps.yml))
   builds from protected `main` and deploys only via authorized manual
-  `workflow_dispatch`. The approved domain policy directly serves all four
-  Jamula.net/.com apex and www hostnames over HTTPS; `jamula.net` is canonical
-  for indexing, and HTTP upgrades on the same hostname. This is configuration
-  and policy documentation, not proof of live DNS, TLS, secret, or end-to-end
-  availability.
-- The approved hosting configuration uses two Free Azure Static Web Apps. The
-  site must incur zero incremental paid operating-service spend; existing domain
-  renewals and CI allowances are separate. Free-tier quotas and absence of an
-  SLA remain constraints, not guarantees.
-- On `main`, the homepage ([`www/src/pages/index.astro`](../www/src/pages/index.astro))
+  `workflow_dispatch` (`change_type`: `material`, `fix`, or `rollback`), while
+  isolated PR previews deploy to `https://victorious-ocean-0d4abea1e-<pr>.westus2.3.azurestaticapps.net`
+  (`#205` and `#206` closed via PRs [#224](https://github.com/Jamula/Jamula-www-Website/pull/224)
+  and [#225](https://github.com/Jamula/Jamula-www-Website/pull/225)).
+- The approved hosting configuration uses two Free Azure Static Web Apps in
+  West US 2 (`swa-jamula-web-prod` and `swa-jamula-com-prod`). The site must
+  incur zero incremental paid operating-service spend; existing domain renewals
+  and CI allowances are separate. Free-tier quotas and absence of an SLA remain
+  constraints, not guarantees.
+- On `main` and live `v0.1.0`, the homepage ([`www/src/pages/index.astro`](../www/src/pages/index.astro))
   renders the baseline capability narrative, `Organization` structured data, and
-  an accessible `mailto:spam@jamula.net` inquiry link with plain-text fallback,
-  alongside [`/tech/`](../www/src/pages/tech/index.astro) technical notes, a scoped
-  analytics privacy notice at [`/privacy/`](../www/src/pages/privacy.astro), and
-  consent-gated GA4 controls.
-- Open work is organized across five canonical `M01`–`M05` milestones using
-  hierarchical `Mxx.yy` sub-milestones (check GitHub for live issue status):
-  - `M01 - Public website launch & buyer trust` (`M01.01`–`M01.99`)
-  - `M02 - .NET 11, 95%/90% coverage & CI modernization` (`M02.01`–`M02.99`)
-  - `M03 - Zero-inference-cost MCP & content-suppressed OTel` (`M03.01`–`M03.99`)
-  - `M04 - Turnkey business operations (CRM, scheduling & billing)` (`M04.01`–`M04.99`)
-  - `M05 - Client-deployable .NET 11 Aspire RAG accelerator` (`M05.01`–`M05.99`)
+  an accessible `mailto:spam@jamula.net` inquiry link with plain-text fallback
+  (Exchange Online mailbox/alias provisioning and `_dmarc` TXT remediation tracked
+  in [`production-readiness.md`](operations/production-readiness.md) under `#209`
+  and `#181`), alongside [`/tech/`](../www/src/pages/tech/index.astro) technical
+  notes, a scoped analytics privacy notice at [`/privacy/`](../www/src/pages/privacy.astro),
+  and consent-gated GA4 controls (`#95` open).
+- Work across the five canonical `M01`–`M05` milestones (`16` closed, `9` open):
+  - `M01 - Public website launch & buyer trust` (`5` closed: `#182`, `#183`, `#204`, `#205`, `#206`; `5` open: `#94`, `#95`, `#180`, `#181`, `#209`)
+  - `M02 - .NET 11, 95%/90% coverage & CI modernization` (`100%` closed: `#110`, `#184`, `#185`, `#190`, `#192`, `#109`, `#208`, `#191`)
+  - `M03 - Zero-inference-cost MCP & content-suppressed OTel` (`5` closed: `#108`, `#115`, `#116`, `#119`, `#207`; `1` open: `#120`)
+  - `M04 - Turnkey business operations (CRM, scheduling & billing)` (`3` open: `#186`, `#187`, `#193`)
+  - `M05 - Client-deployable .NET 11 Aspire RAG accelerator` (`100%` closed: `#189`, `#188`, `#194`)
   - Bespoke multi-process internal `/admin` and `/finance` CMS issues (`#111`–`#114`,
     `#117`–`#118`) were retired as negative-ROI in favor of static Astro Content
     Collections, caller-brings-LLM MCP, and the client-hosted `.NET 11` Aspire
@@ -97,23 +103,29 @@ flowchart LR
 <a id="integration-and-governance"></a>
 
 - [Current delivery roadmap](roadmap/current-roadmap.md) —
-  authoritative active `M01`–`M05` 25-issue ledger, `main` implementation
-  evidence, live/human release gates, and `#208` reference-audit disposition
+  authoritative `M01`–`M05` ledger (`16` closed issues; `9` remaining open
+  external/human gates), `main` (`be27146`) & live `v0.1.0` evidence, and `#208`
+  reference-audit disposition
 - [Current architecture and trust boundaries](architecture/current-architecture.md) —
-  implemented component, publication-manifest, dual-SWA release/recovery, and
-  client-owned M05 `.NET 11` Aspire trust-boundary diagrams
+  live `v0.1.0` hosting, publication-manifest, dual-SWA release/exact-rollback,
+  and client-owned M05 `.NET 11` Aspire trust-boundary diagrams
 - [Two Static Web Apps: domain and deployment boundary](architecture/two-free-static-apps.md)
-- [Dual-site release recovery and source recovery](operations/dual-site-release-recovery.md),
+- [M01 preflight, buyer-trust packet, and GA4 worksheet](operations/m01-preflight-and-buyer-trust.md),
+  [dual-site release recovery and exact-artifact rollback](operations/dual-site-release-recovery.md),
   [SWA preview isolation and cleanup](operations/swa-preview-isolation-and-cleanup.md),
   and [production readiness evidence](operations/production-readiness.md) —
-  operational recovery, preview-slot, and post-launch acceptance runbooks (`#205`, `#206`, `#209`)
-- [MCP telemetry, quotas, kill-switch, and transport runbook](operations/mcp-telemetry-runbook.md) —
-  loopback `127.0.0.1` `JamulaMcp` guardrails, content-suppressed OTel inventory,
-  and [`publication-manifest.json`](../www/src/content/publication-manifest.json) withdrawal rules (`#115`, `#116`, `#207`)
-- [Client-deployable `.NET 11` Aspire RAG accelerator](../accelerator/README.md) and
-  [deployment playbook](../accelerator/DEPLOYMENT_PLAYBOOK.md) —
-  offline-verified single-tenant reference topology and private-Key-Vault Bicep
-  handoff runbook (`#189`, `#188`; external release gated by `#194`)
+  live `v0.1.0` verification, `.westus2.3` preview isolation, exact-artifact
+  `change_type=rollback`, and `#209`/`#180` acceptance runbooks (`#182`, `#183`, `#204`, `#205`, `#206` closed)
+- [M03 exact-artifact acceptance matrix](operations/m03-acceptance-matrix.md) and
+  [MCP telemetry, quotas, kill-switch, and transport runbook](operations/mcp-telemetry-runbook.md) —
+  loopback `127.0.0.1` `JamulaMcp` guardrails, hosting-boundary probe,
+  content-suppressed OTel inventory, and [`publication-manifest.json`](../www/src/content/publication-manifest.json)
+  withdrawal rules (`#108`, `#115`, `#116`, `#119`, `#207` closed; `#120` open)
+- [Client-deployable `.NET 11` Aspire RAG accelerator](../accelerator/README.md),
+  [deployment playbook](../accelerator/DEPLOYMENT_PLAYBOOK.md), and
+  [M05.99 release readiness dossier](../accelerator/RELEASE_READINESS.md) —
+  offline-verified single-tenant reference topology, compiled Bicep/ARM security
+  invariants, and `RAI-CARD-M05-CUSTOMER-AI-V1` evaluation (`M05` `100%` closed: `#189`, `#188`, `#194`)
 - [Platform portability and exit contract](architecture/platform-portability.md) —
   research fixture only; not a current infrastructure inventory
 - [Acceptance journeys](experience/acceptance-journeys.md) and

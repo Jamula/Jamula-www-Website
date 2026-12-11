@@ -1,7 +1,9 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using System.Runtime.CompilerServices;
 
 // ── Self-tests (offline; no network or third-party packages) ──────────────────
@@ -44,6 +46,8 @@ static class SelfTests
         await RunDnsTestsAsync(Assert);
         await RunHttpCancellationTestsAsync(Assert);
         await RunCliTestsAsync(Assert);
+        await RunReadinessAuditTestsAsync(Assert);
+        await RunDnsWireTestsAsync(Assert);
 
         var successfulRun = await RunWebScenarioAsync(DefaultResponse, Config.ApprovedHosts);
         Assert("AllApprovedHosts_CheckContentCanonicalUpgradeAnd404",
@@ -628,14 +632,74 @@ static class SelfTests
         var unknownArgument = await RunMonitorCliAsync("--unknown");
         assert("Cli_UnknownArgumentReturnsUsageWithoutNetwork",
             unknownArgument.ExitCode == 64
-            && unknownArgument.Output.Contains("Usage: JamulaMonitor [--self-test]", StringComparison.Ordinal)
+            && unknownArgument.Output.Contains(MonitorCli.UsageText, StringComparison.Ordinal)
             && !unknownArgument.Output.Contains("DNS:", StringComparison.Ordinal));
 
         var extraSelfTestArgument = await RunMonitorCliAsync("--self-test", "unexpected");
         assert("Cli_SelfTestRejectsUnexpectedArgumentsWithoutNetwork",
             extraSelfTestArgument.ExitCode == 64
-            && extraSelfTestArgument.Output.Contains("Usage: JamulaMonitor [--self-test]", StringComparison.Ordinal)
+            && extraSelfTestArgument.Output.Contains(MonitorCli.UsageText, StringComparison.Ordinal)
             && !extraSelfTestArgument.Output.Contains("DNS:", StringComparison.Ordinal));
+
+        using var badAuditErr = new StringWriter();
+        int badAuditExit = await MonitorCli.ExecuteAsync(
+            ["--audit-readiness", "--extra"],
+            _ => Task.FromResult(0),
+            (_, _) => Task.FromResult(0),
+            _ => null,
+            TimeSpan.FromSeconds(5),
+            badAuditErr);
+        assert("Cli_AuditReadinessRejectsUnknownSubflag",
+            badAuditExit == 64
+            && badAuditErr.ToString().Contains(MonitorCli.UsageText, StringComparison.Ordinal));
+
+        bool? observedJsonFlag = null;
+        using var auditTextErr = new StringWriter();
+        int auditTextExit = await MonitorCli.ExecuteAsync(
+            ["--audit-readiness"],
+            _ => Task.FromResult(99),
+            (json, _) =>
+            {
+                observedJsonFlag = json;
+                return Task.FromResult(0);
+            },
+            _ => null,
+            TimeSpan.FromSeconds(5),
+            auditTextErr);
+        assert("Cli_AuditReadinessTextModeDelegatesToAuditor",
+            auditTextExit == 0 && observedJsonFlag == false && auditTextErr.ToString().Length == 0);
+
+        bool? observedJsonTrue = null;
+        using var auditJsonErr = new StringWriter();
+        int auditJsonExit = await MonitorCli.ExecuteAsync(
+            ["--audit-readiness", "--json"],
+            _ => Task.FromResult(99),
+            (json, _) =>
+            {
+                observedJsonTrue = json;
+                return Task.FromResult(0);
+            },
+            _ => null,
+            TimeSpan.FromSeconds(5),
+            auditJsonErr);
+        assert("Cli_AuditReadinessJsonModeDelegatesToAuditor",
+            auditJsonExit == 0 && observedJsonTrue == true && auditJsonErr.ToString().Length == 0);
+
+        using var auditTimeoutErr = new StringWriter();
+        int auditTimeoutExit = await MonitorCli.ExecuteAsync(
+            ["--audit-readiness"],
+            _ => Task.FromResult(99),
+            async (_, ct) =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return 0;
+            },
+            _ => null,
+            TimeSpan.FromMilliseconds(5),
+            auditTimeoutErr);
+        assert("Cli_AuditReadinessGlobalBudgetTimeoutReturns3",
+            auditTimeoutExit == 3
+            && auditTimeoutErr.ToString().Contains("Monitor timed out (110-second global budget exceeded).", StringComparison.Ordinal));
 
         using var prodHandler = (HttpClientHandler)Monitor.CreateProductionHandler();
         assert("Monitor_ProductionHandlerDisablesAutoRedirect", !prodHandler.AllowAutoRedirect);
@@ -836,6 +900,633 @@ static class SelfTests
         var response = new HttpResponseMessage(statusCode);
         response.Headers.Location = location;
         return response;
+    }
+
+    private const string ValidReleaseVersion = "0.1.0";
+    private const string ValidReleaseRevision = "e753976bed605d3a59a1d971a57ff6f678e43a37";
+    private const string AlternateRevision = "be271460123456789abcdef0123456789abcdef0";
+    private const string ValidReleaseJson =
+        "{\"version\":\"0.1.0\",\"revision\":\"e753976bed605d3a59a1d971a57ff6f678e43a37\",\"run\":\"47732869212\",\"attempt\":\"1\"}";
+    private const string ValidRobotsTxt =
+        "User-agent: *\nAllow: /\n\nSitemap: https://jamula.net/sitemap-index.xml\n";
+    private const string ValidSitemapXml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"><sitemap><loc>https://jamula.net/sitemap-0.xml</loc></sitemap></sitemapindex>";
+    private const string ValidLlmsTxt =
+        "# Jamula\n\n> AI strategy, custom software, and cloud consulting.\n\nCanonical site: https://jamula.net/\nDirect inquiry: mailto:spam@jamula.net\n\n## Core Pages\n\n## Technical Notes\n";
+    private const string ValidTechHtml =
+        "<html><head><title>Technical notes — Jamula</title><link rel=\"canonical\" href=\"https://jamula.net/tech/\"></head>"
+        + "<body><h1>Technical notes</h1><a href=\"/llms.txt\">/llms.txt</a></body></html>";
+
+    private static HttpResponseMessage DefaultAuditHttpResponse(Uri uri)
+    {
+        if (uri.AbsolutePath == "/release.json")
+            return TypedResponse(HttpStatusCode.OK, ValidReleaseJson, "application/json");
+        if (uri.AbsolutePath == "/robots.txt")
+            return TypedResponse(HttpStatusCode.OK, ValidRobotsTxt, "text/plain");
+        if (uri.AbsolutePath == "/sitemap-index.xml")
+            return TypedResponse(HttpStatusCode.OK, ValidSitemapXml, "application/xml");
+        if (uri.AbsolutePath == "/llms.txt")
+            return TypedResponse(HttpStatusCode.OK, ValidLlmsTxt, "text/plain");
+        if (uri.AbsolutePath == "/tech/")
+            return TypedResponse(HttpStatusCode.OK, ValidTechHtml, "text/html");
+        return new HttpResponseMessage(HttpStatusCode.NotFound);
+    }
+
+    private static DnsQueryResult DefaultAuditDnsResponse(string name, DnsRecordType recordType)
+    {
+        if (recordType == DnsRecordType.Mx)
+        {
+            return new DnsQueryResult(
+                DnsLookupStatus.NoError,
+                [$"0 {name.Replace('.', '-')}.mail.protection.outlook.com."]);
+        }
+
+        if (name.StartsWith("_dmarc.", StringComparison.OrdinalIgnoreCase))
+        {
+            return new DnsQueryResult(
+                DnsLookupStatus.NoError,
+                ["v=DMARC1; p=quarantine; rua=mailto:dmarc@jamula.net"]);
+        }
+
+        return new DnsQueryResult(
+            DnsLookupStatus.NoError,
+            [
+                "v=spf1 include:spf.protection.outlook.com -all",
+                "google-site-verification=verified-token-123"
+            ]);
+    }
+
+    private static HttpResponseMessage TypedResponse(
+        HttpStatusCode statusCode,
+        string content,
+        string? mediaType)
+    {
+        var response = new HttpResponseMessage(statusCode)
+        {
+            Content = new StringContent(content, Encoding.UTF8)
+        };
+        response.Content.Headers.ContentType = mediaType is null
+            ? null
+            : new System.Net.Http.Headers.MediaTypeHeaderValue(mediaType);
+        return response;
+    }
+
+    private static async Task<(int ExitCode, string Output)> RunAuditScenarioAsync(
+        bool jsonOutput,
+        Func<Uri, HttpResponseMessage>? httpFactory = null,
+        Func<string, DnsRecordType, DnsQueryResult>? dnsFactory = null)
+    {
+        using var output = new StringWriter();
+        int exitCode = await ReadinessAuditor.RunAsync(
+            jsonOutput,
+            CancellationToken.None,
+            () => new ScenarioHttpMessageHandler(req => (httpFactory ?? DefaultAuditHttpResponse)(req.RequestUri!)),
+            (domain, recordType, _) => Task.FromResult((dnsFactory ?? DefaultAuditDnsResponse)(domain, recordType)),
+            output);
+        return (exitCode, output.ToString());
+    }
+
+    private static async Task RunReadinessAuditTestsAsync(Action<string, bool> assert)
+    {
+        var allGreenText = await RunAuditScenarioAsync(jsonOutput: false);
+        assert("Audit_AllGreenTextModePassesWithSummary",
+            allGreenText.ExitCode == 0
+            && allGreenText.Output.Contains(
+                $"Readiness audit summary: status=PASS release={ValidReleaseVersion}@{ValidReleaseRevision} pass=17 warn=0 fail=0",
+                StringComparison.Ordinal)
+            && !allGreenText.Output.Contains("::error::", StringComparison.Ordinal));
+
+        var allGreenJson = await RunAuditScenarioAsync(
+            jsonOutput: true,
+            httpFactory: uri => uri.AbsolutePath == "/sitemap-index.xml"
+                ? TypedResponse(HttpStatusCode.OK, ValidSitemapXml, "text/xml")
+                : DefaultAuditHttpResponse(uri),
+            dnsFactory: (domain, recordType) =>
+            {
+                if (domain == "_dmarc.jamula.net")
+                    return new DnsQueryResult(DnsLookupStatus.NoError, ["v=DMARC1"]);
+                if (domain == "_dmarc.jamula.com")
+                    return new DnsQueryResult(DnsLookupStatus.NoError, ["v=DMARC1 p=quarantine"]);
+                if (domain == "jamula.com" && recordType == DnsRecordType.Txt)
+                {
+                    return new DnsQueryResult(
+                        DnsLookupStatus.NoError,
+                        ["v=spf1", "google-site-verification=token-com"]);
+                }
+                if (domain == "jamula.com" && recordType == DnsRecordType.Mx)
+                    return new DnsQueryResult(DnsLookupStatus.NoError, ["mail.jamula.com."]);
+                return DefaultAuditDnsResponse(domain, recordType);
+            });
+        using (JsonDocument greenDoc = JsonDocument.Parse(allGreenJson.Output))
+        {
+            JsonElement root = greenDoc.RootElement;
+            assert("Audit_AllGreenJsonModeEmitsStructuredPayload",
+                allGreenJson.ExitCode == 0
+                && root.GetProperty("overallStatus").GetString() == "PASS"
+                && root.GetProperty("exitCode").GetInt32() == 0
+                && root.GetProperty("convergedRelease").GetProperty("converged").GetBoolean()
+                && root.GetProperty("convergedRelease").GetProperty("version").GetString() == ValidReleaseVersion
+                && root.GetProperty("convergedRelease").GetProperty("revision").GetString() == ValidReleaseRevision
+                && root.GetProperty("counts").GetProperty("pass").GetInt32() == 17
+                && root.GetProperty("counts").GetProperty("warn").GetInt32() == 0
+                && root.GetProperty("counts").GetProperty("fail").GetInt32() == 0
+                && root.GetProperty("findings").GetArrayLength() == 17);
+        }
+
+        var missingDmarcJson = await RunAuditScenarioAsync(
+            jsonOutput: true,
+            dnsFactory: (domain, recordType) =>
+            {
+                if (domain == "_dmarc.jamula.net")
+                    return new DnsQueryResult(DnsLookupStatus.NxDomain, []);
+                if (domain == "_dmarc.jamula.com")
+                    return new DnsQueryResult(DnsLookupStatus.NoError, ["some-other-txt=1"]);
+                return DefaultAuditDnsResponse(domain, recordType);
+            });
+        using (JsonDocument warnDoc = JsonDocument.Parse(missingDmarcJson.Output))
+        {
+            JsonElement root = warnDoc.RootElement;
+            var dmarcFindings = root.GetProperty("findings")
+                .EnumerateArray()
+                .Where(f => f.GetProperty("checkId").GetString() == "dns-dmarc")
+                .ToList();
+            assert("Audit_MissingDmarcReportsWarnAdvisoryAndExitsZero",
+                missingDmarcJson.ExitCode == 0
+                && root.GetProperty("overallStatus").GetString() == "WARN"
+                && root.GetProperty("exitCode").GetInt32() == 0
+                && root.GetProperty("counts").GetProperty("warn").GetInt32() == 2
+                && dmarcFindings.Count == 2
+                && dmarcFindings.All(f =>
+                    f.GetProperty("status").GetString() == "WARN"
+                    && f.GetProperty("severity").GetString() == "ADVISORY")
+                && dmarcFindings[0].GetProperty("detail").GetString()!.Contains("NXDOMAIN", StringComparison.Ordinal)
+                && dmarcFindings[1].GetProperty("detail").GetString()!.Contains("no v=DMARC1 TXT record", StringComparison.Ordinal));
+        }
+
+        var missingDmarcText = await RunAuditScenarioAsync(
+            jsonOutput: false,
+            dnsFactory: (domain, recordType) => domain.StartsWith("_dmarc.", StringComparison.Ordinal)
+                ? new DnsQueryResult(DnsLookupStatus.NxDomain, [])
+                : DefaultAuditDnsResponse(domain, recordType));
+        assert("Audit_MissingDmarcTextModeFormatsWarnAdvisory",
+            missingDmarcText.ExitCode == 0
+            && missingDmarcText.Output.Contains("[WARN] [ADVISORY] dns-dmarc (_dmarc.jamula.net):", StringComparison.Ordinal)
+            && missingDmarcText.Output.Contains("status=WARN", StringComparison.Ordinal));
+
+        var divergedRevision = await RunAuditScenarioAsync(
+            jsonOutput: false,
+            httpFactory: uri => uri.Host == "www.jamula.com" && uri.AbsolutePath == "/release.json"
+                ? TypedResponse(
+                    HttpStatusCode.OK,
+                    $"{{\"version\":\"0.1.0\",\"revision\":\"{AlternateRevision}\"}}",
+                    "application/json")
+                : DefaultAuditHttpResponse(uri));
+        assert("Audit_DivergedReleaseRevisionExits11",
+            divergedRevision.ExitCode == 11
+            && divergedRevision.Output.Contains("::error::[FAIL] [ERROR] release-convergence", StringComparison.Ordinal)
+            && divergedRevision.Output.Contains("release=diverged", StringComparison.Ordinal));
+
+        var allReleaseOriginsFailed = await RunAuditScenarioAsync(
+            jsonOutput: true,
+            httpFactory: uri => uri.AbsolutePath == "/release.json"
+                ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                : DefaultAuditHttpResponse(uri));
+        using (JsonDocument failDoc = JsonDocument.Parse(allReleaseOriginsFailed.Output))
+        {
+            JsonElement root = failDoc.RootElement;
+            assert("Audit_AllReleaseOriginsFailingReportsEmptyObservedSummary",
+                allReleaseOriginsFailed.ExitCode == 11
+                && root.GetProperty("overallStatus").GetString() == "FAIL"
+                && !root.GetProperty("convergedRelease").GetProperty("converged").GetBoolean()
+                && root.GetProperty("convergedRelease").GetProperty("version").ValueKind == JsonValueKind.Null
+                && allReleaseOriginsFailed.Output.Contains("no origins returned a valid /release.json payload", StringComparison.Ordinal));
+        }
+
+        var releaseContentTypeMissing = await RunAuditScenarioAsync(
+            jsonOutput: false,
+            httpFactory: uri =>
+            {
+                if (uri.Host == "jamula.net" && uri.AbsolutePath == "/release.json")
+                    return TypedResponse(HttpStatusCode.OK, ValidReleaseJson, mediaType: null);
+                if (uri.Host == "www.jamula.net" && uri.AbsolutePath == "/release.json")
+                    return TypedResponse(HttpStatusCode.OK, ValidReleaseJson, "text/html");
+                if (uri.Host == "jamula.com" && uri.AbsolutePath == "/release.json")
+                    throw new TaskCanceledException("release timeout");
+                if (uri.Host == "www.jamula.com" && uri.AbsolutePath == "/release.json")
+                    throw new HttpRequestException("release tls error");
+                return DefaultAuditHttpResponse(uri);
+            });
+        assert("Audit_ReleaseContentTypeTimeoutAndHttpExceptionHandled",
+            releaseContentTypeMissing.ExitCode == 11
+            && releaseContentTypeMissing.Output.Contains("unexpected content-type '(absent)'", StringComparison.Ordinal)
+            && releaseContentTypeMissing.Output.Contains("unexpected content-type 'text/html'", StringComparison.Ordinal)
+            && releaseContentTypeMissing.Output.Contains("request timed out", StringComparison.Ordinal)
+            && releaseContentTypeMissing.Output.Contains("request failed", StringComparison.Ordinal));
+
+        assert("Audit_TryParseReleasePayloadRejectsInvalidShapes",
+            ReadinessAuditor.TryParseReleasePayload("{bad").Error!.Contains("malformed JSON", StringComparison.Ordinal)
+            && ReadinessAuditor.TryParseReleasePayload("[]").Error!.Contains("JSON object", StringComparison.Ordinal)
+            && ReadinessAuditor.TryParseReleasePayload("{}").Error!.Contains("version", StringComparison.Ordinal)
+            && ReadinessAuditor.TryParseReleasePayload("{\"version\":1}").Error!.Contains("version", StringComparison.Ordinal)
+            && ReadinessAuditor.TryParseReleasePayload("{\"version\":\"01.1.0\",\"revision\":\"" + ValidReleaseRevision + "\"}").Error!.Contains("version", StringComparison.Ordinal)
+            && ReadinessAuditor.TryParseReleasePayload("{\"version\":\"0.1.0\"}").Error!.Contains("revision", StringComparison.Ordinal)
+            && ReadinessAuditor.TryParseReleasePayload("{\"version\":\"0.1.0\",\"revision\":123}").Error!.Contains("revision", StringComparison.Ordinal)
+            && ReadinessAuditor.TryParseReleasePayload("{\"version\":\"0.1.0\",\"revision\":\"ABCDEF\"}").Error!.Contains("revision", StringComparison.Ordinal));
+
+        var coreRouteFailures = await RunAuditScenarioAsync(
+            jsonOutput: false,
+            httpFactory: uri => uri.AbsolutePath switch
+            {
+                "/robots.txt" => TypedResponse(HttpStatusCode.NotFound, "missing", "text/plain"),
+                "/sitemap-index.xml" => TypedResponse(HttpStatusCode.OK, ValidSitemapXml, mediaType: null),
+                "/llms.txt" => TypedResponse(HttpStatusCode.OK, "# Jamula only", "text/plain"),
+                "/tech/" => TypedResponse(HttpStatusCode.OK, "<html><body>Technical notes /llms.txt</body></html>", "text/html"),
+                _ => DefaultAuditHttpResponse(uri)
+            });
+        assert("Audit_CoreRouteFailuresExit12",
+            coreRouteFailures.ExitCode == 12
+            && coreRouteFailures.Output.Contains("route-robots-txt (https://jamula.net/robots.txt): returned HTTP 404", StringComparison.Ordinal)
+            && coreRouteFailures.Output.Contains("route-sitemap-index (https://jamula.net/sitemap-index.xml): unexpected content-type '(absent)'", StringComparison.Ordinal)
+            && coreRouteFailures.Output.Contains("route-llms-txt (https://jamula.net/llms.txt): missing expected content marker", StringComparison.Ordinal)
+            && coreRouteFailures.Output.Contains("route-tech-index (https://jamula.net/tech/): expected canonical 'https://jamula.net/tech/', got 'Absent'", StringComparison.Ordinal));
+
+        var coreRouteExceptionsAndWrongCanonical = await RunAuditScenarioAsync(
+            jsonOutput: false,
+            httpFactory: uri => uri.AbsolutePath switch
+            {
+                "/robots.txt" => throw new TaskCanceledException("robots timeout"),
+                "/sitemap-index.xml" => throw new HttpRequestException("sitemap socket error"),
+                "/llms.txt" => TypedResponse(HttpStatusCode.OK, ValidLlmsTxt, "text/html"),
+                "/tech/" => TypedResponse(
+                    HttpStatusCode.OK,
+                    ValidTechHtml.Replace("https://jamula.net/tech/", "https://www.jamula.net/tech/", StringComparison.Ordinal),
+                    "text/html"),
+                _ => DefaultAuditHttpResponse(uri)
+            });
+        assert("Audit_CoreRouteExceptionsContentTypeAndCanonicalMismatchHandled",
+            coreRouteExceptionsAndWrongCanonical.ExitCode == 12
+            && coreRouteExceptionsAndWrongCanonical.Output.Contains("robots timeout", StringComparison.Ordinal)
+            && coreRouteExceptionsAndWrongCanonical.Output.Contains("sitemap socket error", StringComparison.Ordinal)
+            && coreRouteExceptionsAndWrongCanonical.Output.Contains("unexpected content-type 'text/html'", StringComparison.Ordinal)
+            && coreRouteExceptionsAndWrongCanonical.Output.Contains("got 'https://www.jamula.net/tech/'", StringComparison.Ordinal));
+
+        var dnsFailures = await RunAuditScenarioAsync(
+            jsonOutput: false,
+            dnsFactory: (domain, recordType) => (domain, recordType) switch
+            {
+                ("jamula.net", DnsRecordType.Mx) => new DnsQueryResult(DnsLookupStatus.NoError, ["0 ."]),
+                ("jamula.net", DnsRecordType.Txt) => new DnsQueryResult(
+                    DnsLookupStatus.NoError,
+                    ["v=spf2 invalid", "google-site-verification="]),
+                ("_dmarc.jamula.net", DnsRecordType.Txt) => new DnsQueryResult(DnsLookupStatus.Error, [], null),
+                ("jamula.com", DnsRecordType.Mx) => new DnsQueryResult(DnsLookupStatus.Error, [], null),
+                ("jamula.com", DnsRecordType.Txt) => new DnsQueryResult(DnsLookupStatus.Error, [], null),
+                ("_dmarc.jamula.com", DnsRecordType.Txt) => new DnsQueryResult(DnsLookupStatus.Error, [], "dmarc timeout"),
+                _ => DefaultAuditDnsResponse(domain, recordType)
+            });
+        assert("Audit_DnsRequiredRecordAndLookupErrorsExit13",
+            dnsFailures.ExitCode == 13
+            && dnsFailures.Output.Contains("dns-mx (jamula.net): no active MX record found", StringComparison.Ordinal)
+            && dnsFailures.Output.Contains("dns-spf (jamula.net): missing v=spf1 TXT record.", StringComparison.Ordinal)
+            && dnsFailures.Output.Contains("dns-google-site-verification (jamula.net): missing google-site-verification TXT record.", StringComparison.Ordinal)
+            && dnsFailures.Output.Contains("dns-dmarc (_dmarc.jamula.net): DMARC TXT query error: lookup failed", StringComparison.Ordinal)
+            && dnsFailures.Output.Contains("dns-mx (jamula.com): MX query error: lookup failed", StringComparison.Ordinal)
+            && dnsFailures.Output.Contains("dns-spf (jamula.com): TXT query error: lookup failed", StringComparison.Ordinal)
+            && dnsFailures.Output.Contains("dns-dmarc (_dmarc.jamula.com): DMARC TXT query error: dmarc timeout", StringComparison.Ordinal));
+
+        var mxExplicitDiag = await RunAuditScenarioAsync(
+            jsonOutput: false,
+            dnsFactory: (domain, recordType) => domain == "jamula.net" && recordType == DnsRecordType.Mx
+                ? new DnsQueryResult(DnsLookupStatus.Error, [], "servfail")
+                : domain == "jamula.net" && recordType == DnsRecordType.Txt
+                    ? new DnsQueryResult(DnsLookupStatus.Error, [], "txt servfail")
+                    : DefaultAuditDnsResponse(domain, recordType));
+        assert("Audit_DnsExplicitErrorDiagnosticsIncluded",
+            mxExplicitDiag.ExitCode == 13
+            && mxExplicitDiag.Output.Contains("MX query error: servfail", StringComparison.Ordinal)
+            && mxExplicitDiag.Output.Contains("TXT query error: txt servfail", StringComparison.Ordinal));
+
+        using var canceledReleaseCts = new CancellationTokenSource();
+        canceledReleaseCts.Cancel();
+        bool releaseCanceled = false;
+        try
+        {
+            using var sink = new StringWriter();
+            await ReadinessAuditor.RunAsync(
+                false,
+                canceledReleaseCts.Token,
+                () => new ScenarioHttpMessageHandler((_, ct) => Task.FromCanceled<HttpResponseMessage>(ct)),
+                (_, _, _) => Task.FromResult(new DnsQueryResult(DnsLookupStatus.NoError, [])),
+                sink);
+        }
+        catch (OperationCanceledException)
+        {
+            releaseCanceled = true;
+        }
+        assert("Audit_CanceledReleaseRequestPropagates", releaseCanceled);
+
+        using var canceledRouteCts = new CancellationTokenSource();
+        bool routeCanceled = false;
+        try
+        {
+            using var sink = new StringWriter();
+            await ReadinessAuditor.RunAsync(
+                false,
+                canceledRouteCts.Token,
+                () => new ScenarioHttpMessageHandler((req, ct) =>
+                {
+                    if (req.RequestUri!.AbsolutePath == "/robots.txt")
+                    {
+                        canceledRouteCts.Cancel();
+                        return Task.FromCanceled<HttpResponseMessage>(ct);
+                    }
+                    return Task.FromResult(DefaultAuditHttpResponse(req.RequestUri));
+                }),
+                (_, _, _) => Task.FromResult(new DnsQueryResult(DnsLookupStatus.NoError, [])),
+                sink);
+        }
+        catch (OperationCanceledException)
+        {
+            routeCanceled = true;
+        }
+        assert("Audit_CanceledCoreRouteRequestPropagates", routeCanceled);
+    }
+
+    private static async Task RunDnsWireTestsAsync(Action<string, bool> assert)
+    {
+        IPAddress ipv4Selected = DnsWireClient.SelectDnsServer(
+        [
+            (false, [IPAddress.Parse("9.9.9.9")]),
+            (true, [IPAddress.Loopback, IPAddress.Parse("8.8.4.4")])
+        ]);
+        assert("DnsWire_SelectsActiveNonLoopbackIpv4", ipv4Selected.Equals(IPAddress.Parse("8.8.4.4")));
+
+        IPAddress ipv6Selected = DnsWireClient.SelectDnsServer(
+        [
+            (true, [
+                IPAddress.IPv6Loopback,
+                IPAddress.Parse("fe80::1"),
+                IPAddress.Parse("fec0::1"),
+                IPAddress.Parse("2606:4700:4700::1111")
+            ])
+        ]);
+        assert("DnsWire_SelectsGlobalIpv6WhenIpv4Unavailable",
+            ipv6Selected.Equals(IPAddress.Parse("2606:4700:4700::1111")));
+
+        IPAddress fallbackSelected = DnsWireClient.SelectDnsServer(
+            [(true, [IPAddress.Loopback, IPAddress.IPv6Loopback])]);
+        assert("DnsWire_FallsBackToCloudflareResolver", fallbackSelected.Equals(IPAddress.Parse("1.1.1.1")));
+
+        const ushort txId = 0x1234;
+        byte[] txtQuery = DnsWireClient.BuildQuery(txId, "jamula.net.", DnsRecordType.Txt);
+        assert("DnsWire_BuildQueryEncodesHeaderQuestionAndEdns0",
+            txtQuery.Length > 27
+            && BinaryPrimitives.ReadUInt16BigEndian(txtQuery.AsSpan(0, 2)) == txId
+            && BinaryPrimitives.ReadUInt16BigEndian(txtQuery.AsSpan(4, 2)) == 1
+            && BinaryPrimitives.ReadUInt16BigEndian(txtQuery.AsSpan(10, 2)) == 1);
+
+        byte[] txtResponse = BuildTxtResponsePacket(txId, "jamula.net", ["v=spf1 ", "include:spf.protection.outlook.com -all"]);
+        DnsQueryResult parsedTxt = DnsWireClient.ParseResponse(txtResponse, txId, DnsRecordType.Txt);
+        assert("DnsWire_ParseResponseConcatenatesMultiSegmentTxtAndSkipsOtherTypes",
+            parsedTxt.Status == DnsLookupStatus.NoError
+            && parsedTxt.Records.Count == 1
+            && parsedTxt.Records[0] == "v=spf1 include:spf.protection.outlook.com -all");
+
+        byte[] mxResponse = BuildCompressedMxResponsePacket(txId);
+        DnsQueryResult parsedMx = DnsWireClient.ParseResponse(mxResponse, txId, DnsRecordType.Mx);
+        assert("DnsWire_ParseResponseReadsCompressedMxExchange",
+            parsedMx.Status == DnsLookupStatus.NoError
+            && parsedMx.Records.Count == 1
+            && parsedMx.Records[0] == "10 mail.jamula.net");
+
+        byte[] nxPacket = BuildHeaderOnlyResponse(txId, flagsHi: 0x81, flagsLo: 0x83, qdCount: 0, anCount: 0);
+        assert("DnsWire_ParseResponseMapsNxDomain",
+            DnsWireClient.ParseResponse(nxPacket, txId, DnsRecordType.Txt).Status == DnsLookupStatus.NxDomain);
+
+        byte[] servFailPacket = BuildHeaderOnlyResponse(txId, flagsHi: 0x81, flagsLo: 0x82, qdCount: 0, anCount: 0);
+        assert("DnsWire_ParseResponseMapsNonZeroRcodeToError",
+            DnsWireClient.ParseResponse(servFailPacket, txId, DnsRecordType.Txt).Status == DnsLookupStatus.Error);
+
+        assert("DnsWire_ParseResponseRejectsInvalidHeaders",
+            DnsWireClient.ParseResponse([1, 2, 3], txId, DnsRecordType.Txt).Status == DnsLookupStatus.Error
+            && DnsWireClient.ParseResponse(nxPacket, 0x9999, DnsRecordType.Txt).Status == DnsLookupStatus.Error
+            && DnsWireClient.ParseResponse(BuildHeaderOnlyResponse(txId, 0x01, 0x00, 0, 0), txId, DnsRecordType.Txt).Status == DnsLookupStatus.Error
+            && DnsWireClient.ParseResponse(BuildHeaderOnlyResponse(txId, 0x83, 0x80, 0, 0), txId, DnsRecordType.Txt).Status == DnsLookupStatus.Error);
+
+        byte[] truncatedQuestion = BuildHeaderOnlyResponse(txId, 0x81, 0x80, qdCount: 1, anCount: 0);
+        byte[] questionMissingQType = [.. BuildHeaderOnlyResponse(txId, 0x81, 0x80, qdCount: 1, anCount: 0), 3, (byte)'n', (byte)'e', (byte)'t', 0, 0, 1];
+        byte[] truncatedAnswerHeader = [.. BuildHeaderOnlyResponse(txId, 0x81, 0x80, qdCount: 0, anCount: 1), 0, 0, 16];
+        byte[] answerExceedsLength =
+        [
+            .. BuildHeaderOnlyResponse(txId, 0x81, 0x80, qdCount: 0, anCount: 1),
+            0, 0, 16, 0, 1, 0, 0, 0, 60, 0, 10, 1, (byte)'a'
+        ];
+        byte[] badTxtSegment =
+        [
+            .. BuildHeaderOnlyResponse(txId, 0x81, 0x80, qdCount: 0, anCount: 1),
+            0, 0, 16, 0, 1, 0, 0, 0, 60, 0, 2, 5, (byte)'a'
+        ];
+        byte[] shortMxRdata =
+        [
+            .. BuildHeaderOnlyResponse(txId, 0x81, 0x80, qdCount: 0, anCount: 1),
+            0, 0, 15, 0, 1, 0, 0, 0, 60, 0, 2, 0, 10
+        ];
+        byte[] trailingMxRdata =
+        [
+            .. BuildHeaderOnlyResponse(txId, 0x81, 0x80, qdCount: 0, anCount: 1),
+            0, 0, 15, 0, 1, 0, 0, 0, 60, 0, 5, 0, 10, 0, 99, 99
+        ];
+        byte[] loopPointerPacket =
+        [
+            .. BuildHeaderOnlyResponse(txId, 0x81, 0x80, qdCount: 1, anCount: 0),
+            0xC0, 12, 0, 16, 0, 1
+        ];
+        byte[] danglingPointerPacket =
+        [
+            .. BuildHeaderOnlyResponse(txId, 0x81, 0x80, qdCount: 1, anCount: 0),
+            0xC0
+        ];
+        byte[] reservedLabelFlagsPacket =
+        [
+            .. BuildHeaderOnlyResponse(txId, 0x81, 0x80, qdCount: 1, anCount: 0),
+            0x40, 0, 16, 0, 1
+        ];
+        byte[] overlongLabelPacket =
+        [
+            .. BuildHeaderOnlyResponse(txId, 0x81, 0x80, qdCount: 1, anCount: 0),
+            20, (byte)'a', 0, 16, 0, 1
+        ];
+        byte[] badMxNamePacket =
+        [
+            .. BuildHeaderOnlyResponse(txId, 0x81, 0x80, qdCount: 0, anCount: 1),
+            0, 0, 15, 0, 1, 0, 0, 0, 60, 0, 4, 0, 10, 0x40, 0
+        ];
+
+        assert("DnsWire_ParseResponseRejectsMalformedSectionsAndPointers",
+            DnsWireClient.ParseResponse(truncatedQuestion, txId, DnsRecordType.Txt).Status == DnsLookupStatus.Error
+            && DnsWireClient.ParseResponse(questionMissingQType, txId, DnsRecordType.Txt).Status == DnsLookupStatus.Error
+            && DnsWireClient.ParseResponse(truncatedAnswerHeader, txId, DnsRecordType.Txt).Status == DnsLookupStatus.Error
+            && DnsWireClient.ParseResponse(answerExceedsLength, txId, DnsRecordType.Txt).Status == DnsLookupStatus.Error
+            && DnsWireClient.ParseResponse(badTxtSegment, txId, DnsRecordType.Txt).Status == DnsLookupStatus.Error
+            && DnsWireClient.ParseResponse(shortMxRdata, txId, DnsRecordType.Mx).Status == DnsLookupStatus.Error
+            && DnsWireClient.ParseResponse(trailingMxRdata, txId, DnsRecordType.Mx).Status == DnsLookupStatus.Error
+            && DnsWireClient.ParseResponse(badMxNamePacket, txId, DnsRecordType.Mx).Status == DnsLookupStatus.Error
+            && DnsWireClient.ParseResponse(loopPointerPacket, txId, DnsRecordType.Txt).Status == DnsLookupStatus.Error
+            && DnsWireClient.ParseResponse(danglingPointerPacket, txId, DnsRecordType.Txt).Status == DnsLookupStatus.Error
+            && DnsWireClient.ParseResponse(reservedLabelFlagsPacket, txId, DnsRecordType.Txt).Status == DnsLookupStatus.Error
+            && DnsWireClient.ParseResponse(overlongLabelPacket, txId, DnsRecordType.Txt).Status == DnsLookupStatus.Error);
+
+        DnsQueryResult transportOk = await DnsWireClient.QueryWithTransportAsync(
+            "jamula.net",
+            DnsRecordType.Txt,
+            txId,
+            (_, _) => Task.FromResult(txtResponse),
+            CancellationToken.None);
+        DnsQueryResult transportSocketErr = await DnsWireClient.QueryWithTransportAsync(
+            "jamula.net",
+            DnsRecordType.Txt,
+            txId,
+            (_, _) => Task.FromException<byte[]>(new SocketException((int)SocketError.TimedOut)),
+            CancellationToken.None);
+        DnsQueryResult transportIoErr = await DnsWireClient.QueryWithTransportAsync(
+            "jamula.net",
+            DnsRecordType.Txt,
+            txId,
+            (_, _) => Task.FromException<byte[]>(new IOException("broken pipe")),
+            CancellationToken.None);
+        DnsQueryResult transportTimeoutErr = await DnsWireClient.QueryWithTransportAsync(
+            "jamula.net",
+            DnsRecordType.Txt,
+            txId,
+            (_, _) => Task.FromException<byte[]>(new TaskCanceledException("udp timeout")),
+            CancellationToken.None);
+
+        using var dnsCancelCts = new CancellationTokenSource();
+        dnsCancelCts.Cancel();
+        bool dnsCanceled = false;
+        try
+        {
+            await DnsWireClient.QueryWithTransportAsync(
+                "jamula.net",
+                DnsRecordType.Txt,
+                txId,
+                (_, ct) => Task.FromCanceled<byte[]>(ct),
+                dnsCancelCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            dnsCanceled = true;
+        }
+
+        assert("DnsWire_QueryWithTransportHandlesSuccessErrorsAndCancellation",
+            transportOk.Status == DnsLookupStatus.NoError
+            && transportSocketErr.Status == DnsLookupStatus.Error
+            && transportIoErr.Status == DnsLookupStatus.Error
+            && transportTimeoutErr.Status == DnsLookupStatus.Error
+            && dnsCanceled);
+    }
+
+    private static byte[] BuildHeaderOnlyResponse(
+        ushort id,
+        byte flagsHi,
+        byte flagsLo,
+        ushort qdCount,
+        ushort anCount)
+    {
+        byte[] header = new byte[12];
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(0, 2), id);
+        header[2] = flagsHi;
+        header[3] = flagsLo;
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4, 2), qdCount);
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(6, 2), anCount);
+        return header;
+    }
+
+    private static byte[] BuildTxtResponsePacket(ushort id, string domain, string[] txtSegments)
+    {
+        using var ms = new MemoryStream();
+        ms.Write(BuildHeaderOnlyResponse(id, 0x81, 0x80, qdCount: 1, anCount: 3));
+        WriteDnsName(ms, domain);
+        WriteUInt16(ms, 16); // QTYPE TXT
+        WriteUInt16(ms, 1);  // QCLASS IN
+
+        // Answer 1: ignored A record (type 1, class IN)
+        ms.Write([0xC0, 12]);
+        WriteUInt16(ms, 1);
+        WriteUInt16(ms, 1);
+        WriteUInt32(ms, 60);
+        WriteUInt16(ms, 4);
+        ms.Write([20, 109, 133, 32]);
+
+        // Answer 2: ignored non-IN class record (type 16, class CH=3)
+        ms.Write([0xC0, 12]);
+        WriteUInt16(ms, 16);
+        WriteUInt16(ms, 3);
+        WriteUInt32(ms, 60);
+        WriteUInt16(ms, 2);
+        ms.Write([1, (byte)'x']);
+
+        // Answer 3: multi-segment TXT record
+        using var rdata = new MemoryStream();
+        foreach (string seg in txtSegments)
+        {
+            byte[] utf8 = Encoding.UTF8.GetBytes(seg);
+            rdata.WriteByte((byte)utf8.Length);
+            rdata.Write(utf8);
+        }
+        byte[] rdataBytes = rdata.ToArray();
+        ms.Write([0xC0, 12]);
+        WriteUInt16(ms, 16);
+        WriteUInt16(ms, 1);
+        WriteUInt32(ms, 300);
+        WriteUInt16(ms, (ushort)rdataBytes.Length);
+        ms.Write(rdataBytes);
+        return ms.ToArray();
+    }
+
+    private static byte[] BuildCompressedMxResponsePacket(ushort id)
+    {
+        using var ms = new MemoryStream();
+        ms.Write(BuildHeaderOnlyResponse(id, 0x81, 0x80, qdCount: 1, anCount: 1));
+        // Question at offset 12: jamula.net
+        WriteDnsName(ms, "jamula.net");
+        WriteUInt16(ms, 15);
+        WriteUInt16(ms, 1);
+
+        // Answer: compressed owner 0xC0 0x0C, MX pref 10, exchange "mail" + pointer to offset 12 ("jamula.net")
+        ms.Write([0xC0, 12]);
+        WriteUInt16(ms, 15);
+        WriteUInt16(ms, 1);
+        WriteUInt32(ms, 300);
+        byte[] mxRdata = [0, 10, 4, (byte)'m', (byte)'a', (byte)'i', (byte)'l', 0xC0, 12];
+        WriteUInt16(ms, (ushort)mxRdata.Length);
+        ms.Write(mxRdata);
+        return ms.ToArray();
+    }
+
+    private static void WriteDnsName(Stream stream, string domain)
+    {
+        foreach (string label in domain.Split('.', StringSplitOptions.RemoveEmptyEntries))
+        {
+            byte[] bytes = Encoding.ASCII.GetBytes(label);
+            stream.WriteByte((byte)bytes.Length);
+            stream.Write(bytes);
+        }
+        stream.WriteByte(0);
+    }
+
+    private static void WriteUInt16(Stream stream, ushort value)
+    {
+        Span<byte> buf = stackalloc byte[2];
+        BinaryPrimitives.WriteUInt16BigEndian(buf, value);
+        stream.Write(buf);
+    }
+
+    private static void WriteUInt32(Stream stream, uint value)
+    {
+        Span<byte> buf = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(buf, value);
+        stream.Write(buf);
     }
 }
 

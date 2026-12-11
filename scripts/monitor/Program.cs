@@ -1,14 +1,15 @@
 // Jamula hostname uptime and apex A-record drift monitor.
 //
 // Usage:
-//   JamulaMonitor              — run live DNS + HTTPS checks
-//   JamulaMonitor --self-test  — run offline monitor self-tests
+//   JamulaMonitor                           — run live DNS + HTTPS checks
+//   JamulaMonitor --self-test               — run offline monitor self-tests
+//   JamulaMonitor --audit-readiness [--json] — run read-only post-release readiness audit
 //
 // Exit codes:
-//   0  All checks passed
+//   0  All required checks passed (may include ADVISORY/WARN findings in --audit-readiness)
 //   1  DNS: no IPv4 A record resolved for apex host
 //   2  DNS: A record mismatch — IP drift detected
-//   3  HTTPS: request failed or timed out
+//   3  HTTPS / global budget: request failed or timed out
 //   4  HTTPS: non-200 status code
 //   5  Canonical: no <link rel="canonical"> tag in response HTML
 //   6  Canonical: tag found but href attribute is absent or empty
@@ -16,11 +17,17 @@
 //   8  HTTP-to-HTTPS: redirect is missing or violates the same-host policy
 //   9  Content: expected successful-page content is absent
 //  10  Not found: expected HTTP 404 experience is absent
+//  11  Readiness: /release.json failed, invalid, or diverged across the 4 HTTPS origins
+//  12  Readiness: core canonical route (/robots.txt, /sitemap-index.xml, /llms.txt, /tech/) failed
+//  13  Readiness: required domain DNS posture (MX, v=spf1, google-site-verification) failed
 
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 // ── Entry point ───────────────────────────────────────────────────────────────
@@ -29,12 +36,35 @@ return await MonitorCli.ExecuteAsync(args);
 
 static class MonitorCli
 {
+    public const string UsageText = "Usage: JamulaMonitor [--self-test | --audit-readiness [--json]]";
+
     public static Task<int> ExecuteAsync(string[] args) =>
-        ExecuteAsync(args, Monitor.RunAsync, Process.Start, TimeSpan.FromSeconds(110), Console.Error);
+        ExecuteAsync(
+            args,
+            Monitor.RunAsync,
+            ReadinessAuditor.RunAsync,
+            Process.Start,
+            TimeSpan.FromSeconds(110),
+            Console.Error);
+
+    internal static Task<int> ExecuteAsync(
+        string[] args,
+        Func<CancellationToken, Task<int>> runMonitorAsync,
+        Func<ProcessStartInfo, Process?> startProcess,
+        TimeSpan budget,
+        TextWriter errorOutput) =>
+        ExecuteAsync(
+            args,
+            runMonitorAsync,
+            ReadinessAuditor.RunAsync,
+            startProcess,
+            budget,
+            errorOutput);
 
     internal static async Task<int> ExecuteAsync(
         string[] args,
         Func<CancellationToken, Task<int>> runMonitorAsync,
+        Func<bool, CancellationToken, Task<int>> runAuditAsync,
         Func<ProcessStartInfo, Process?> startProcess,
         TimeSpan budget,
         TextWriter errorOutput)
@@ -42,16 +72,19 @@ static class MonitorCli
         if (args.Length == 1 && args[0] == "--self-test")
             return await RunSelfTestsAsync(startProcess, errorOutput);
 
-        if (args.Length > 0)
+        bool isAudit = args is ["--audit-readiness"] or ["--audit-readiness", "--json"];
+        if (args.Length > 0 && !isAudit)
         {
-            errorOutput.WriteLine("Usage: JamulaMonitor [--self-test]");
+            errorOutput.WriteLine(UsageText);
             return 64;
         }
 
         using var cts = new CancellationTokenSource(budget);
         try
         {
-            return await runMonitorAsync(cts.Token);
+            return isAudit
+                ? await runAuditAsync(args.Length == 2, cts.Token)
+                : await runMonitorAsync(cts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -116,6 +149,11 @@ static class Config
         "www.jamula.net",
         "jamula.com",
         "www.jamula.com"
+    ];
+    public static readonly string[] AuditDomains =
+    [
+        "jamula.net",
+        "jamula.com"
     ];
 }
 
@@ -433,4 +471,821 @@ static class Monitor
             or HttpStatusCode.SeeOther
             or HttpStatusCode.TemporaryRedirect
             or HttpStatusCode.PermanentRedirect;
+}
+
+// ── Read-only post-release readiness audit (--audit-readiness) ────────────────
+
+enum DnsRecordType : ushort
+{
+    Mx = 15,
+    Txt = 16
+}
+
+enum DnsLookupStatus
+{
+    NoError,
+    NxDomain,
+    Error
+}
+
+sealed record DnsQueryResult(
+    DnsLookupStatus Status,
+    IReadOnlyList<string> Records,
+    string? Diagnostic = null);
+
+sealed record ReadinessFinding(
+    string CheckId,
+    string Target,
+    string Status,
+    string Severity,
+    string Detail);
+
+sealed record CoreRouteSpec(
+    string CheckId,
+    string Path,
+    string[] AllowedMediaTypes,
+    string[] RequiredMarkers,
+    string? ExpectedCanonicalUrl = null);
+
+static class ReadinessAuditor
+{
+    private static readonly Regex SemverPattern =
+        new(@"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$", RegexOptions.CultureInvariant);
+
+    private static readonly Regex RevisionShaPattern =
+        new(@"^[0-9a-f]{40}$", RegexOptions.CultureInvariant);
+
+    internal static readonly CoreRouteSpec[] CoreRoutes =
+    [
+        new(
+            "route-robots-txt",
+            "/robots.txt",
+            ["text/plain"],
+            ["User-agent: *", "Sitemap: https://jamula.net/sitemap-index.xml"]),
+        new(
+            "route-sitemap-index",
+            "/sitemap-index.xml",
+            ["application/xml", "text/xml"],
+            ["<sitemapindex", "https://jamula.net/sitemap-0.xml"]),
+        new(
+            "route-llms-txt",
+            "/llms.txt",
+            ["text/plain"],
+            ["# Jamula", "Canonical site: https://jamula.net/", "## Technical Notes"]),
+        new(
+            "route-tech-index",
+            "/tech/",
+            ["text/html"],
+            ["Technical notes", "/llms.txt"],
+            "https://jamula.net/tech/")
+    ];
+
+    public static Task<int> RunAsync(bool jsonOutput, CancellationToken ct) =>
+        RunAsync(
+            jsonOutput,
+            ct,
+            Monitor.CreateProductionHandler,
+            DnsWireClient.QueryLiveAsync,
+            Console.Out);
+
+    internal static async Task<int> RunAsync(
+        bool jsonOutput,
+        CancellationToken ct,
+        Func<HttpMessageHandler> createHandler,
+        Func<string, DnsRecordType, CancellationToken, Task<DnsQueryResult>> queryDnsAsync,
+        TextWriter output)
+    {
+        var findings = new List<ReadinessFinding>();
+        int firstFailure = 0;
+
+        void RecordFailure(int exitCode, string checkId, string target, string detail)
+        {
+            findings.Add(new ReadinessFinding(checkId, target, "FAIL", "ERROR", detail));
+            if (firstFailure == 0)
+                firstFailure = exitCode;
+        }
+
+        string? convergedVersion = null;
+        string? convergedRevision = null;
+        bool releaseConverged = false;
+
+        using (HttpMessageHandler handler = createHandler())
+        using (var client = new HttpClient(handler, disposeHandler: false)
+        {
+            Timeout = TimeSpan.FromSeconds(8)
+        })
+        {
+            var observedReleases = new List<(string Host, string Version, string Revision)>();
+            foreach (string host in Config.ApprovedHosts)
+            {
+                Uri releaseUri = new($"https://{host}/release.json");
+                var releaseCheck = await CheckReleaseOriginAsync(client, releaseUri, ct);
+                if (releaseCheck.Error is not null)
+                {
+                    RecordFailure(11, "release-json", releaseUri.AbsoluteUri, releaseCheck.Error);
+                }
+                else
+                {
+                    observedReleases.Add((host, releaseCheck.Version!, releaseCheck.Revision!));
+                    findings.Add(new ReadinessFinding(
+                        "release-json",
+                        releaseUri.AbsoluteUri,
+                        "PASS",
+                        "INFO",
+                        $"HTTP 200 {releaseCheck.MediaType} version={releaseCheck.Version} revision={releaseCheck.Revision}"));
+                }
+            }
+
+            var distinctReleases = observedReleases
+                .Select(item => (item.Version, item.Revision))
+                .Distinct()
+                .ToList();
+
+            if (observedReleases.Count == Config.ApprovedHosts.Length && distinctReleases.Count == 1)
+            {
+                releaseConverged = true;
+                (convergedVersion, convergedRevision) = distinctReleases[0];
+                findings.Add(new ReadinessFinding(
+                    "release-convergence",
+                    "all-4-origins",
+                    "PASS",
+                    "INFO",
+                    $"All 4 HTTPS origins serve identical version={convergedVersion} revision={convergedRevision}."));
+            }
+            else
+            {
+                string summary = observedReleases.Count == 0
+                    ? "no origins returned a valid /release.json payload"
+                    : string.Join(", ", observedReleases.Select(r => $"{r.Host}={r.Version}@{r.Revision}"));
+                RecordFailure(
+                    11,
+                    "release-convergence",
+                    "all-4-origins",
+                    $"Expected identical /release.json across all {Config.ApprovedHosts.Length} origins; observed [{summary}].");
+            }
+
+            foreach (CoreRouteSpec route in CoreRoutes)
+            {
+                Uri routeUri = new($"https://{Config.ApexHost}{route.Path}");
+                string? routeError = await CheckCoreRouteAsync(client, routeUri, route, ct);
+                if (routeError is not null)
+                {
+                    RecordFailure(12, route.CheckId, routeUri.AbsoluteUri, routeError);
+                }
+                else
+                {
+                    findings.Add(new ReadinessFinding(
+                        route.CheckId,
+                        routeUri.AbsoluteUri,
+                        "PASS",
+                        "INFO",
+                        "HTTP 200 with expected content-type and markers."));
+                }
+            }
+        }
+
+        foreach (string domain in Config.AuditDomains)
+        {
+            await CheckDomainDnsPostureAsync(domain, queryDnsAsync, findings, RecordFailure, ct);
+        }
+
+        int passCount = findings.Count(f => f.Status == "PASS");
+        int warnCount = findings.Count(f => f.Status == "WARN");
+        int failCount = findings.Count(f => f.Status == "FAIL");
+        string overallStatus = failCount > 0
+            ? "FAIL"
+            : warnCount > 0
+                ? "WARN"
+                : "PASS";
+
+        if (jsonOutput)
+        {
+            WriteJsonReport(
+                output,
+                overallStatus,
+                firstFailure,
+                releaseConverged,
+                convergedVersion,
+                convergedRevision,
+                passCount,
+                warnCount,
+                failCount,
+                findings);
+        }
+        else
+        {
+            WriteTextReport(
+                output,
+                overallStatus,
+                releaseConverged,
+                convergedVersion,
+                convergedRevision,
+                passCount,
+                warnCount,
+                failCount,
+                findings);
+        }
+
+        return firstFailure;
+    }
+
+    private static async Task<(string? Version, string? Revision, string? MediaType, string? Error)> CheckReleaseOriginAsync(
+        HttpClient client,
+        Uri releaseUri,
+        CancellationToken ct)
+    {
+        try
+        {
+            using var response = await client.GetAsync(releaseUri, ct);
+            int statusCode = (int)response.StatusCode;
+            if (statusCode != 200)
+                return (null, null, null, $"returned HTTP {statusCode}; expected 200.");
+
+            string mediaType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
+            if (!mediaType.Contains("json", StringComparison.OrdinalIgnoreCase))
+            {
+                return (null, null, null,
+                    $"unexpected content-type '{(mediaType.Length == 0 ? "(absent)" : mediaType)}'; expected application/json.");
+            }
+
+            string payload = await response.Content.ReadAsStringAsync(ct);
+            var parsed = TryParseReleasePayload(payload);
+            return parsed.Error is not null
+                ? (null, null, null, parsed.Error)
+                : (parsed.Version, parsed.Revision, mediaType, null);
+        }
+        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            return (null, null, null, $"request timed out: {ex.Message}");
+        }
+        catch (HttpRequestException ex)
+        {
+            return (null, null, null, $"request failed: {ex.Message}");
+        }
+    }
+
+    internal static (string? Version, string? Revision, string? Error) TryParseReleasePayload(string payload)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(payload);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                return (null, null, "/release.json root must be a JSON object.");
+
+            string? version = document.RootElement.TryGetProperty("version", out JsonElement vProp)
+                && vProp.ValueKind == JsonValueKind.String
+                    ? vProp.GetString()
+                    : null;
+            if (version is null || !SemverPattern.IsMatch(version))
+                return (null, null, "missing or invalid semver 'version' property.");
+
+            string? revision = document.RootElement.TryGetProperty("revision", out JsonElement rProp)
+                && rProp.ValueKind == JsonValueKind.String
+                    ? rProp.GetString()
+                    : null;
+            if (revision is null || !RevisionShaPattern.IsMatch(revision))
+                return (null, null, "missing or invalid 40-char lowercase hex 'revision' property.");
+
+            return (version, revision, null);
+        }
+        catch (JsonException ex)
+        {
+            return (null, null, $"malformed JSON: {ex.Message}");
+        }
+    }
+
+    private static async Task<string?> CheckCoreRouteAsync(
+        HttpClient client,
+        Uri routeUri,
+        CoreRouteSpec spec,
+        CancellationToken ct)
+    {
+        try
+        {
+            using var response = await client.GetAsync(routeUri, ct);
+            int statusCode = (int)response.StatusCode;
+            if (statusCode != 200)
+                return $"returned HTTP {statusCode}; expected 200.";
+
+            string mediaType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
+            if (!spec.AllowedMediaTypes.Any(expected =>
+                    string.Equals(mediaType, expected, StringComparison.OrdinalIgnoreCase)))
+            {
+                return $"unexpected content-type '{(mediaType.Length == 0 ? "(absent)" : mediaType)}'; "
+                    + $"expected [{string.Join(", ", spec.AllowedMediaTypes)}].";
+            }
+
+            string body = await response.Content.ReadAsStringAsync(ct);
+            foreach (string marker in spec.RequiredMarkers)
+            {
+                if (!body.Contains(marker, StringComparison.Ordinal))
+                    return $"missing expected content marker '{marker}'.";
+            }
+
+            if (spec.ExpectedCanonicalUrl is not null)
+            {
+                var (canonicalResult, canonicalHref) = CanonicalParser.Extract(body);
+                if (canonicalResult != CanonicalResult.Ok || canonicalHref != spec.ExpectedCanonicalUrl)
+                {
+                    return $"expected canonical '{spec.ExpectedCanonicalUrl}', "
+                        + $"got '{canonicalHref ?? canonicalResult.ToString()}'.";
+                }
+            }
+
+            return null;
+        }
+        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            return $"request timed out: {ex.Message}";
+        }
+        catch (HttpRequestException ex)
+        {
+            return $"request failed: {ex.Message}";
+        }
+    }
+
+    private static async Task CheckDomainDnsPostureAsync(
+        string domain,
+        Func<string, DnsRecordType, CancellationToken, Task<DnsQueryResult>> queryDnsAsync,
+        List<ReadinessFinding> findings,
+        Action<int, string, string, string> recordFailure,
+        CancellationToken ct)
+    {
+        DnsQueryResult mxResult = await queryDnsAsync(domain, DnsRecordType.Mx, ct);
+        var validMx = mxResult.Status == DnsLookupStatus.NoError
+            ? mxResult.Records.Where(IsNonNullMxRecord).ToList()
+            : [];
+        if (mxResult.Status != DnsLookupStatus.NoError || validMx.Count == 0)
+        {
+            string reason = mxResult.Status == DnsLookupStatus.Error
+                ? $"MX query error: {mxResult.Diagnostic ?? "lookup failed"}"
+                : $"no active MX record found ({mxResult.Status}).";
+            recordFailure(13, "dns-mx", domain, reason);
+        }
+        else
+        {
+            findings.Add(new ReadinessFinding(
+                "dns-mx",
+                domain,
+                "PASS",
+                "INFO",
+                $"MX present ({validMx.Count} record(s): {string.Join("; ", validMx)})."));
+        }
+
+        DnsQueryResult txtResult = await queryDnsAsync(domain, DnsRecordType.Txt, ct);
+        if (txtResult.Status == DnsLookupStatus.Error)
+        {
+            string errorDetail = $"TXT query error: {txtResult.Diagnostic ?? "lookup failed"}";
+            recordFailure(13, "dns-spf", domain, errorDetail);
+            recordFailure(13, "dns-google-site-verification", domain, errorDetail);
+        }
+        else
+        {
+            string? spfRecord = txtResult.Records.FirstOrDefault(IsSpfRecord);
+            if (spfRecord is null)
+            {
+                recordFailure(13, "dns-spf", domain, "missing v=spf1 TXT record.");
+            }
+            else
+            {
+                findings.Add(new ReadinessFinding(
+                    "dns-spf",
+                    domain,
+                    "PASS",
+                    "INFO",
+                    $"SPF TXT present ({spfRecord})."));
+            }
+
+            int gsvCount = txtResult.Records.Count(IsGoogleSiteVerificationRecord);
+            if (gsvCount == 0)
+            {
+                recordFailure(
+                    13,
+                    "dns-google-site-verification",
+                    domain,
+                    "missing google-site-verification TXT record.");
+            }
+            else
+            {
+                findings.Add(new ReadinessFinding(
+                    "dns-google-site-verification",
+                    domain,
+                    "PASS",
+                    "INFO",
+                    $"google-site-verification TXT present ({gsvCount} record(s))."));
+            }
+        }
+
+        string dmarcHost = $"_dmarc.{domain}";
+        DnsQueryResult dmarcResult = await queryDnsAsync(dmarcHost, DnsRecordType.Txt, ct);
+        if (dmarcResult.Status == DnsLookupStatus.Error)
+        {
+            recordFailure(
+                13,
+                "dns-dmarc",
+                dmarcHost,
+                $"DMARC TXT query error: {dmarcResult.Diagnostic ?? "lookup failed"}");
+            return;
+        }
+
+        string? dmarcRecord = dmarcResult.Records.FirstOrDefault(IsDmarcRecord);
+        if (dmarcRecord is null)
+        {
+            string stateLabel = dmarcResult.Status == DnsLookupStatus.NxDomain
+                ? "NXDOMAIN"
+                : "no v=DMARC1 TXT record";
+            findings.Add(new ReadinessFinding(
+                "dns-dmarc",
+                dmarcHost,
+                "WARN",
+                "ADVISORY",
+                $"Missing _dmarc TXT policy ({stateLabel}); publish v=DMARC1 TXT before external inquiry cutover."));
+        }
+        else
+        {
+            findings.Add(new ReadinessFinding(
+                "dns-dmarc",
+                dmarcHost,
+                "PASS",
+                "INFO",
+                $"DMARC TXT present ({dmarcRecord})."));
+        }
+    }
+
+    private static bool IsNonNullMxRecord(string record)
+    {
+        string trimmed = record.Trim();
+        int space = trimmed.IndexOf(' ');
+        string exchange = (space >= 0 ? trimmed[(space + 1)..] : trimmed).Trim().TrimEnd('.');
+        return exchange.Length > 0;
+    }
+
+    private static bool IsSpfRecord(string record) =>
+        record.Equals("v=spf1", StringComparison.OrdinalIgnoreCase)
+        || record.StartsWith("v=spf1 ", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsGoogleSiteVerificationRecord(string record) =>
+        record.StartsWith("google-site-verification=", StringComparison.Ordinal)
+        && record.Length > "google-site-verification=".Length;
+
+    private static bool IsDmarcRecord(string record) =>
+        record.Equals("v=DMARC1", StringComparison.OrdinalIgnoreCase)
+        || record.StartsWith("v=DMARC1;", StringComparison.OrdinalIgnoreCase)
+        || record.StartsWith("v=DMARC1 ", StringComparison.OrdinalIgnoreCase);
+
+    private static void WriteTextReport(
+        TextWriter output,
+        string overallStatus,
+        bool releaseConverged,
+        string? version,
+        string? revision,
+        int passCount,
+        int warnCount,
+        int failCount,
+        IReadOnlyList<ReadinessFinding> findings)
+    {
+        foreach (ReadinessFinding finding in findings)
+        {
+            string prefix = finding.Status == "FAIL" ? "::error::" : string.Empty;
+            output.WriteLine(
+                $"{prefix}[{finding.Status}] [{finding.Severity}] {finding.CheckId} ({finding.Target}): {finding.Detail}");
+        }
+
+        string releaseLabel = releaseConverged ? $"{version}@{revision}" : "diverged";
+        output.WriteLine(
+            $"Readiness audit summary: status={overallStatus} release={releaseLabel} pass={passCount} warn={warnCount} fail={failCount}");
+    }
+
+    private static void WriteJsonReport(
+        TextWriter output,
+        string overallStatus,
+        int exitCode,
+        bool releaseConverged,
+        string? version,
+        string? revision,
+        int passCount,
+        int warnCount,
+        int failCount,
+        IReadOnlyList<ReadinessFinding> findings)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("overallStatus", overallStatus);
+            writer.WriteNumber("exitCode", exitCode);
+            writer.WriteStartObject("convergedRelease");
+            writer.WriteBoolean("converged", releaseConverged);
+            writer.WriteString("version", version);
+            writer.WriteString("revision", revision);
+            writer.WriteEndObject();
+            writer.WriteStartObject("counts");
+            writer.WriteNumber("pass", passCount);
+            writer.WriteNumber("warn", warnCount);
+            writer.WriteNumber("fail", failCount);
+            writer.WriteEndObject();
+            writer.WriteStartArray("findings");
+            foreach (ReadinessFinding finding in findings)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("checkId", finding.CheckId);
+                writer.WriteString("target", finding.Target);
+                writer.WriteString("status", finding.Status);
+                writer.WriteString("severity", finding.Severity);
+                writer.WriteString("detail", finding.Detail);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        output.WriteLine(Encoding.UTF8.GetString(stream.ToArray()));
+    }
+}
+
+// ── Minimal RFC 1035 MX/TXT wire client (zero third-party dependencies) ───────
+
+static class DnsWireClient
+{
+    private static int NextQueryId = 0x4A40;
+
+    public static Task<DnsQueryResult> QueryLiveAsync(
+        string domain,
+        DnsRecordType recordType,
+        CancellationToken ct)
+    {
+        IPAddress server = SelectDnsServer(
+            NetworkInterface.GetAllNetworkInterfaces()
+                .Select(ni => (
+                    Equals(ni.OperationalStatus, OperationalStatus.Up),
+                    (IEnumerable<IPAddress>)ni.GetIPProperties().DnsAddresses)));
+        ushort queryId = unchecked((ushort)Interlocked.Increment(ref NextQueryId));
+        return QueryWithTransportAsync(
+            domain,
+            recordType,
+            queryId,
+            (packet, token) => SendUdpAsync(new IPEndPoint(server, 53), packet, token),
+            ct);
+    }
+
+    internal static IPAddress SelectDnsServer(
+        IEnumerable<(bool IsUp, IEnumerable<IPAddress> Addresses)> adapters)
+    {
+        var activeAddresses = adapters
+            .Where(adapter => adapter.IsUp)
+            .SelectMany(adapter => adapter.Addresses)
+            .ToList();
+
+        return activeAddresses.FirstOrDefault(ip =>
+                ip.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(ip))
+            ?? activeAddresses.FirstOrDefault(ip =>
+                ip.AddressFamily == AddressFamily.InterNetworkV6
+                && !IPAddress.IsLoopback(ip)
+                && !ip.IsIPv6SiteLocal
+                && !ip.IsIPv6LinkLocal)
+            ?? IPAddress.Parse("1.1.1.1");
+    }
+
+    internal static async Task<DnsQueryResult> QueryWithTransportAsync(
+        string domain,
+        DnsRecordType recordType,
+        ushort queryId,
+        Func<byte[], CancellationToken, Task<byte[]>> sendUdpAsync,
+        CancellationToken ct)
+    {
+        byte[] query = BuildQuery(queryId, domain, recordType);
+        try
+        {
+            byte[] udpPacket = await sendUdpAsync(query, ct);
+            return ParseResponse(udpPacket, queryId, recordType);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is SocketException or IOException or TaskCanceledException)
+        {
+            return new DnsQueryResult(DnsLookupStatus.Error, [], ex.Message);
+        }
+    }
+
+    internal static byte[] BuildQuery(ushort queryId, string domain, DnsRecordType recordType)
+    {
+        string normalized = domain.Trim().TrimEnd('.');
+        string[] labels = normalized.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        using var buffer = new MemoryStream(64);
+        Span<byte> header = stackalloc byte[12];
+        BinaryPrimitives.WriteUInt16BigEndian(header[0..2], queryId);
+        BinaryPrimitives.WriteUInt16BigEndian(header[2..4], 0x0100); // RD=1
+        BinaryPrimitives.WriteUInt16BigEndian(header[4..6], 1);      // QDCOUNT=1
+        BinaryPrimitives.WriteUInt16BigEndian(header[10..12], 1);    // ARCOUNT=1 (EDNS0 OPT)
+        buffer.Write(header);
+
+        foreach (string label in labels)
+        {
+            byte[] ascii = Encoding.ASCII.GetBytes(label);
+            buffer.WriteByte((byte)ascii.Length);
+            buffer.Write(ascii);
+        }
+        buffer.WriteByte(0); // root label
+
+        Span<byte> footer = stackalloc byte[15];
+        BinaryPrimitives.WriteUInt16BigEndian(footer[0..2], (ushort)recordType);
+        BinaryPrimitives.WriteUInt16BigEndian(footer[2..4], 1); // CLASS IN
+        footer[4] = 0; // EDNS0 root name
+        BinaryPrimitives.WriteUInt16BigEndian(footer[5..7], 41);   // OPT pseudo-RR
+        BinaryPrimitives.WriteUInt16BigEndian(footer[7..9], 4096); // 4096-byte UDP payload
+        buffer.Write(footer);
+        return buffer.ToArray();
+    }
+
+    internal static DnsQueryResult ParseResponse(
+        ReadOnlySpan<byte> packet,
+        ushort expectedId,
+        DnsRecordType expectedType)
+    {
+        if (packet.Length < 12)
+            return new DnsQueryResult(DnsLookupStatus.Error, [], "DNS packet shorter than 12-byte header.");
+
+        ushort id = BinaryPrimitives.ReadUInt16BigEndian(packet[0..2]);
+        if (id != expectedId)
+            return new DnsQueryResult(DnsLookupStatus.Error, [], "DNS transaction ID mismatch.");
+
+        if ((packet[2] & 0x80) == 0)
+            return new DnsQueryResult(DnsLookupStatus.Error, [], "DNS packet is not a response.");
+
+        if ((packet[2] & 0x02) != 0)
+            return new DnsQueryResult(DnsLookupStatus.Error, [], "DNS UDP response truncated.");
+
+        int rcode = packet[3] & 0x0F;
+        if (rcode == 3)
+            return new DnsQueryResult(DnsLookupStatus.NxDomain, []);
+        if (rcode != 0)
+            return new DnsQueryResult(DnsLookupStatus.Error, [], $"DNS server returned RCODE {rcode}.");
+
+        ushort questionCount = BinaryPrimitives.ReadUInt16BigEndian(packet[4..6]);
+        ushort answerCount = BinaryPrimitives.ReadUInt16BigEndian(packet[6..8]);
+        int offset = 12;
+
+        for (int q = 0; q < questionCount; q++)
+        {
+            if (!TrySkipName(packet, ref offset) || offset + 4 > packet.Length)
+                return new DnsQueryResult(DnsLookupStatus.Error, [], "Malformed DNS question section.");
+            offset += 4;
+        }
+
+        var records = new List<string>();
+        for (int a = 0; a < answerCount; a++)
+        {
+            if (!TrySkipName(packet, ref offset) || offset + 10 > packet.Length)
+                return new DnsQueryResult(DnsLookupStatus.Error, [], "Malformed DNS answer header.");
+
+            ushort rrType = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(offset, 2));
+            ushort rrClass = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(offset + 2, 2));
+            ushort rdLength = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(offset + 8, 2));
+            offset += 10;
+            int rdataEnd = offset + rdLength;
+            if (rdataEnd > packet.Length)
+                return new DnsQueryResult(DnsLookupStatus.Error, [], "DNS answer RDATA exceeds packet length.");
+
+            if (rrClass == 1 && rrType == (ushort)expectedType)
+            {
+                if (expectedType == DnsRecordType.Txt)
+                {
+                    if (!TryReadTxtRdata(packet, offset, rdataEnd, out string txt))
+                        return new DnsQueryResult(DnsLookupStatus.Error, [], "Malformed DNS TXT RDATA.");
+                    records.Add(txt);
+                }
+                else
+                {
+                    if (!TryReadMxRdata(packet, offset, rdataEnd, out string mx))
+                        return new DnsQueryResult(DnsLookupStatus.Error, [], "Malformed DNS MX RDATA.");
+                    records.Add(mx);
+                }
+            }
+
+            offset = rdataEnd;
+        }
+
+        return new DnsQueryResult(DnsLookupStatus.NoError, records);
+    }
+
+    private static bool TryReadTxtRdata(
+        ReadOnlySpan<byte> packet,
+        int offset,
+        int rdataEnd,
+        out string value)
+    {
+        var sb = new StringBuilder();
+        int cursor = offset;
+        while (cursor < rdataEnd)
+        {
+            int segmentLength = packet[cursor++];
+            if (cursor + segmentLength > rdataEnd)
+            {
+                value = string.Empty;
+                return false;
+            }
+            sb.Append(Encoding.UTF8.GetString(packet.Slice(cursor, segmentLength)));
+            cursor += segmentLength;
+        }
+
+        value = sb.ToString();
+        return true;
+    }
+
+    private static bool TryReadMxRdata(
+        ReadOnlySpan<byte> packet,
+        int offset,
+        int rdataEnd,
+        out string value)
+    {
+        if (offset + 3 > rdataEnd)
+        {
+            value = string.Empty;
+            return false;
+        }
+
+        ushort preference = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(offset, 2));
+        int nameOffset = offset + 2;
+        if (!TryReadName(packet, ref nameOffset, rdataEnd, out string exchange) || nameOffset != rdataEnd)
+        {
+            value = string.Empty;
+            return false;
+        }
+
+        value = $"{preference} {exchange}";
+        return true;
+    }
+
+    private static bool TrySkipName(ReadOnlySpan<byte> packet, ref int offset) =>
+        TryReadName(packet, ref offset, packet.Length, out _);
+
+    private static bool TryReadName(
+        ReadOnlySpan<byte> packet,
+        ref int offset,
+        int initialLimit,
+        out string name)
+    {
+        var labels = new List<string>();
+        int cursor = offset;
+        int limit = initialLimit;
+        bool jumped = false;
+        int jumps = 0;
+
+        while (true)
+        {
+            if (cursor >= limit)
+            {
+                name = string.Empty;
+                return false;
+            }
+
+            byte len = packet[cursor];
+            if (len == 0)
+            {
+                cursor++;
+                if (!jumped)
+                    offset = cursor;
+                name = string.Join('.', labels);
+                return true;
+            }
+
+            if ((len & 0xC0) == 0xC0)
+            {
+                if (cursor + 1 >= limit || ++jumps > 16)
+                {
+                    name = string.Empty;
+                    return false;
+                }
+
+                int pointer = ((len & 0x3F) << 8) | packet[cursor + 1];
+                if (!jumped)
+                    offset = cursor + 2;
+                jumped = true;
+                limit = packet.Length;
+                cursor = pointer;
+                continue;
+            }
+
+            if ((len & 0xC0) != 0 || cursor + 1 + len > limit)
+            {
+                name = string.Empty;
+                return false;
+            }
+
+            labels.Add(Encoding.ASCII.GetString(packet.Slice(cursor + 1, len)));
+            cursor += 1 + len;
+        }
+    }
+
+    private static async Task<byte[]> SendUdpAsync(
+        IPEndPoint endpoint,
+        byte[] query,
+        CancellationToken ct)
+    {
+        using var udp = new UdpClient(endpoint.AddressFamily);
+        await udp.SendAsync(query, endpoint, ct);
+        return (await udp.ReceiveAsync(ct)).Buffer;
+    }
 }
