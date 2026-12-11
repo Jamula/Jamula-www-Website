@@ -18,6 +18,8 @@ const MANIFEST_PATH = path.resolve(
 );
 const DEFAULT_MANIFEST = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
 const INQUIRY_EMAIL_PATTERN = /^[a-z0-9._%+-]+@jamula\.net$/;
+const PRE_CUTOVER_INQUIRY_EMAIL = "spam@jamula.net";
+const NON_RENDERED_TAGS = new Set(["head", "title", "script", "style", "noscript", "template"]);
 const SITE_URL = "https://jamula.net";
 const ALLOWED_HOSTS = new Set(["jamula.net", "www.jamula.net", "jamula.com", "www.jamula.com"]);
 
@@ -282,13 +284,51 @@ function validateOrganizationSchema(page, prefix) {
   return errors;
 }
 
-function escapeRegex(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function elementAttributes(node) {
+  return Object.fromEntries((node.attrs ?? []).map(({ name, value }) => [name, value]));
+}
+
+function hasHiddenOrStyleAttribute(attrs) {
+  return "hidden" in attrs || "aria-hidden" in attrs || "style" in attrs;
+}
+
+function renderedElementText(node) {
+  if (!node) return "";
+  if (node.nodeName === "#text") return node.value ?? "";
+  if (!node.tagName || NON_RENDERED_TAGS.has(node.tagName)) return "";
+  const attrs = elementAttributes(node);
+  if ("hidden" in attrs || attrs["aria-hidden"]?.toLowerCase() === "true") return "";
+  return (node.childNodes ?? []).map(renderedElementText).join("");
+}
+
+function collectRenderedElements(html) {
+  const elements = [];
+  function walk(node, ancestors = [], parent = null) {
+    if (!node) return;
+    if (node.tagName) {
+      if (NON_RENDERED_TAGS.has(node.tagName)) return;
+      const entry = { node, tag: node.tagName, attrs: elementAttributes(node), ancestors, parent };
+      elements.push(entry);
+      const nextAncestors = [...ancestors, entry];
+      for (const child of node.childNodes ?? []) walk(child, nextAncestors, entry);
+      return;
+    }
+    for (const child of node.childNodes ?? []) walk(child, ancestors, parent);
+  }
+  walk(parse(html));
+  return elements;
 }
 
 function validateHomepageInquiry(html, manifest, prefix) {
   const errors = [];
-  if (manifest?.ownerApproval?.status !== "approved") {
+  const approval = manifest?.ownerApproval;
+  if (
+    approval?.status !== "approved" ||
+    typeof approval.approver !== "string" ||
+    !approval.approver.trim() ||
+    typeof approval.scope !== "string" ||
+    !approval.scope.trim()
+  ) {
     errors.push(`${prefix}publication manifest ownerApproval.status must be approved`);
   }
   const inquiryEmail = manifest?.baseline?.inquiryEmail;
@@ -296,33 +336,60 @@ function validateHomepageInquiry(html, manifest, prefix) {
     errors.push(`${prefix}publication manifest inquiryEmail must match @jamula.net syntax`);
     return errors;
   }
+  if (
+    inquiryEmail !== PRE_CUTOVER_INQUIRY_EMAIL &&
+    typeof approval?.scope === "string" &&
+    (/does not authorize[^.]*contact-address changes/i.test(approval.scope) ||
+      !approval.scope.includes(inquiryEmail))
+  ) {
+    errors.push(`${prefix}publication manifest ownerApproval.scope must authorize ${inquiryEmail}`);
+  }
   if (!manifest?.baseline?.body?.includes(`Direct inquiry: ${inquiryEmail}.`)) {
     errors.push(`${prefix}publication manifest baseline.body must match inquiryEmail`);
   }
-  const escapedEmail = escapeRegex(inquiryEmail);
-  const escapedOperator = escapeRegex(manifest.baseline?.operatorName ?? "");
-  const contactAnchor = new RegExp(
-    `<a\\b(?=[^>]*\\bhref="mailto:${escapedEmail}")(?=[^>]*\\bdata-analytics-contact\\b)[^>]*>` +
-      `\\s*Contact ${escapedOperator}\\s*<\\/a>`
+
+  const elements = collectRenderedElements(html);
+  const expectedLabel = `Contact ${manifest.baseline?.operatorName ?? ""}`;
+  const matchingContactLinks = elements.filter(
+    (entry) =>
+      entry.tag === "a" &&
+      entry.attrs.href === `mailto:${inquiryEmail}` &&
+      "data-analytics-contact" in entry.attrs &&
+      renderedElementText(entry.node).trim() === expectedLabel &&
+      !["aria-label", "aria-hidden", "tabindex", "target", "hidden", "style"].some(
+        (attr) => attr in entry.attrs
+      ) &&
+      !entry.ancestors.some((ancestor) => hasHiddenOrStyleAttribute(ancestor.attrs))
   );
-  if (!contactAnchor.test(html)) {
+  if (matchingContactLinks.length !== 1) {
     errors.push(`${prefix}homepage mailto link must match approved manifest inquiryEmail`);
   }
-  for (const [, mailtoAddress] of html.matchAll(/\bhref=["']mailto:([^"'?#]+)/gi)) {
-    if (/@(?:www\.)?jamula\.(?:net|com)$/i.test(mailtoAddress) && mailtoAddress !== inquiryEmail) {
-      errors.push(`${prefix}unapproved Jamula mailto address: ${mailtoAddress}`);
+
+  for (const entry of elements) {
+    if (entry.tag !== "a") continue;
+    const match = (entry.attrs.href ?? "").match(/^mailto:([^?#]+)/i);
+    if (match && /@(?:www\.)?jamula\.(?:net|com)$/i.test(match[1]) && match[1] !== inquiryEmail) {
+      errors.push(`${prefix}unapproved Jamula mailto address: ${match[1]}`);
     }
   }
-  const fallbackPattern = new RegExp(
-    `If the email link does not open your mail app, copy this address:\\s+` +
-      `(<span\\b[^>]*class="next__email"[^>]*>)${escapedEmail}<\\/span>`
+
+  const fallbackSpans = elements.filter(
+    (entry) =>
+      entry.tag === "span" && (entry.attrs.class ?? "").split(/\s+/).includes("next__email")
   );
-  const fallbackMatch = html.match(fallbackPattern);
-  if (!fallbackMatch) {
+  if (
+    fallbackSpans.length !== 1 ||
+    renderedElementText(fallbackSpans[0].node) !== inquiryEmail ||
+    renderedElementText(fallbackSpans[0].parent?.node).replace(/\s+/g, " ").trim() !==
+      `If the email link does not open your mail app, copy this address: ${inquiryEmail}`
+  ) {
     errors.push(
       `${prefix}homepage visible fallback email must match approved manifest inquiryEmail`
     );
-  } else if (/\b(?:hidden\b|aria-hidden=|style=)/i.test(fallbackMatch[1])) {
+  } else if (
+    hasHiddenOrStyleAttribute(fallbackSpans[0].attrs) ||
+    fallbackSpans[0].ancestors.some((ancestor) => hasHiddenOrStyleAttribute(ancestor.attrs))
+  ) {
     errors.push(`${prefix}homepage fallback email must remain visible`);
   }
   return errors;
@@ -1139,42 +1206,87 @@ test("homepage inquiry validation enforces manifest approval, @jamula.net syntax
     }
   });
 
-  await t.test("detects drift before rebuild and passes atomically on cutover", (subtest) => {
+  await t.test("rejects stale ownerApproval.scope when inquiryEmail changes", (subtest) => {
     const root = copyBuild(subtest);
     const file = builtPage(root);
-    const cutoverManifest = cloneManifest({
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll(currentEmail, candidateEmail));
+    const staleScopeManifest = cloneManifest({
+      ownerApproval: {
+        ...DEFAULT_MANIFEST.ownerApproval,
+        scope:
+          "Approved baseline company metadata on jamula.net; does not authorize unapproved claims, contact-address changes, or public MCP hosting.",
+      },
       baseline: {
         ...DEFAULT_MANIFEST.baseline,
         inquiryEmail: candidateEmail,
         body: DEFAULT_MANIFEST.baseline.body.replaceAll(currentEmail, candidateEmail),
       },
     });
-    const driftErrors = validateSite(root, cutoverManifest);
-    assert.ok(
-      driftErrors.includes(
-        "index.html: homepage mailto link must match approved manifest inquiryEmail"
-      )
-    );
-    assert.ok(
-      driftErrors.includes(`index.html: unapproved Jamula mailto address: ${currentEmail}`)
-    );
-    assert.ok(
-      driftErrors.includes(
-        "index.html: homepage visible fallback email must match approved manifest inquiryEmail"
-      )
-    );
-
-    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll(currentEmail, candidateEmail));
-    assert.deepEqual(validateSite(root, cutoverManifest), []);
-
-    fs.writeFileSync(
-      file,
-      fs.readFileSync(file, "utf8").replace('class="next__email"', 'class="next__email" hidden')
-    );
-    assert.deepEqual(validateSite(root, cutoverManifest), [
-      "index.html: homepage fallback email must remain visible",
+    assert.deepEqual(validateSite(root, staleScopeManifest), [
+      `index.html: publication manifest ownerApproval.scope must authorize ${candidateEmail}`,
     ]);
   });
+
+  await t.test(
+    "detects drift, commented-out contact markup, and hidden fallback on cutover",
+    (subtest) => {
+      const root = copyBuild(subtest);
+      const file = builtPage(root);
+      const cutoverManifest = cloneManifest({
+        ownerApproval: {
+          ...DEFAULT_MANIFEST.ownerApproval,
+          scope: `Approved baseline company metadata, ${candidateEmail} direct inquiry address, and published /tech/ notes on jamula.net.`,
+        },
+        baseline: {
+          ...DEFAULT_MANIFEST.baseline,
+          inquiryEmail: candidateEmail,
+          body: DEFAULT_MANIFEST.baseline.body.replaceAll(currentEmail, candidateEmail),
+        },
+      });
+      const driftErrors = validateSite(root, cutoverManifest);
+      assert.ok(
+        driftErrors.includes(
+          "index.html: homepage mailto link must match approved manifest inquiryEmail"
+        )
+      );
+      assert.ok(
+        driftErrors.includes(`index.html: unapproved Jamula mailto address: ${currentEmail}`)
+      );
+      assert.ok(
+        driftErrors.includes(
+          "index.html: homepage visible fallback email must match approved manifest inquiryEmail"
+        )
+      );
+
+      const cutoverHtml = fs.readFileSync(file, "utf8").replaceAll(currentEmail, candidateEmail);
+      fs.writeFileSync(file, cutoverHtml);
+      assert.deepEqual(validateSite(root, cutoverManifest), []);
+
+      fs.writeFileSync(
+        file,
+        cutoverHtml.replace(/<section class="next"[\s\S]*?<\/section>/i, "<!-- $& -->")
+      );
+      const commentErrors = validateSite(root, cutoverManifest);
+      assert.ok(
+        commentErrors.includes(
+          "index.html: homepage mailto link must match approved manifest inquiryEmail"
+        )
+      );
+      assert.ok(
+        commentErrors.includes(
+          "index.html: homepage visible fallback email must match approved manifest inquiryEmail"
+        )
+      );
+
+      fs.writeFileSync(
+        file,
+        cutoverHtml.replace('class="next__email"', 'class="next__email" style="opacity:0"')
+      );
+      assert.deepEqual(validateSite(root, cutoverManifest), [
+        "index.html: homepage fallback email must remain visible",
+      ]);
+    }
+  );
 });
 
 test("external third-party resources are rejected", (t) => {

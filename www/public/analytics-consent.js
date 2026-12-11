@@ -93,13 +93,25 @@ export function initializeAnalytics(win = window, doc = document) {
     preferences.hidden = true;
     withdraw.hidden = true;
     accept.disabled = true;
+    stop();
+    let cleanupFailed = false;
     try {
-      win.localStorage.removeItem(STORAGE_KEY);
+      const raw = win.localStorage.getItem(STORAGE_KEY);
+      if (raw !== null && readChoice()?.granted !== false) {
+        win.localStorage.removeItem(STORAGE_KEY);
+        if (win.localStorage.getItem(STORAGE_KEY) !== null) {
+          throw new Error("Prior consent was not removed.");
+        }
+      }
     } catch (error) {
+      cleanupFailed = true;
       win.console.warn("Analytics consent storage could not be cleared.", error);
     }
-    stop();
-    report("Optional analytics is off.");
+    report(
+      cleanupFailed
+        ? "Analytics is off. Prior analytics permission could not be cleared; clear site data before returning."
+        : "Optional analytics is off."
+    );
     return;
   }
 

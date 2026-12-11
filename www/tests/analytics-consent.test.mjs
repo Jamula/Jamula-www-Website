@@ -583,31 +583,88 @@ test("opt-in kill switch hides controls, clears prior grant and owned cookies, a
       } else {
         assert.deepEqual(h.cookies, []);
       }
+
+      const reenabled = harness({ url, storage: h.storage });
+      reenabled.init();
+      assert.deepEqual(reenabled.scripts, []);
+      assert.equal(reenabled.elements.get("#analytics-consent").hidden, false);
     });
   }
 });
 
-test("kill switch still blocks GA4 and clears cookies when localStorage removal throws", () => {
+test("kill switch preserves valid denied receipts across disable and re-enable transitions", () => {
+  const deniedReceipt = JSON.stringify(receipt({ granted: false, time: NOW - 10 * DAY }));
   const h = harness({
-    stored: JSON.stringify(receipt()),
+    stored: deniedReceipt,
     analyticsDisabled: true,
   });
-  h.win.localStorage.removeItem = () => {
-    throw new Error("storage blocked");
-  };
   h.init();
-  h.click("accept");
-  h.contactClick();
+  assert.equal(h.storage.get(KEY), deniedReceipt);
   assert.equal(h.elements.get("#analytics-consent").hidden, true);
-  assert.equal(h.elements.get("#analytics-preferences").hidden, true);
-  assert.equal(h.elements.get("#analytics-withdraw").hidden, true);
-  assert.equal(h.win["ga-disable-G-7JW27J2XSW"], true);
-  assert.deepEqual(h.scripts, []);
-  assert.deepEqual(h.cookies, [
-    "jamula_ga=; Max-Age=0; Path=/; Secure; SameSite=Lax",
-    "jamula_ga_7JW27J2XSW=; Max-Age=0; Path=/; Secure; SameSite=Lax",
-  ]);
-  assert.equal(h.warnings.length, 1);
+  assert.equal(h.status(), "Optional analytics is off.");
+
+  const reenabled = harness({ storage: h.storage });
+  reenabled.init();
+  assert.deepEqual(reenabled.scripts, []);
+  assert.equal(reenabled.elements.get("#analytics-consent").hidden, true);
+  assert.equal(reenabled.status(), "Optional analytics is off.");
+});
+
+test("kill switch verifies grant removal and warns when storage read or removal fails", async (t) => {
+  for (const [label, configure] of [
+    [
+      "getItem throws",
+      (h) => {
+        h.win.localStorage.getItem = () => {
+          throw new Error("read blocked");
+        };
+      },
+    ],
+    [
+      "removeItem throws",
+      (h) => {
+        h.win.localStorage.removeItem = () => {
+          throw new Error("remove blocked");
+        };
+      },
+    ],
+    [
+      "removeItem silent no-op",
+      (h) => {
+        h.win.localStorage.removeItem = () => {};
+      },
+    ],
+  ]) {
+    await t.test(label, () => {
+      const h = harness({
+        stored: JSON.stringify(receipt()),
+        analyticsDisabled: true,
+      });
+      configure(h);
+      h.init();
+      h.click("accept");
+      h.contactClick();
+      assert.equal(h.elements.get("#analytics-consent").hidden, true);
+      assert.equal(h.elements.get("#analytics-preferences").hidden, true);
+      assert.equal(h.elements.get("#analytics-withdraw").hidden, true);
+      assert.equal(h.win["ga-disable-G-7JW27J2XSW"], true);
+      assert.deepEqual(h.scripts, []);
+      assert.deepEqual(h.cookies, [
+        "jamula_ga=; Max-Age=0; Path=/; Secure; SameSite=Lax",
+        "jamula_ga_7JW27J2XSW=; Max-Age=0; Path=/; Secure; SameSite=Lax",
+      ]);
+      assert.ok(h.warnings.length >= 1);
+      assert.match(h.status(), /Prior analytics permission could not be cleared/);
+      assert.match(h.status(), /clear site data before returning/);
+    });
+  }
+});
+
+test("kill switch with no stored receipt leaves storage untouched and reports off", () => {
+  const h = harness({ analyticsDisabled: true });
+  h.init();
+  assert.equal(h.storage.size, 0);
+  assert.equal(h.warnings.length, 0);
   assert.equal(h.status(), "Optional analytics is off.");
 });
 
@@ -632,6 +689,8 @@ test("built pages expose accessible consent controls without unconditional Googl
   );
   assert.match(componentSource, /data-analytics-disabled=\{analyticsDisabled\}/);
 
+  const expectedDisabled = process.env.PUBLIC_ANALYTICS_DISABLED === "1" ? "true" : undefined;
+
   for (const page of ["index.html", "privacy/index.html", "404.html"]) {
     const html = await readFile(new URL(`../dist/${page}`, import.meta.url), "utf8");
     const nodes = [];
@@ -649,7 +708,7 @@ test("built pages expose accessible consent controls without unconditional Googl
       assert.equal(attrs(button).tabindex, undefined);
     }
     assert.equal(attrs(byId("analytics-consent"))["aria-labelledby"], "analytics-heading");
-    assert.equal(attrs(byId("analytics-consent"))["data-analytics-disabled"], undefined);
+    assert.equal(attrs(byId("analytics-consent"))["data-analytics-disabled"], expectedDisabled);
     assert.equal(attrs(byId("analytics-preferences"))["aria-controls"], "analytics-consent");
     assert.equal(attrs(byId("analytics-status")).role, "status");
     assert.ok(nodes.some((node) => node.tagName === "noscript"));
