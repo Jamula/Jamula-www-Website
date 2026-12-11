@@ -24,6 +24,7 @@ From the repository root in PowerShell:
 ```powershell
 Set-Location scripts\mbr
 dotnet run -- --snapshot 2026-11
+dotnet run -- --verify-reconciliation .local\reconcile-sample.json
 dotnet run
 ```
 
@@ -263,6 +264,176 @@ repository-scoped `.local\mcp-ops-YYYY-MM.json` file for the monthly
   `commitSha`, summed `linesCovered`/`linesValid`, `branchesCovered`/`branchesValid`,
   and `componentCount`/`componentsPassing`, computing `meetsGate` strictly from
   exact integer counts (>=95% line, >=90% branch, all components passing).
+
+## M04 local-only zero-PAN 3-way payment reconciliation verifier (`--verify-reconciliation`)
+
+To support [#187](https://github.com/Jamula/Jamula-www-Website/issues/187)
+(`M04.02`) and [#193](https://github.com/Jamula/Jamula-www-Website/issues/193)
+(`M04.99`) without adding custom backend or `www/` middleware, `JamulaMbr`
+provides an offline, local-only operator CLI mode that deterministically
+verifies 3-way processor-to-accounting-to-bank reconciliation extracts. See
+[M04 turnkey operations readiness](../../docs/operations/m04-turnkey-readiness.md)
+for governing professional, owner, and operational gates.
+
+From the repository root:
+
+```powershell
+dotnet run --project scripts\mbr\JamulaMbr.csproj --configuration Release -- --verify-reconciliation scripts\mbr\.local\reconciliation-sample.json
+```
+
+Keep real or sandbox extracts strictly inside gitignored local or restricted
+operator storage — **never commit financial exports, customer PII, or payment
+identifiers to Git**.
+
+### Guardrails and exit codes
+
+1. **Hard `SEV-1` Zero-PAN / CVC / Credential Guard (runs before schema binding):**
+   Recursively scans every JSON property key, string value, and numeric token.
+   Immediately fails closed (`InvalidOperationException` in C#, exit code `1`
+   on CLI `stderr` with `SEV-1` quarantine and purge guidance, **never echoing
+   raw digits, emails, or secrets**) if any field contains:
+   - A 13–19 digit Luhn-valid PAN candidate (contiguous, space-separated,
+     hyphen-separated, or numeric),
+   - Prohibited payment/credential keys (`cvc`, `cvv`, `cid`, `pin`, `pan`,
+     `cardNumber`, `routingNumber`, `accountNumber`, `iban`, `email`, `secret`,
+     `apiKey`, `privateKey`, `password`, `accessToken`, `refreshToken`), or
+   - Inline secret tokens (`sk_live_`, `sk_test_`, `rk_live_`, `whsec_`,
+     `Bearer `, PEM blocks, `cvc=`/`cvv=`/`routing=`/`account=`) or raw email
+     addresses.
+2. **Strict schema (`JsonUnmappedMemberHandling.Disallow`):**
+   Requires `repo` (`"Jamula/Jamula-www-Website"`), `environment` (`"test"`,
+   `"sandbox"`, or `"live"`), `currency` (`"USD"`), `previousCutoffUtc` <
+   `currentCutoffUtc`, opaque identifier tokens, and 2-decimal cent precision.
+   `environment` records the caller-declared extract mode only; the offline
+   verifier does not authenticate merchant-account or live/test mode provenance,
+   which the reconciler and independent reviewer must verify directly against
+   the authoritative processor, accounting, and bank exports. Unknown fields or
+   malformed rows exit `1`. Invalid CLI flags exit `2`.
+3. **Single-extract cutoff alignment & deterministic 3-way tie-out:**
+   - Within the supplied extract, requires `lastReconciledCutoffUtc == previousCutoffUtc`
+     (or `initialBaseline: true` on the initial activation run); because the CLI
+     is stateless across runs, the reconciler and independent reviewer must
+     verify `lastReconciledCutoffUtc`, `initialBaseline`, and carried-forward
+     unsettled items (`pending` charges, `in_transit` payouts, and open
+     quarantined exceptions) against the prior signed-off period archive so
+     weekend/holiday intervals and outstanding items cannot be dropped.
+   - Sums `gross - fee` across `settled` processor itemized rows (`charge`,
+     `refund`, `dispute`, `adjustment`, `ach_return`), verifying exact tie-out
+     to each processor payout's `netAmount`, matching accounting ledger entries
+     (`invoice_payment`, `open_invoice`, `credit_memo`, `reversal`,
+     `fee_adjustment`, `credit_adjustment`, `dispute_clearing`), and unique bank
+     deposit settlement references (`payoutId`, `USD`, `amount`, and settlement
+     window).
+   - Ensures refunds with `retainsOriginalFee: true` never double-subtract
+     retained original charge fees (while allowing explicitly flagged newly
+     assessed refund fees via `newRefundFeeAssessed: true` paired with matching
+     credit-memo fee expense), and unsettled/pending `T+4` ACH charges or
+     pre-settlement `ach_return` rows (`priorChargeSettled: false`) never
+     generate false ledger `reversal` entries (while still validating any
+     supplied accounting postings on zero-value returns).
+   - Emits structured `quarantinedExceptions` whenever any mismatch, cutoff
+     gap/overlap, unauthorized partial payment, or open/under-review dispute
+     exists (`status: "reconciled"` exits `0`; `status: "quarantined"` exits
+     `1`).
+
+Synthetic schema example (documentation only, opaque IDs):
+
+```json
+{
+  "repo": "Jamula/Jamula-www-Website",
+  "environment": "test",
+  "currency": "USD",
+  "lastReconciledCutoffUtc": "2026-12-04T23:00:00Z",
+  "previousCutoffUtc": "2026-12-04T23:00:00Z",
+  "currentCutoffUtc": "2026-12-07T23:00:00Z",
+  "payouts": [
+    {
+      "payoutId": "po_20261207_01",
+      "status": "settled",
+      "currency": "USD",
+      "netAmount": 76.00,
+      "initiatedAtUtc": "2026-12-07T14:00:00Z"
+    }
+  ],
+  "processorItems": [
+    {
+      "transactionId": "ch_1001",
+      "kind": "charge",
+      "status": "settled",
+      "currency": "USD",
+      "gross": 100.00,
+      "fee": 3.20,
+      "occurredAtUtc": "2026-12-05T15:30:00Z",
+      "payoutId": "po_20261207_01",
+      "invoiceId": "inv_1001"
+    },
+    {
+      "transactionId": "re_1002",
+      "kind": "refund",
+      "status": "settled",
+      "currency": "USD",
+      "gross": -20.00,
+      "fee": 0.00,
+      "occurredAtUtc": "2026-12-05T17:30:00Z",
+      "payoutId": "po_20261207_01",
+      "invoiceId": "inv_1001",
+      "originalTransactionId": "ch_1001",
+      "retainsOriginalFee": true
+    },
+    {
+      "transactionId": "adj_1003",
+      "kind": "adjustment",
+      "status": "settled",
+      "currency": "USD",
+      "gross": -0.80,
+      "fee": 0.00,
+      "occurredAtUtc": "2026-12-05T18:30:00Z",
+      "payoutId": "po_20261207_01"
+    }
+  ],
+  "accountingEntries": [
+    {
+      "entryId": "le_1001",
+      "kind": "invoice_payment",
+      "currency": "USD",
+      "grossAmount": 100.00,
+      "feeExpense": 3.20,
+      "postedAtUtc": "2026-12-05T15:30:00Z",
+      "invoiceId": "inv_1001",
+      "processorTransactionId": "ch_1001",
+      "invoiceAmountDue": 100.00
+    },
+    {
+      "entryId": "le_1002",
+      "kind": "credit_memo",
+      "currency": "USD",
+      "grossAmount": 20.00,
+      "feeExpense": 0.00,
+      "postedAtUtc": "2026-12-05T17:30:00Z",
+      "invoiceId": "inv_1001",
+      "processorTransactionId": "re_1002"
+    },
+    {
+      "entryId": "le_1003",
+      "kind": "fee_adjustment",
+      "currency": "USD",
+      "grossAmount": 0.80,
+      "feeExpense": 0.00,
+      "postedAtUtc": "2026-12-05T18:30:00Z",
+      "processorTransactionId": "adj_1003"
+    }
+  ],
+  "bankDeposits": [
+    {
+      "depositId": "dep_3001",
+      "payoutId": "po_20261207_01",
+      "currency": "USD",
+      "amount": 76.00,
+      "settledAtUtc": "2026-12-07T20:00:00Z"
+    }
+  ]
+}
+```
 
 ## Verify offline
 
