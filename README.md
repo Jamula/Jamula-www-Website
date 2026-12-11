@@ -12,87 +12,105 @@ commitments.
 
 See the [current delivery roadmap](docs/roadmap/current-roadmap.md) and
 [current architecture and trust boundaries](docs/architecture/current-architecture.md)
-for the active 25-issue milestone ledger, exact `main` implementation evidence,
-and the boundary between implemented repository components and human-gated live
-deployments.
+for the reconciled `M01`–`M05` milestone ledger (`16` of the `25`-issue active
+baseline closed — `21` of `30` total `M01`–`M05` milestone issues including `5`
+earlier `M02` closures — with `M02` and `M05` `100%` closed and `9` remaining
+open external/human gates: `#94`, `#95`, `#120`, `#180`, `#181`, `#186`, `#187`,
+`#193`, `#209`), exact `main` (`4b82e4d`, `2026-12-11 UTC`) and live
+[v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
+evidence, and the boundary between live production endpoints, loopback tooling,
+and client-hosted deliverables.
 
 ## Architecture overview
 
 ```mermaid
 flowchart TB
-  subgraph Repo["Repository Components on Protected main (14 Coverage-Gated Components)"]
-    MAN["www/src/content/publication-manifest.json<br/>Owner-Approved Public Corpus (#207)"]
+  subgraph Repo["Repository Components on Protected main (14 Coverage-Gated Components — 4b82e4d)"]
+    MAN["www/src/content/publication-manifest.json<br/>Owner-Approved Public Corpus (#207 Closed)"]
     WWW["www/ — Astro 7 Static Site<br/>Woven Plane CSS · /tech/ Collection<br/>/llms.txt & /llms-full.txt · analytics-consent.js"]
     VAL["scripts/validation/ (.NET 11)<br/>Governance, Markdown Links, Gitignore & ZIP/CRC32"]
-    GHA[".github/workflows + .github/scripts/*.mjs<br/>Secretless PR Build, Release, Preview & Recovery"]
-    MCP["scripts/mcp/ (.NET 11, 127.0.0.1 Loopback)<br/>Caller-Brings-LLM MCP · McpGuardrails · Content-Free OTel"]
-    MON["scripts/monitor/ (.NET 11)<br/>4-Host DNS, HTTP→HTTPS, 200 & Custom 404 Monitor"]
+    GHA[".github/workflows + .github/scripts/*.mjs<br/>Secretless PR Build, .westus2.3 Preview, Release & Exact Rollback"]
+    MCP["scripts/mcp/ (.NET 11, 127.0.0.1 Loopback)<br/>Caller-Brings-LLM MCP · Guardrails · Probe · Content-Free OTel"]
+    MON["scripts/monitor/ (.NET 11)<br/>4-Host DNS/HTTPS/404 Monitor + --audit-readiness CLI"]
     MBR["scripts/mbr/ (.NET 11 + Vanilla JS)<br/>127.0.0.1 MBR Dashboard + OperationsEvidence"]
-    ACC["accelerator/ (7 .NET 11 Aspire Projects + Bicep)<br/>Offline-Verified Single-Tenant Entra + Cited RAG Kit"]
-    COV["scripts/coverage/ (Node MJS)<br/>14-Component Cobertura Gate (>=95% Line / >=90% Branch)"]
+    ACC["accelerator/ (7 .NET 11 Aspire Projects + Bicep)<br/>Offline-Verified Single-Tenant Entra + Cited RAG Kit (M05 Closed)"]
+    COV["scripts/coverage/ (Node MJS)<br/>14-Component Cobertura Gate (>=95% Line / >=90% Branch — M02 Closed)"]
   end
 
-  subgraph Prod["Azure Production ($0 Incremental Spend — Pending #180/#183 v0.1.0 Dispatch)"]
-    SWA1["swa-jamula-web-prod<br/>jamula.net (canonical) + www.jamula.net"]
-    SWA2["swa-jamula-com-prod<br/>jamula.com + www.jamula.com"]
+  subgraph Prod["Azure Production ($0 Incremental Spend — v0.1.0 Live Across All 4 HTTPS Origins)"]
+    SWA1["swa-jamula-web-prod (West US 2)<br/>jamula.net (canonical) + www.jamula.net"]
+    SWA2["swa-jamula-com-prod (West US 2)<br/>jamula.com + www.jamula.com"]
   end
 
   MAN --> WWW & MCP
   WWW --> GHA
   VAL --> GHA
   COV --> WWW & VAL & GHA & MCP & MON & MBR & ACC
-  GHA -.->|"Authorized manual workflow_dispatch on main"| SWA1 & SWA2
-  MON -->|"Scheduled health & drift checks"| SWA1 & SWA2
+  GHA -->|"Authorized manual workflow_dispatch (material | fix | rollback)"| SWA1 & SWA2
+  MON -->|"Scheduled checks (>80h 0-failure window) + --audit-readiness"| SWA1 & SWA2
 ```
 
 ## Current repository state
 
-- **Static public website (`www/`):** Astro (`output: "static"`,
+- **Static public website (`www/`, live at `v0.1.0`):** Astro (`output: "static"`,
   [`www/astro.config.ts`](www/astro.config.ts)) implementing the
   [Woven Plane design system](DESIGN.md). Renders the homepage capability
   narrative (`AI Strategy`, `Custom Software`, `Cloud Consulting`), an
-  accessible `mailto:spam@jamula.net` inquiry link with plain-text fallback,
-  `Organization` structured data, build-time [`/tech/`](www/src/pages/tech/index.astro)
-  Astro Content Collections, static [`/llms.txt`](www/src/pages/llms.txt.ts) and
-  [`/llms-full.txt`](www/src/pages/llms-full.txt.ts) discovery endpoints bound to
-  the single owner-approved [`www/src/content/publication-manifest.json`](www/src/content/publication-manifest.json),
+  accessible `mailto:spam@jamula.net` inquiry link with plain-text fallback
+  (Exchange Online recipient provisioning and `_dmarc` TXT remediation tracked
+  in [`docs/operations/production-readiness.md`](docs/operations/production-readiness.md)
+  under `#209` and `#181`), `Organization` structured data, build-time
+  [`/tech/`](www/src/pages/tech/index.astro) Astro Content Collections, static
+  [`/llms.txt`](www/src/pages/llms.txt.ts) and [`/llms-full.txt`](www/src/pages/llms-full.txt.ts)
+  discovery endpoints bound to [`www/src/content/publication-manifest.json`](www/src/content/publication-manifest.json),
   a dedicated [`/privacy/`](www/src/pages/privacy.astro) notice, and consent-gated
   GA4 measurement controls (no server-side CMS database or contact form is deployed).
-- **Approved domain and hosting policy:** `jamula.net`, `www.jamula.net`,
-  `jamula.com`, and `www.jamula.com` are served directly over HTTPS across two
-  Free Azure Static Web Apps (`swa-jamula-web-prod` and `swa-jamula-com-prod`).
+- **Approved domain and live hosting posture:** `jamula.net`, `www.jamula.net`,
+  `jamula.com`, and `www.jamula.com` serve [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
+  (`e753976bed605d3a59a1d971a57ff6f678e43a37`) directly over HTTPS across two
+  Free Azure Static Web Apps in West US 2 (`swa-jamula-web-prod` and
+  `swa-jamula-com-prod`), while PR previews isolate to
+  `https://victorious-ocean-0d4abea1e-<pr>.westus2.3.azurestaticapps.net`
+  ([`docs/operations/swa-preview-isolation-and-cleanup.md`](docs/operations/swa-preview-isolation-and-cleanup.md)).
   `jamula.net` is canonical for indexing; HTTP upgrades to HTTPS on the same
   hostname. Website operation must not add paid operating services; free-tier
   quotas and lack of an SLA remain real constraints rather than availability
   guarantees. See [`docs/architecture/two-free-static-apps.md`](docs/architecture/two-free-static-apps.md).
-- **Canonical milestones (`M01`–`M05` with sub-milestones):**
-  - `M01 - Public website launch & buyer trust` (`M01.01`–`M01.99`, including
-    [#94](https://github.com/Jamula/Jamula-www-Website/issues/94) and
-    [#95](https://github.com/Jamula/Jamula-www-Website/issues/95)).
-  - `M02 - .NET 11, 95%/90% coverage & CI modernization` (`M02.01`–`M02.99`,
-    raising executable coverage gates to `>=95%` line and `>=90%` branch).
-  - `M03 - Zero-inference-cost MCP & content-suppressed OTel` (`M03.01`–`M03.99`,
-    retargeting [#108](https://github.com/Jamula/Jamula-www-Website/issues/108),
-    [#115](https://github.com/Jamula/Jamula-www-Website/issues/115),
-    [#116](https://github.com/Jamula/Jamula-www-Website/issues/116),
-    [#119](https://github.com/Jamula/Jamula-www-Website/issues/119), and
-    [#120](https://github.com/Jamula/Jamula-www-Website/issues/120)).
-  - `M04 - Turnkey business operations (CRM, scheduling & billing)` (`M04.01`–`M04.99`).
-  - `M05 - Client-deployable .NET 11 Aspire RAG accelerator` (`M05.01`–`M05.99`).
+- **Canonical milestones (`M01`–`M05`; `16` of `25`-issue active baseline closed — `21` of `30` total milestone issues — with `9` open):**
+  - `M01 - Public website launch & buyer trust` (`#182`, `#183`, `#204`, `#205`,
+    and `#206` closed; remaining open gates: [#94](https://github.com/Jamula/Jamula-www-Website/issues/94),
+    [#95](https://github.com/Jamula/Jamula-www-Website/issues/95),
+    [#180](https://github.com/Jamula/Jamula-www-Website/issues/180),
+    [#181](https://github.com/Jamula/Jamula-www-Website/issues/181), and
+    [#209](https://github.com/Jamula/Jamula-www-Website/issues/209)).
+  - `M02 - .NET 11, 95%/90% coverage & CI modernization` (`100%` closed across
+    all `8` issues: `#110`, `#184`, `#185`, `#190`, `#192`, `#109`, `#208`, `#191`).
+  - `M03 - Zero-inference-cost MCP & content-suppressed OTel` (`#108`, `#115`,
+    `#116`, `#119`, and `#207` closed via [`docs/operations/m03-acceptance-matrix.md`](docs/operations/m03-acceptance-matrix.md);
+    [#120](https://github.com/Jamula/Jamula-www-Website/issues/120) human/RAI
+    release gate open).
+  - `M04 - Turnkey business operations (CRM, scheduling & billing)` (readiness
+    packet merged; external gates [#186](https://github.com/Jamula/Jamula-www-Website/issues/186),
+    [#187](https://github.com/Jamula/Jamula-www-Website/issues/187), and
+    [#193](https://github.com/Jamula/Jamula-www-Website/issues/193) open).
+  - `M05 - Client-deployable .NET 11 Aspire RAG accelerator` (`100%` closed:
+    `#189`, `#188`, and `#194` via [`accelerator/RELEASE_READINESS.md`](accelerator/RELEASE_READINESS.md)).
 - **Operational, MCP, accelerator, and governance tooling (`scripts/`, `accelerator/`, and `Jamula.slnx`):**
   - [`scripts/validation/`](scripts/validation/) — `.NET 11` repository governance,
     relative Markdown link, `.gitignore` parity, and preview-archive validator
-    (`JamulaValidation`; live preview, dual-site recovery planning, and production
-    HTTP/CSP verification run via `.github/scripts/verify-preview.mjs` and
-    `.github/scripts/production-deployment.mjs`).
+    (`JamulaValidation`; live preview, dual-site recovery/exact-rollback, and
+    production HTTP/CSP verification run via `.github/scripts/verify-preview.mjs`,
+    `.github/scripts/release.mjs`, and `.github/scripts/production-deployment.mjs`).
   - [`scripts/monitor/`](scripts/monitor/) — zero-dependency `.NET 11` scheduled
     apex DNS A-record, HTTP-to-HTTPS same-host upgrade, HTTPS 200 content,
-    canonical link, and Jamula custom 404 drift monitor (`JamulaMonitor`).
-    Scheduled failures open one GitHub issue with the failing run link via
-    `.github/scripts/uptime-alert.mjs`; further failures reuse it until an
-    operator verifies recovery and closes it. Alert delivery requires Actions
-    permission to create issues and repository notification subscriptions; a
-    failed alert job must itself be investigated.
+    canonical link, and Jamula custom 404 drift monitor (`JamulaMonitor`), plus
+    a read-only post-release readiness audit CLI (`JamulaMonitor --audit-readiness [--json]`)
+    checking 4-origin `/release.json` convergence, core canonical-host routes
+    (`/robots.txt`, `/sitemap-index.xml`, `/llms.txt`, `/tech/`), and
+    `jamula.net`/`jamula.com` `MX`, `SPF`, `google-site-verification`, and `_dmarc`
+    DNS posture. Scheduled failures open one GitHub issue with the failing run
+    link via `.github/scripts/uptime-alert.mjs`; further failures reuse it until
+    an operator verifies recovery and closes it.
   - [`scripts/mbr/`](scripts/mbr/) — local loopback (`127.0.0.1`) `.NET 11`
     Monthly Business Review dashboard (`JamulaMbr`), including fail-closed
     public-only M03 operations evidence validation (`OperationsEvidence.cs`).
@@ -100,14 +118,15 @@ flowchart TB
     caller-brings-LLM read-only Model Context Protocol (`MCP`) server
     (`JamulaMcp`) built on `ModelContextProtocol.AspNetCore`,
     `Microsoft.Extensions.AI.Abstractions`, [`publication-manifest.json`](www/src/content/publication-manifest.json),
-    `McpGuardrails` rate/token/kill-switch ceilings, and content-suppressed BCL
-    OpenTelemetry (`ActivitySource` / `Meter`).
+    `McpGuardrails` rate/token/kill-switch ceilings, `HostingBoundaryProbe`, and
+    content-suppressed BCL OpenTelemetry (`ActivitySource` / `Meter`).
   - [`accelerator/`](accelerator/) — offline-verified `7`-project `.NET 11`
     Aspire single-tenant RAG reference topology (`AppHost`, `Api`, `Authorization`,
     `Connectors`, `Rag`, `ServiceDefaults`, `Telemetry`) plus private-Key-Vault
-    Azure Bicep IaC ([`accelerator/infra/main.bicep`](accelerator/infra/main.bicep)
-    and [`accelerator/DEPLOYMENT_PLAYBOOK.md`](accelerator/DEPLOYMENT_PLAYBOOK.md))
-    for client-owned tenant deployments (`$0` Jamula custody; gated by `#194`).
+    Azure Bicep IaC ([`accelerator/infra/main.bicep`](accelerator/infra/main.bicep),
+    [`accelerator/DEPLOYMENT_PLAYBOOK.md`](accelerator/DEPLOYMENT_PLAYBOOK.md),
+    and [`accelerator/RELEASE_READINESS.md`](accelerator/RELEASE_READINESS.md))
+    for client-owned tenant deployments (`$0` Jamula custody; `M05` closed).
   - [`scripts/coverage/`](scripts/coverage/) — Cobertura inventory and coverage
     evaluator enforcing asymmetric `>=95%` line and `>=90%` branch thresholds
     across all `14` first-party executable components and the overall aggregate
@@ -127,11 +146,16 @@ with the required `change_type` classification:
 
 ```sh
 # Material production change: creates baseline v0.1.0 (if no release exists yet)
-# or increments the next patch tag vMAJOR.MINOR.(PATCH+1)
+# or increments the next patch tag vMAJOR.MINOR.(PATCH+1) with attached .zip + .sha256 assets
 gh workflow run azure-static-web-apps.yml --ref main -f change_type=material
 
 # Non-material operational/script fix: reuses the latest immutable published release tag
 gh workflow run azure-static-web-apps.yml --ref main -f change_type=fix
+
+# Exact-artifact rollback: restores permanent release assets (v0.1.1+)
+# or an unexpired Actions artifact (-f rollback_run_id=<run-id> within the 5-day retention cap;
+# once an Actions-only artifact expires, use reviewed main revert + change_type=fix source recovery)
+gh workflow run azure-static-web-apps.yml --ref main -f change_type=rollback -f rollback_tag=<vX.Y.Z>
 ```
 
 Monitor the run through `swa-deployment` environment approval, `.net` and `.com`
@@ -139,8 +163,9 @@ deployments, live CSP/release verification, and GitHub Release publication.
 Published GitHub Releases and their `vMAJOR.MINOR.PATCH` tags (stamped into
 `/release.json`) are the authoritative release history; `www/package.json` remains
 the local development baseline. See the
-[release runbook](docs/architecture/two-free-static-apps.md) for permissions,
-verification, retries, and partial-deployment recovery.
+[release runbook](docs/architecture/two-free-static-apps.md) and
+[dual-site release recovery and exact-artifact rollback](docs/operations/dual-site-release-recovery.md)
+for permissions, verification, retries, and partial-deployment recovery.
 
 ## Local development
 
@@ -192,6 +217,7 @@ dotnet build Jamula.slnx --configuration Release --nologo
 dotnet run --project scripts/validation/JamulaValidation.csproj --configuration Release -- validate-governance .
 dotnet run --project scripts/validation.tests/JamulaValidation.Tests.csproj --configuration Release
 dotnet run --project scripts/validation.cli.tests/JamulaValidation.Cli.Tests.csproj --configuration Release
+dotnet run --project scripts/monitor/tests/JamulaMonitor.Tests.csproj --configuration Release
 dotnet run --project scripts/mcp/tests/JamulaMcp.Tests.csproj --configuration Release
 node --test .github/scripts/swa-preview.test.mjs .github/scripts/verify-preview.test.mjs .github/scripts/release.test.mjs .github/scripts/uptime-alert.test.mjs
 ```
