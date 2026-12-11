@@ -39,9 +39,14 @@ if (args.Length == 2 && args[0] == "--snapshot")
     Console.WriteLine(JsonSerializer.Serialize(snapshot, json));
     return snapshot.ExitCode;
 }
+if (args.Length == 2 && args[0] == "--verify-reconciliation")
+{
+    return await OperationsEvidence.RunVerifyReconciliationCliAsync(
+        args[1], json, Console.Out, Console.Error, CancellationToken.None);
+}
 if (args.Length != 0)
 {
-    Console.Error.WriteLine("Usage: dotnet run [-- --snapshot YYYY-MM]");
+    Console.Error.WriteLine("Usage: dotnet run [-- --snapshot YYYY-MM | --verify-reconciliation <json-path>]");
     return 2;
 }
 
