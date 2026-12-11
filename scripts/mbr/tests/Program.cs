@@ -769,7 +769,7 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
             new ProcessorItemizedRow("adj_1003", "adjustment", "settled", "USD", -0.80m, 0.00m, satEvent.AddHours(3),
                 PayoutId: "po_20261207_01"),
             new ProcessorItemizedRow("ret_ach_nofee", "ach_return", "settled", "USD", 0.00m, 0.00m, satEvent.AddHours(4),
-                PayoutId: "po_20261207_01", PriorChargeSettled: false),
+                PayoutId: "po_20261207_01", PriorChargeSettled: false, ReturnDispositionApproved: true),
             new ProcessorItemizedRow("ch_partial_ms", "charge", "settled", "USD", 1250.00m, 5.00m, satEvent.AddHours(5),
                 PayoutId: "po_20261207_02", InvoiceId: "inv_1002"),
             new ProcessorItemizedRow("re_fee_ret", "refund", "settled", "USD", -20.00m, -0.58m, satEvent.AddHours(6),
@@ -779,7 +779,7 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
             new ProcessorItemizedRow("dp_won", "dispute", "settled", "USD", 0.00m, 0.00m, satEvent.AddHours(8),
                 PayoutId: "po_20261207_02", InvoiceId: "inv_1002", DisputeState: "won"),
             new ProcessorItemizedRow("ret_ach_fee", "ach_return", "settled", "USD", 0.00m, 5.00m, satEvent.AddHours(9),
-                PayoutId: "po_20261207_02", InvoiceId: "inv_1003", PriorChargeSettled: false),
+                PayoutId: "po_20261207_02", InvoiceId: "inv_1003", PriorChargeSettled: false, ReturnDispositionApproved: true),
             new ProcessorItemizedRow("ch_ach_t4_0000000000000", "charge", "pending", "USD", 2500.00m, 5.00m, friCutoff.AddHours(-6),
                 InvoiceId: "inv_1004", CarriedForward: true),
             new ProcessorItemizedRow("ch_failed_123456789012345678901", "charge", "failed", "USD", 500.00m, 0.00m, satEvent.AddHours(10),
@@ -826,7 +826,8 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
           cleanResult.Summary.OpenDisputeCount == 0,
         "M04Reconciliation_ContiguousWeekendWindowWithPendingAchAndRetainedFeeRefund_ReconcilesCleanly");
 
-    // 2. Initial baseline + post-settlement late ACH return + newly assessed refund fee with retained original fee
+    // 2. Initial baseline + post-settlement late ACH return + newly assessed refund fee with retained original fee,
+    // prior-period charge anchor, excluded failed refund retry, pending refund on pending charge, and won dispute recovery (+$50 principal, -$15 returned fee => +$65 net)
     var baselineBatch = new PaymentReconciliationImport(
         Repo: GitHub.Repo,
         Environment: "sandbox",
@@ -834,28 +835,45 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
         PreviousCutoffUtc: friCutoff,
         CurrentCutoffUtc: monCutoff,
         InitialBaseline: true,
-        Payouts: [new ProcessorPayout("po_late_ach", "settled", "USD", -2536.50m, monPayoutTime)],
+        PriorSettledCharges:
+        [
+            new PriorSettledCharge("ch_prior_0998", "inv_0998", "USD", 100.00m, PriorRefundedTotal: 25.00m)
+        ],
+        Payouts: [new ProcessorPayout("po_late_ach", "settled", "USD", -2471.50m, monPayoutTime)],
         ProcessorItems:
         [
             new ProcessorItemizedRow("ret_ach_settled_4242424242424243", "ach_return", "settled", "USD", -2500.00m, 15.00m, satEvent,
-                PayoutId: "po_late_ach", InvoiceId: "inv_0999", PriorChargeSettled: true),
+                PayoutId: "po_late_ach", InvoiceId: "inv_0999", PriorChargeSettled: true, ReturnDispositionApproved: true),
             new ProcessorItemizedRow("re_new_fee", "refund", "settled", "USD", -20.00m, 1.50m, satEvent.AddHours(1),
-                PayoutId: "po_late_ach", InvoiceId: "inv_0998", RetainsOriginalFee: true, NewRefundFeeAssessed: true)
+                PayoutId: "po_late_ach", InvoiceId: "inv_0998", OriginalTransactionId: "ch_prior_0998",
+                RetainsOriginalFee: true, NewRefundFeeAssessed: true),
+            new ProcessorItemizedRow("dp_won_recovery", "dispute", "settled", "USD", 50.00m, -15.00m, satEvent.AddHours(2),
+                PayoutId: "po_late_ach", InvoiceId: "inv_0997", DisputeState: "won"),
+            new ProcessorItemizedRow("ch_pend_0996", "charge", "pending", "USD", 80.00m, 2.00m, satEvent.AddHours(3),
+                InvoiceId: "inv_0996"),
+            new ProcessorItemizedRow("re_pend_0996", "refund", "pending", "USD", -30.00m, 0.00m, satEvent.AddHours(4),
+                InvoiceId: "inv_0996", OriginalTransactionId: "ch_pend_0996")
         ],
         AccountingEntries:
         [
             new AccountingLedgerEntry("le_rev_0999", "reversal", "USD", 2500.00m, 15.00m, satEvent,
                 InvoiceId: "inv_0999", ProcessorTransactionId: "ret_ach_settled_4242424242424243"),
             new AccountingLedgerEntry("le_cm_0998", "credit_memo", "USD", 20.00m, 1.50m, satEvent.AddHours(1),
-                InvoiceId: "inv_0998", ProcessorTransactionId: "re_new_fee")
+                InvoiceId: "inv_0998", ProcessorTransactionId: "re_new_fee"),
+            new AccountingLedgerEntry("le_dp_won_0997", "dispute_clearing", "USD", 50.00m, -15.00m, satEvent.AddHours(2),
+                InvoiceId: "inv_0997", ProcessorTransactionId: "dp_won_recovery"),
+            new AccountingLedgerEntry("le_open_0996", "open_invoice", "USD", 80.00m, 0.00m, satEvent.AddHours(3),
+                InvoiceId: "inv_0996", ProcessorTransactionId: "ch_pend_0996")
         ],
         BankDeposits:
         [
-            new BankDepositEntry("dep_late_ach", "po_late_ach", "USD", -2536.50m, monBankTime)
+            new BankDepositEntry("dep_late_ach", "po_late_ach", "USD", -2471.50m, monBankTime)
         ]);
     var baselineResult = OperationsEvidence.VerifyReconciliationJson(JsonSerializer.Serialize(baselineBatch, jsonOptions));
-    check(baselineResult.Reconciled && baselineResult.Summary.SettledSignedItemizedNet == -2536.50m,
-        "M04Reconciliation_InitialBaselineLateAchAndAssessedRefundFee_ReconcilesCleanly");
+    check(baselineResult.Reconciled &&
+          baselineResult.Summary.SettledSignedItemizedNet == -2471.50m &&
+          baselineResult.Summary.PendingProcessorItemCount == 2,
+        "M04Reconciliation_InitialBaselinePriorChargeAssessedRefundFeeAndWonDisputeRecovery_ReconcilesCleanly");
 
     // Zero-value pre-settlement ACH return with an invalid nonzero linked accounting entry MUST be quarantined, not skipped
     var zeroAchWithBogusPosting = cleanBatch with
@@ -878,11 +896,19 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
         ("ContiguousVisaPan", cleanJson.Replace("inv_1001", "4242424242424242"), "4242424242424242"),
         ("HyphenatedPan", cleanJson.Replace("inv_1001", "card-4242-4242-4242-4242"), "4242-4242"),
         ("SpacedAmexPan", cleanJson.Replace("inv_1001", "3782 822463 10005"), "3782 822463"),
+        ("AdjacentSuffixPan", cleanJson.Replace("inv_1001", "ch_4242424242424242-1234"), "4242424242424242"),
+        ("AdjacentPrefixHyphenatedPan", cleanJson.Replace("inv_1001", "1234-4242-4242-4242-4242"), "4242-4242"),
+        ("AdjacentSuffixHyphenatedPan", cleanJson.Replace("inv_1001", "4242-4242-4242-4242-1234"), "4242-4242"),
+        ("DoubleDelimiterAdjacentPan", cleanJson.Replace("inv_1001", "1234--4242-4242-4242-4242"), "4242-4242"),
         ("NumericPositivePan", """{"repo":"Jamula/Jamula-www-Website","number":4111111111111111}""", "4111111111111111"),
         ("NumericNegativePan", """{"repo":"Jamula/Jamula-www-Website","number":-4111111111111111}""", "4111111111111111"),
         ("NumericDecimalSuffixPan", """{"repo":"Jamula/Jamula-www-Website","netAmount":4111111111111111.00}""", "4111111111111111"),
+        ("NumericRawGroupWithFractionPan", """{"repo":"Jamula/Jamula-www-Website","netAmount":4111111111111111.55}""", "4111111111111111"),
         ("NumericExponentPan", """{"repo":"Jamula/Jamula-www-Website","netAmount":4.111111111111111e15}""", "4111111111111111"),
         ("NumericCentSplitPan", """{"repo":"Jamula/Jamula-www-Website","netAmount":41111111111111.60}""", "41111111111111"),
+        ("NumericCentTrailingZeroPan", """{"repo":"Jamula/Jamula-www-Website","netAmount":40000000000000.10}""", "40000000000000"),
+        ("QuotedDecimalSuffixPan", """{"repo":"Jamula/Jamula-www-Website","netAmount":"4111111111111111.00"}""", "4111111111111111"),
+        ("QuotedExponentPan", """{"repo":"Jamula/Jamula-www-Website","netAmount":"4.111111111111111e15"}""", "4.111111111111111"),
         ("CvcPropertyKey", """{"repo":"Jamula/Jamula-www-Website","cvc":"987"}""", "987"),
         ("CvvPropertyKey", """{"repo":"Jamula/Jamula-www-Website","card_cvv":"654"}""", "654"),
         ("RoutingNumberKey", """{"repo":"Jamula/Jamula-www-Website","routingNumber":"021000021"}""", "021000021"),
@@ -935,9 +961,15 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
                 PayoutId: "po_missing_bank", InvoiceId: "inv_orig"),
             new ProcessorItemizedRow("re_double_proc", "refund", "settled", "EUR", -150.00m, 3.20m, friCutoff,
                 PayoutId: "po_q1", InvoiceId: "inv_q1", OriginalTransactionId: "ch_orig", RetainsOriginalFee: true),
-            // Refund whose accounting credit memo double-records fee
+            // Refund whose accounting credit memo double-records fee (and omits originalTransactionId)
             new ProcessorItemizedRow("re_double_acct", "refund", "settled", "USD", -20.00m, 0.00m, monPayoutTime,
                 PayoutId: "po_intransit", InvoiceId: "inv_q2", RetainsOriginalFee: true),
+            // Refund with unresolved originalTransactionId
+            new ProcessorItemizedRow("re_unresolved", "refund", "settled", "USD", -10.00m, 0.00m, monPayoutTime,
+                PayoutId: "po_intransit", InvoiceId: "inv_orig", OriginalTransactionId: "ch_nonexistent"),
+            // Charge omitting invoiceId
+            new ProcessorItemizedRow("ch_no_inv", "charge", "settled", "USD", 15.00m, 0.00m, monPayoutTime,
+                PayoutId: "po_intransit"),
             // Open dispute
             new ProcessorItemizedRow("dp_open", "dispute", "settled", "USD", -50.00m, 15.00m, monPayoutTime,
                 InvoiceId: "inv_q3"),
@@ -959,22 +991,28 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
             new AccountingLedgerEntry("le_orig", "invoice_payment", "USD", 100.00m, 0.00m, monPayoutTime,
                 InvoiceId: "inv_orig", ProcessorTransactionId: "ch_orig", InvoiceAmountDue: 200.00m, AuthorizedMilestonePartial: false),
             new AccountingLedgerEntry("le_orig", "invoice_payment", "USD", 100.00m, 0.00m, monPayoutTime,
-                InvoiceId: "inv_orig", ProcessorTransactionId: "ch_orig"),
+                InvoiceId: "inv_orig", ProcessorTransactionId: "ch_orig", InvoiceAmountDue: 100.00m),
             new AccountingLedgerEntry("le_double_acct", "credit_memo", "GBP", 20.00m, 3.20m, monCutoff.AddHours(2),
                 InvoiceId: "inv_q2", ProcessorTransactionId: "re_double_acct"),
+            new AccountingLedgerEntry("le_no_inv_both", "invoice_payment", "USD", 15.00m, 0.00m, monPayoutTime,
+                ProcessorTransactionId: "ch_no_inv", InvoiceAmountDue: 15.00m),
             new AccountingLedgerEntry("le_false_rev", "reversal", "USD", 250.00m, 0.00m, monPayoutTime,
                 InvoiceId: "inv_q4", ProcessorTransactionId: "ret_unsettled_bad"),
             new AccountingLedgerEntry("le_premature", "invoice_payment", "USD", 300.00m, 5.00m, monPayoutTime,
                 InvoiceId: "inv_q5", ProcessorTransactionId: "ch_pending_bad", CarriedForward: true),
+            new AccountingLedgerEntry("le_unsettled_adj", "credit_adjustment", "USD", 300.00m, 0.00m, monPayoutTime,
+                ProcessorTransactionId: "ch_pending_bad"),
+            new AccountingLedgerEntry("le_open_wrong_inv", "open_invoice", "USD", 300.00m, 0.00m, monPayoutTime,
+                InvoiceId: "inv_wrong", ProcessorTransactionId: "ch_pending_bad"),
             new AccountingLedgerEntry("le_no_txn", "invoice_payment", "USD", 10.00m, 0.00m, monPayoutTime),
             new AccountingLedgerEntry("le_unknown_txn", "invoice_payment", "USD", 10.00m, 0.00m, monPayoutTime,
                 ProcessorTransactionId: "ch_missing"),
             new AccountingLedgerEntry("le_dup_1", "invoice_payment", "USD", 70.00m, 0.00m, monPayoutTime,
-                InvoiceId: "inv_q6", ProcessorTransactionId: "ch_dup_acct"),
+                InvoiceId: "inv_q6", ProcessorTransactionId: "ch_dup_acct", InvoiceAmountDue: 70.00m),
             new AccountingLedgerEntry("le_dup_2", "invoice_payment", "USD", 70.00m, 0.00m, monPayoutTime,
-                InvoiceId: "inv_q6", ProcessorTransactionId: "ch_dup_acct"),
+                InvoiceId: "inv_q6", ProcessorTransactionId: "ch_dup_acct", InvoiceAmountDue: 70.00m),
             new AccountingLedgerEntry("le_wrong_amt", "invoice_payment", "USD", 39.00m, 1.00m, monPayoutTime,
-                InvoiceId: "inv_q7", ProcessorTransactionId: "ch_mismatch_acct")
+                InvoiceId: "inv_q7", ProcessorTransactionId: "ch_mismatch_acct", InvoiceAmountDue: 39.00m)
         ],
         BankDeposits:
         [
@@ -994,6 +1032,10 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
         "currency_mismatch",
         "out_of_window_activity",
         "duplicate_processor_transaction",
+        "missing_invoice_reference",
+        "missing_original_charge_reference",
+        "unresolved_original_charge",
+        "refund_invoice_mismatch",
         "refund_double_fee_subtraction",
         "refund_exceeds_original_charge",
         "open_dispute_quarantine",
@@ -1004,9 +1046,11 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
         "unsettled_item_in_payout",
         "payout_itemized_net_mismatch",
         "duplicate_accounting_entry",
+        "missing_invoice_amount_due",
         "unauthorized_partial_payment",
         "false_ledger_reversal_on_unsettled_ach",
         "premature_unsettled_payment_posting",
+        "unsettled_processor_accounting_posting",
         "unmatched_accounting_entry",
         "missing_accounting_entry",
         "duplicate_accounting_match",
@@ -1040,6 +1084,160 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
     check(conflictingBaselineResult.QuarantinedExceptions.Any(item => item.Code == "conflicting_initial_baseline"),
         "M04Quarantine_ConflictingInitialBaseline_IsQuarantined");
 
+    // Cumulative refunds ($60 + $60 = $120 > $100 original charge) even when credit memos, payout, and bank tie out
+    var cumulativeOverRefundBatch = new PaymentReconciliationImport(
+        Repo: GitHub.Repo,
+        Environment: "test",
+        Currency: "USD",
+        PreviousCutoffUtc: friCutoff,
+        CurrentCutoffUtc: monCutoff,
+        InitialBaseline: true,
+        Payouts: [new ProcessorPayout("po_cum_ref", "settled", "USD", -20.00m, monPayoutTime)],
+        ProcessorItems:
+        [
+            new ProcessorItemizedRow("ch_cum_100", "charge", "settled", "USD", 100.00m, 0.00m, satEvent,
+                PayoutId: "po_cum_ref", InvoiceId: "inv_cum_100"),
+            new ProcessorItemizedRow("re_cum_60a", "refund", "settled", "USD", -60.00m, 0.00m, satEvent.AddHours(1),
+                PayoutId: "po_cum_ref", InvoiceId: "inv_cum_100", OriginalTransactionId: "ch_cum_100"),
+            new ProcessorItemizedRow("re_cum_60b", "refund", "settled", "USD", -60.00m, 0.00m, satEvent.AddHours(2),
+                PayoutId: "po_cum_ref", InvoiceId: "inv_cum_100", OriginalTransactionId: "ch_cum_100")
+        ],
+        AccountingEntries:
+        [
+            new AccountingLedgerEntry("le_cum_ch", "invoice_payment", "USD", 100.00m, 0.00m, satEvent,
+                InvoiceId: "inv_cum_100", ProcessorTransactionId: "ch_cum_100", InvoiceAmountDue: 100.00m),
+            new AccountingLedgerEntry("le_cum_60a", "credit_memo", "USD", 60.00m, 0.00m, satEvent.AddHours(1),
+                InvoiceId: "inv_cum_100", ProcessorTransactionId: "re_cum_60a"),
+            new AccountingLedgerEntry("le_cum_60b", "credit_memo", "USD", 60.00m, 0.00m, satEvent.AddHours(2),
+                InvoiceId: "inv_cum_100", ProcessorTransactionId: "re_cum_60b")
+        ],
+        BankDeposits: [new BankDepositEntry("dep_cum_ref", "po_cum_ref", "USD", -20.00m, monBankTime)]);
+    var cumulativeOverRefundResult = OperationsEvidence.VerifyReconciliationJson(
+        JsonSerializer.Serialize(cumulativeOverRefundBatch, jsonOptions));
+    check(!cumulativeOverRefundResult.Reconciled &&
+          cumulativeOverRefundResult.QuarantinedExceptions.Count(item => item.Code == "refund_exceeds_original_charge") == 2,
+        "M04Quarantine_CumulativeSettledRefundsExceedingOriginalCharge_IsQuarantined");
+
+    // Refund referencing a resolved charge belonging to a different invoice must quarantine even if credit memo/payout match
+    var wrongRefundInvoiceBatch = cleanBatch with
+    {
+        ProcessorItems = cleanBatch.ProcessorItems
+            .Select(item => item.TransactionId == "re_1002" ? item with { InvoiceId = "inv_1002" } : item)
+            .ToList(),
+        AccountingEntries = cleanBatch.AccountingEntries
+            .Select(entry => entry.EntryId == "le_1002" ? entry with { InvoiceId = "inv_1002" } : entry)
+            .ToList()
+    };
+    var wrongRefundInvoiceResult = OperationsEvidence.VerifyReconciliationJson(
+        JsonSerializer.Serialize(wrongRefundInvoiceBatch, jsonOptions));
+    check(!wrongRefundInvoiceResult.Reconciled &&
+          wrongRefundInvoiceResult.QuarantinedExceptions.Any(item => item.Code == "refund_invoice_mismatch" && item.ReferenceId == "re_1002"),
+        "M04Quarantine_RefundInvoiceMismatchAgainstOriginalCharge_IsQuarantined");
+
+    // Omitting invoiceAmountDue on invoice_payment must quarantine rather than bypassing partial-payment checks
+    var missingDueBatch = cleanBatch with
+    {
+        AccountingEntries = cleanBatch.AccountingEntries
+            .Select(entry => entry.EntryId == "le_1001" ? entry with { InvoiceAmountDue = null } : entry)
+            .ToList()
+    };
+    var missingDueResult = OperationsEvidence.VerifyReconciliationJson(
+        JsonSerializer.Serialize(missingDueBatch, jsonOptions));
+    check(!missingDueResult.Reconciled &&
+          missingDueResult.QuarantinedExceptions.Any(item => item.Code == "missing_invoice_amount_due" && item.ReferenceId == "le_1001"),
+        "M04Quarantine_InvoicePaymentMissingAmountDue_IsQuarantined");
+
+    // Arbitrary credit_adjustment linked to cleanBatch's failed charge must quarantine
+    var failedChargeCreditAdjBatch = cleanBatch with
+    {
+        AccountingEntries =
+        [
+            .. cleanBatch.AccountingEntries,
+            new AccountingLedgerEntry("le_failed_credit_adj", "credit_adjustment", "USD", 500.00m, 0.00m, satEvent.AddHours(10),
+                ProcessorTransactionId: "ch_failed_123456789012345678901")
+        ]
+    };
+    var failedChargeCreditAdjResult = OperationsEvidence.VerifyReconciliationJson(
+        JsonSerializer.Serialize(failedChargeCreditAdjBatch, jsonOptions));
+    check(!failedChargeCreditAdjResult.Reconciled &&
+          failedChargeCreditAdjResult.QuarantinedExceptions.Any(item =>
+              item.Code == "unsettled_processor_accounting_posting" && item.ReferenceId == "le_failed_credit_adj"),
+        "M04Quarantine_CreditAdjustmentLinkedToFailedCharge_IsQuarantined");
+
+    // Settled refund against a still-pending charge must quarantine as unresolved_original_charge
+    var settledRefundOnPendingChargeBatch = cleanBatch with
+    {
+        ProcessorItems = cleanBatch.ProcessorItems
+            .Select(item => item.TransactionId == "re_1002"
+                ? item with { OriginalTransactionId = "ch_ach_t4_0000000000000", InvoiceId = "inv_1004" }
+                : item)
+            .ToList(),
+        AccountingEntries = cleanBatch.AccountingEntries
+            .Select(entry => entry.EntryId == "le_1002" ? entry with { InvoiceId = "inv_1004" } : entry)
+            .ToList()
+    };
+    var settledRefundOnPendingChargeResult = OperationsEvidence.VerifyReconciliationJson(
+        JsonSerializer.Serialize(settledRefundOnPendingChargeBatch, jsonOptions));
+    check(!settledRefundOnPendingChargeResult.Reconciled &&
+          settledRefundOnPendingChargeResult.QuarantinedExceptions.Any(item =>
+              item.Code == "unresolved_original_charge" && item.ReferenceId == "re_1002"),
+        "M04Quarantine_SettledRefundAgainstPendingCharge_IsQuarantined");
+
+    // Failed refund quarantines period sign-off while staying excluded from cumulative over-refund math
+    var failedRefundBatch = baselineBatch with
+    {
+        ProcessorItems =
+        [
+            .. baselineBatch.ProcessorItems,
+            new ProcessorItemizedRow("re_failed_retry", "refund", "failed", "USD", -90.00m, 0.00m, satEvent.AddMinutes(30),
+                InvoiceId: "inv_0998", OriginalTransactionId: "ch_prior_0998")
+        ]
+    };
+    var failedRefundResult = OperationsEvidence.VerifyReconciliationJson(JsonSerializer.Serialize(failedRefundBatch, jsonOptions));
+    check(!failedRefundResult.Reconciled &&
+          failedRefundResult.QuarantinedExceptions.Single().Code == "failed_refund_quarantine" &&
+          failedRefundResult.QuarantinedExceptions.Single().ReferenceId == "re_failed_retry",
+        "M04Quarantine_FailedRefundQuarantinesWithoutCountingTowardCumulativeRefundCap");
+
+    // Pre-settlement zero-principal ACH return without CPA/owner disposition must quarantine
+    var undispositionedZeroAchBatch = cleanBatch with
+    {
+        ProcessorItems = cleanBatch.ProcessorItems
+            .Select(item => item.TransactionId == "ret_ach_nofee" ? item with { ReturnDispositionApproved = false } : item)
+            .ToList()
+    };
+    var undispositionedZeroAchResult = OperationsEvidence.VerifyReconciliationJson(
+        JsonSerializer.Serialize(undispositionedZeroAchBatch, jsonOptions));
+    check(!undispositionedZeroAchResult.Reconciled &&
+          undispositionedZeroAchResult.QuarantinedExceptions.Single().Code == "ach_return_quarantine",
+        "M04Quarantine_ZeroPrincipalAchReturnWithoutDisposition_IsQuarantined");
+
+    // Removing open_invoice evidence for a pending ACH charge must quarantine as missing_open_invoice_for_pending_charge
+    var missingPendingOpenInvoiceBatch = cleanBatch with
+    {
+        AccountingEntries = cleanBatch.AccountingEntries.Where(entry => entry.EntryId != "le_open_1004").ToList()
+    };
+    var missingPendingOpenInvoiceResult = OperationsEvidence.VerifyReconciliationJson(
+        JsonSerializer.Serialize(missingPendingOpenInvoiceBatch, jsonOptions));
+    check(!missingPendingOpenInvoiceResult.Reconciled &&
+          missingPendingOpenInvoiceResult.QuarantinedExceptions.Single().Code == "missing_open_invoice_for_pending_charge",
+        "M04Quarantine_PendingChargeWithoutOpenInvoiceEntry_IsQuarantined");
+
+    // Near-max decimal with .5 cent precision does not throw OverflowException in InspectNumberForPan
+    var nearMaxDecimalBatch = cleanBatch with
+    {
+        Payouts =
+        [
+            cleanBatch.Payouts[0],
+            new ProcessorPayout("po_huge_test", "in_transit", "USD", 800000000000000000000000000.5m, monPayoutTime)
+        ]
+    };
+    var nearMaxDecimalResult = OperationsEvidence.VerifyReconciliationJson(
+        JsonSerializer.Serialize(nearMaxDecimalBatch, jsonOptions));
+    check(!nearMaxDecimalResult.Reconciled &&
+          nearMaxDecimalResult.QuarantinedExceptions.Any(item => item.ReferenceId == "po_huge_test"),
+        "M04Guard_NearMaxCentDecimal_DoesNotOverflow");
+
     // 5. Strict schema & JsonUnmappedMemberHandling.Disallow rejections
     foreach (var (label, invalidJson) in new (string, string)[]
     {
@@ -1056,10 +1254,24 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
         ("InvalidProcessorKind", JsonSerializer.Serialize(cleanBatch with { ProcessorItems = [new ProcessorItemizedRow("tx_1", "wire", "settled", "USD", 10.00m, 0.00m, satEvent)] }, jsonOptions)),
         ("PositiveRefundGross", JsonSerializer.Serialize(cleanBatch with { ProcessorItems = [new ProcessorItemizedRow("tx_1", "refund", "settled", "USD", 10.00m, 0.00m, satEvent)] }, jsonOptions)),
         ("InvalidDisputeState", JsonSerializer.Serialize(cleanBatch with { ProcessorItems = [new ProcessorItemizedRow("tx_1", "dispute", "settled", "USD", -10.00m, 0.00m, satEvent, DisputeState: "unknown")] }, jsonOptions)),
+        ("OpenDisputePositiveGross", JsonSerializer.Serialize(cleanBatch with { ProcessorItems = [new ProcessorItemizedRow("tx_1", "dispute", "settled", "USD", 10.00m, 0.00m, satEvent, DisputeState: "open")] }, jsonOptions)),
+        ("LostDisputeNegativeFee", JsonSerializer.Serialize(cleanBatch with { ProcessorItems = [new ProcessorItemizedRow("tx_1", "dispute", "settled", "USD", -10.00m, -5.00m, satEvent, DisputeState: "lost")] }, jsonOptions)),
+        ("WonDisputeNegativeGross", JsonSerializer.Serialize(cleanBatch with { ProcessorItems = [new ProcessorItemizedRow("tx_1", "dispute", "settled", "USD", -10.00m, 0.00m, satEvent, DisputeState: "won")] }, jsonOptions)),
+        ("WonDisputePositiveFee", JsonSerializer.Serialize(cleanBatch with { ProcessorItems = [new ProcessorItemizedRow("tx_1", "dispute", "settled", "USD", 10.00m, 5.00m, satEvent, DisputeState: "won")] }, jsonOptions)),
         ("ZeroAdjustment", JsonSerializer.Serialize(cleanBatch with { ProcessorItems = [new ProcessorItemizedRow("tx_1", "adjustment", "settled", "USD", 0.00m, 0.00m, satEvent)] }, jsonOptions)),
         ("InvalidAccountingEntry", JsonSerializer.Serialize(cleanBatch with { AccountingEntries = [new AccountingLedgerEntry("le_1", "invoice_payment", "USD", 10.00m, -1.00m, satEvent)] }, jsonOptions)),
         ("InvalidInvoiceDue", JsonSerializer.Serialize(cleanBatch with { AccountingEntries = [new AccountingLedgerEntry("le_1", "invoice_payment", "USD", 10.00m, 0.00m, satEvent, InvoiceAmountDue: 0m)] }, jsonOptions)),
-        ("InvalidBankDeposit", JsonSerializer.Serialize(cleanBatch with { BankDeposits = [new BankDepositEntry("dep_1", " ", "USD", 10.00m, monBankTime)] }, jsonOptions))
+        ("InvalidBankDeposit", JsonSerializer.Serialize(cleanBatch with { BankDeposits = [new BankDepositEntry("dep_1", " ", "USD", 10.00m, monBankTime)] }, jsonOptions)),
+        ("PriorChargeInvalidId", JsonSerializer.Serialize(cleanBatch with { PriorSettledCharges = [new PriorSettledCharge("bad id!", "inv_1", "USD", 100.00m)] }, jsonOptions)),
+        ("PriorChargeInvalidInvoiceId", JsonSerializer.Serialize(cleanBatch with { PriorSettledCharges = [new PriorSettledCharge("ch_p1", "bad inv!", "USD", 100.00m)] }, jsonOptions)),
+        ("PriorChargeNonUsd", JsonSerializer.Serialize(cleanBatch with { PriorSettledCharges = [new PriorSettledCharge("ch_p1", "inv_1", "EUR", 100.00m)] }, jsonOptions)),
+        ("PriorChargeZeroGross", JsonSerializer.Serialize(cleanBatch with { PriorSettledCharges = [new PriorSettledCharge("ch_p1", "inv_1", "USD", 0.00m)] }, jsonOptions)),
+        ("PriorChargeSubCentGross", JsonSerializer.Serialize(cleanBatch with { PriorSettledCharges = [new PriorSettledCharge("ch_p1", "inv_1", "USD", 10.005m)] }, jsonOptions)),
+        ("PriorChargeNegativeRefunded", JsonSerializer.Serialize(cleanBatch with { PriorSettledCharges = [new PriorSettledCharge("ch_p1", "inv_1", "USD", 100.00m, PriorRefundedTotal: -0.01m)] }, jsonOptions)),
+        ("PriorChargeExcessRefunded", JsonSerializer.Serialize(cleanBatch with { PriorSettledCharges = [new PriorSettledCharge("ch_p1", "inv_1", "USD", 100.00m, PriorRefundedTotal: 100.01m)] }, jsonOptions)),
+        ("PriorChargeSubCentRefunded", JsonSerializer.Serialize(cleanBatch with { PriorSettledCharges = [new PriorSettledCharge("ch_p1", "inv_1", "USD", 100.00m, PriorRefundedTotal: 1.005m)] }, jsonOptions)),
+        ("PriorChargeCollidesWithInPeriod", JsonSerializer.Serialize(cleanBatch with { PriorSettledCharges = [new PriorSettledCharge("ch_1001", "inv_1001", "USD", 100.00m)] }, jsonOptions)),
+        ("PriorChargeDuplicateId", JsonSerializer.Serialize(cleanBatch with { PriorSettledCharges = [new PriorSettledCharge("ch_p1", "inv_1", "USD", 100.00m), new PriorSettledCharge("ch_p1", "inv_1", "USD", 100.00m)] }, jsonOptions))
     })
     {
         var rejectedSchema = false;
@@ -1082,11 +1294,23 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
         var validFile = Path.Combine(cliDir, "clean.json");
         var quarantineFile = Path.Combine(cliDir, "quarantine.json");
         var panFile = Path.Combine(cliDir, "pan.json");
+        var decimalPanFile = Path.Combine(cliDir, "decimal-pan.json");
+        var quotedExponentPanFile = Path.Combine(cliDir, "quoted-exponent-pan.json");
+        var quotedNumberSchemaFile = Path.Combine(cliDir, "quoted-number.json");
         var missingFile = Path.Combine(cliDir, "missing.json");
 
         await File.WriteAllTextAsync(validFile, cleanJson);
         await File.WriteAllTextAsync(quarantineFile, JsonSerializer.Serialize(quarantineBatch, jsonOptions));
         await File.WriteAllTextAsync(panFile, cleanJson.Replace("inv_1001", "4242424242424242"));
+        await File.WriteAllTextAsync(
+            decimalPanFile,
+            """{"repo":"Jamula/Jamula-www-Website","environment":"test","currency":"USD","previousCutoffUtc":"2026-12-04T23:00:00Z","currentCutoffUtc":"2026-12-07T23:00:00Z","payouts":[{"payoutId":"po_1","status":"settled","currency":"USD","netAmount":4111111111111111.00,"initiatedAtUtc":"2026-12-07T14:00:00Z"}],"processorItems":[],"accountingEntries":[],"bankDeposits":[]}""");
+        await File.WriteAllTextAsync(
+            quotedExponentPanFile,
+            """{"repo":"Jamula/Jamula-www-Website","environment":"test","currency":"USD","previousCutoffUtc":"2026-12-04T23:00:00Z","currentCutoffUtc":"2026-12-07T23:00:00Z","payouts":[{"payoutId":"po_1","status":"settled","currency":"USD","netAmount":"4.111111111111111e15","initiatedAtUtc":"2026-12-07T14:00:00Z"}],"processorItems":[],"accountingEntries":[],"bankDeposits":[]}""");
+        await File.WriteAllTextAsync(
+            quotedNumberSchemaFile,
+            """{"repo":"Jamula/Jamula-www-Website","environment":"test","currency":"USD","previousCutoffUtc":"2026-12-04T23:00:00Z","currentCutoffUtc":"2026-12-07T23:00:00Z","payouts":[{"payoutId":"po_1","status":"settled","currency":"USD","netAmount":"76.00","initiatedAtUtc":"2026-12-07T14:00:00Z"}],"processorItems":[],"accountingEntries":[],"bankDeposits":[]}""");
 
         var appDll = typeof(GitHub).Assembly.Location;
         async Task<(int ExitCode, string Out, string Err)> InvokeCliAsync(string targetPath)
@@ -1131,6 +1355,27 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
               panCli.Err.Contains("SEV-1", StringComparison.Ordinal) &&
               !panCli.Err.Contains("4242424242424242", StringComparison.Ordinal),
             "M04Cli_PanInput_ExitsOneWithSanitizedSev1Guidance");
+
+        var decimalPanCli = await InvokeCliAsync(decimalPanFile);
+        check(decimalPanCli.ExitCode == 1 &&
+              decimalPanCli.Out.Length == 0 &&
+              decimalPanCli.Err.Contains("SEV-1", StringComparison.Ordinal) &&
+              !decimalPanCli.Err.Contains("4111111111111111", StringComparison.Ordinal),
+            "M04Cli_DecimalPanInput_ExitsOneWithSanitizedSev1Guidance");
+
+        var quotedExponentPanCli = await InvokeCliAsync(quotedExponentPanFile);
+        check(quotedExponentPanCli.ExitCode == 1 &&
+              quotedExponentPanCli.Out.Length == 0 &&
+              quotedExponentPanCli.Err.Contains("SEV-1", StringComparison.Ordinal) &&
+              !quotedExponentPanCli.Err.Contains("4111111111111111", StringComparison.Ordinal) &&
+              !quotedExponentPanCli.Err.Contains("4.111111111111111", StringComparison.Ordinal),
+            "M04Cli_QuotedExponentPanInput_ExitsOneWithSanitizedSev1Guidance");
+
+        var quotedNumberCli = await InvokeCliAsync(quotedNumberSchemaFile);
+        check(quotedNumberCli.ExitCode == 1 &&
+              quotedNumberCli.Out.Length == 0 &&
+              quotedNumberCli.Err.Contains("M04 reconciliation verification failed", StringComparison.Ordinal),
+            "M04Cli_QuotedNumberNonPan_ExitsOneUnderStrictNumberHandling");
 
         var missingCli = await InvokeCliAsync(missingFile);
         check(missingCli.ExitCode == 1 &&

@@ -76,6 +76,7 @@ public static class OperationsEvidence
 
     private static readonly JsonSerializerOptions StrictJsonOptions = new(JsonSerializerDefaults.Web)
     {
+        NumberHandling = JsonNumberHandling.Strict,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         RespectRequiredConstructorParameters = true
     };
@@ -303,6 +304,7 @@ public sealed record ProcessorItemizedRow(
     bool RetainsOriginalFee = true,
     bool NewRefundFeeAssessed = false,
     bool PriorChargeSettled = false,
+    bool ReturnDispositionApproved = false,
     string? DisputeState = null,
     bool CarriedForward = false);
 
@@ -328,6 +330,14 @@ public sealed record BankDepositEntry(
     decimal Amount,
     DateTimeOffset SettledAtUtc);
 
+/// <summary>Prior-period settled processor charge anchor for cross-window refund verification.</summary>
+public sealed record PriorSettledCharge(
+    string TransactionId,
+    string InvoiceId,
+    string Currency,
+    decimal Gross,
+    decimal PriorRefundedTotal = 0m);
+
 /// <summary>Strict local-only 3-way reconciliation import across contiguous UTC cutoffs.</summary>
 public sealed record PaymentReconciliationImport(
     string Repo,
@@ -340,7 +350,8 @@ public sealed record PaymentReconciliationImport(
     IReadOnlyList<AccountingLedgerEntry> AccountingEntries,
     IReadOnlyList<BankDepositEntry> BankDeposits,
     DateTimeOffset? LastReconciledCutoffUtc = null,
-    bool InitialBaseline = false);
+    bool InitialBaseline = false,
+    IReadOnlyList<PriorSettledCharge>? PriorSettledCharges = null);
 
 /// <summary>Structured reconciliation exception routed to the Exception Quarantine Register.</summary>
 public sealed record QuarantinedException(
@@ -465,6 +476,8 @@ internal static class PaymentReconciliation
 
     private static void InspectNumberForPan(string rawNumber)
     {
+        InspectDigitGroupsForPan(rawNumber, "Luhn-valid 13-19 digit numeric PAN candidate");
+
         if (!decimal.TryParse(
             rawNumber,
             System.Globalization.NumberStyles.Float,
@@ -484,7 +497,8 @@ internal static class PaymentReconciliation
 
         if (decimal.Truncate(abs) != abs && decimal.Round(abs, 2) == abs)
         {
-            var centScaledDigits = (abs * 100m).ToString("F0", System.Globalization.CultureInfo.InvariantCulture);
+            var centScaledDigits = abs.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+                .Replace(".", "", StringComparison.Ordinal);
             if (centScaledDigits.Length is >= 13 and <= 19 && PassesLuhn(centScaledDigits))
             {
                 throw Sev1Violation("Luhn-valid 13-19 digit numeric PAN candidate");
@@ -494,44 +508,8 @@ internal static class PaymentReconciliation
 
     private static void InspectStringForSensitiveMaterial(string value)
     {
-        Span<char> digits = stackalloc char[20];
-        var index = 0;
-        while (index < value.Length)
-        {
-            if (!char.IsAsciiDigit(value[index]))
-            {
-                index++;
-                continue;
-            }
-
-            var count = 0;
-            while (index < value.Length)
-            {
-                var ch = value[index];
-                if (char.IsAsciiDigit(ch))
-                {
-                    if (count < digits.Length)
-                    {
-                        digits[count] = ch;
-                    }
-                    count++;
-                    index++;
-                }
-                else if ((ch is ' ' or '-') && index + 1 < value.Length && char.IsAsciiDigit(value[index + 1]))
-                {
-                    index++;
-                }
-                else
-                {
-                    break;
-                }
-            }
-
-            if (count is >= 13 and <= 19 && PassesLuhn(digits[..count]))
-            {
-                throw Sev1Violation("Luhn-valid 13-19 digit PAN candidate");
-            }
-        }
+        InspectDigitGroupsForPan(value, "Luhn-valid 13-19 digit PAN candidate");
+        InspectNumberForPan(value.Trim());
 
         if (SecretOrCredentialPattern.IsMatch(value))
         {
@@ -541,6 +519,62 @@ internal static class PaymentReconciliation
         if (EmailPattern.IsMatch(value))
         {
             throw Sev1Violation("raw email address");
+        }
+    }
+
+    private static void InspectDigitGroupsForPan(string value, string violationCategory)
+    {
+        var compactDigits = new List<char>();
+        var groupOffsets = new List<int>();
+        var index = 0;
+        while (index < value.Length)
+        {
+            if (!char.IsAsciiDigit(value[index]))
+            {
+                index++;
+                continue;
+            }
+
+            compactDigits.Clear();
+            groupOffsets.Clear();
+            groupOffsets.Add(0);
+
+            while (true)
+            {
+                while (index < value.Length && char.IsAsciiDigit(value[index]))
+                {
+                    compactDigits.Add(value[index]);
+                    index++;
+                }
+
+                groupOffsets.Add(compactDigits.Count);
+
+                if (index + 1 < value.Length &&
+                    value[index] is ' ' or '-' &&
+                    char.IsAsciiDigit(value[index + 1]))
+                {
+                    index++;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            var compactSpan = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(compactDigits);
+            for (var start = 0; start < groupOffsets.Count - 1; start++)
+            {
+                for (var end = start;
+                     end < groupOffsets.Count - 1 && groupOffsets[end + 1] - groupOffsets[start] <= 19;
+                     end++)
+                {
+                    var candidate = compactSpan[groupOffsets[start]..groupOffsets[end + 1]];
+                    if (candidate.Length >= 13 && PassesLuhn(candidate))
+                    {
+                        throw Sev1Violation(violationCategory);
+                    }
+                }
+            }
         }
     }
 
@@ -630,7 +664,7 @@ internal static class PaymentReconciliation
                 entry.GrossAmount < 0m ||
                 !IsCentPrecision(entry.GrossAmount) ||
                 !IsCentPrecision(entry.FeeExpense) ||
-                (entry.Kind != "credit_memo" && entry.FeeExpense < 0m) ||
+                (entry.Kind is not ("credit_memo" or "dispute_clearing") && entry.FeeExpense < 0m) ||
                 (entry.InvoiceId is not null && !IsValidOpaqueId(entry.InvoiceId)) ||
                 (entry.ProcessorTransactionId is not null && !IsValidOpaqueId(entry.ProcessorTransactionId)) ||
                 (entry.InvoiceAmountDue is { } due && (due <= 0m || !IsCentPrecision(due))))
@@ -650,16 +684,42 @@ internal static class PaymentReconciliation
                 throw new JsonException("Invalid M04 bank deposit entry.");
             }
         }
+
+        if (import.PriorSettledCharges is not null)
+        {
+            var seenChargeIds = import.ProcessorItems
+                .Select(candidate => candidate.TransactionId)
+                .ToHashSet(StringComparer.Ordinal);
+            if (import.PriorSettledCharges.Any(prior =>
+                prior is null ||
+                !IsValidOpaqueId(prior.TransactionId) ||
+                !IsValidOpaqueId(prior.InvoiceId) ||
+                prior.Currency != "USD" ||
+                prior.Gross <= 0m ||
+                !IsCentPrecision(prior.Gross) ||
+                prior.PriorRefundedTotal < 0m ||
+                prior.PriorRefundedTotal > prior.Gross ||
+                !IsCentPrecision(prior.PriorRefundedTotal) ||
+                !seenChargeIds.Add(prior.TransactionId)))
+            {
+                throw new JsonException("Invalid M04 prior settled charge row.");
+            }
+        }
     }
 
     private static bool IsValidProcessorItemKindAndSigns(ProcessorItemizedRow item) =>
         item.Kind switch
         {
-            "charge" => item.Gross > 0m && item.Fee >= 0m && !item.NewRefundFeeAssessed && item.DisputeState is null,
-            "refund" => item.Gross < 0m && (!item.NewRefundFeeAssessed || item.Fee > 0m) && item.DisputeState is null,
-            "dispute" => item.Gross <= 0m && item.Fee >= 0m && !item.NewRefundFeeAssessed &&
-                         item.DisputeState is null or "open" or "under_review" or "won" or "lost",
-            "adjustment" => (item.Gross != 0m || item.Fee != 0m) && item.Fee >= 0m && !item.NewRefundFeeAssessed && item.DisputeState is null,
+            "charge" => item.Gross > 0m && item.Fee >= 0m && !item.NewRefundFeeAssessed && !item.ReturnDispositionApproved && item.DisputeState is null,
+            "refund" => item.Gross < 0m && (!item.NewRefundFeeAssessed || item.Fee > 0m) && !item.ReturnDispositionApproved && item.DisputeState is null,
+            "dispute" => !item.NewRefundFeeAssessed && !item.ReturnDispositionApproved &&
+                         item.DisputeState switch
+                         {
+                             "won" => item.Gross >= 0m && item.Fee <= 0m,
+                             null or "open" or "under_review" or "lost" => item.Gross <= 0m && item.Fee >= 0m,
+                             _ => false
+                         },
+            "adjustment" => (item.Gross != 0m || item.Fee != 0m) && item.Fee >= 0m && !item.NewRefundFeeAssessed && !item.ReturnDispositionApproved && item.DisputeState is null,
             "ach_return" => item.Gross <= 0m && item.Fee >= 0m && !item.NewRefundFeeAssessed && item.DisputeState is null,
             _ => false
         };
@@ -746,10 +806,23 @@ internal static class PaymentReconciliation
 
             ValidateItemWindow(item.OccurredAtUtc.ToUniversalTime(), item.CarriedForward, prev, curr, item.TransactionId, Quarantine);
 
+            if (item.InvoiceId is null &&
+                (item.Kind is "charge" or "refund" || (item.Kind == "ach_return" && item.PriorChargeSettled)))
+            {
+                Quarantine("missing_invoice_reference", "high", item.TransactionId,
+                    $"Processor {item.Kind} requires an opaque invoiceId reference.");
+            }
+
             if (item.Kind == "refund" && item.RetainsOriginalFee && item.Fee > 0m && !item.NewRefundFeeAssessed)
             {
                 Quarantine("refund_double_fee_subtraction", "high", item.TransactionId,
                     "Refund row subtracts a positive fee while retainsOriginalFee is true and newRefundFeeAssessed is false; retained original charge fees must not be subtracted twice.");
+            }
+
+            if (item.Kind == "refund" && item.Status == "failed")
+            {
+                Quarantine("failed_refund_quarantine", "high", item.TransactionId,
+                    "Failed refund requires returned-funds quarantine and alternate CPA-approved customer settlement.");
             }
 
             if (item.Kind == "dispute" && (item.DisputeState ?? "open") is "open" or "under_review")
@@ -757,6 +830,12 @@ internal static class PaymentReconciliation
                 openDisputeCount++;
                 Quarantine("open_dispute_quarantine", "high", item.TransactionId,
                     "Open or under-review dispute requires Disputed Funds clearing quarantine and Cyrus, Counsel, and CPA review.");
+            }
+
+            if (item.Kind == "ach_return" && !item.ReturnDispositionApproved)
+            {
+                Quarantine("ach_return_quarantine", "high", item.TransactionId,
+                    "ACH return requires invoice quarantine and CPA/owner disposition before period sign-off.");
             }
 
             if (item.Kind == "ach_return" && !item.PriorChargeSettled && item.Gross != 0m)
@@ -801,14 +880,65 @@ internal static class PaymentReconciliation
             }
         }
 
-        foreach (var item in itemById.Values.Where(candidate =>
-            candidate.Kind == "refund" &&
-            candidate.OriginalTransactionId is not null &&
-            itemById.TryGetValue(candidate.OriginalTransactionId, out var original) &&
-            (original.Kind != "charge" || Math.Abs(candidate.Gross) > original.Gross)))
+        var priorChargeById = (import.PriorSettledCharges ?? [])
+            .ToDictionary(charge => charge.TransactionId, StringComparer.Ordinal);
+        var cumulativeRefundByOriginalId = itemById.Values
+            .Where(candidate => candidate.Kind == "refund" && candidate.Status != "failed" && candidate.OriginalTransactionId is not null)
+            .GroupBy(candidate => candidate.OriginalTransactionId!, StringComparer.Ordinal)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Sum(candidate => Math.Abs(candidate.Gross)),
+                StringComparer.Ordinal);
+
+        foreach (var refund in itemById.Values.Where(candidate => candidate.Kind == "refund" && candidate.Status != "failed"))
         {
-            Quarantine("refund_exceeds_original_charge", "high", item.TransactionId,
-                "Refund references a non-charge or exceeds the original charge gross amount.");
+            if (refund.OriginalTransactionId is null)
+            {
+                Quarantine("missing_original_charge_reference", "high", refund.TransactionId,
+                    "Non-failed refund must specify originalTransactionId.");
+                continue;
+            }
+
+            string? origInvoiceId = null;
+            var origGross = 0m;
+            var priorRefunded = 0m;
+            var resolved = false;
+
+            if (itemById.TryGetValue(refund.OriginalTransactionId, out var inPeriodCharge) &&
+                inPeriodCharge.Kind == "charge" &&
+                (refund.Status == "settled" ? inPeriodCharge.Status == "settled" : inPeriodCharge.Status != "failed"))
+            {
+                origInvoiceId = inPeriodCharge.InvoiceId;
+                origGross = inPeriodCharge.Gross;
+                resolved = true;
+            }
+            else if (priorChargeById.TryGetValue(refund.OriginalTransactionId, out var priorCharge))
+            {
+                origInvoiceId = priorCharge.InvoiceId;
+                origGross = priorCharge.Gross;
+                priorRefunded = priorCharge.PriorRefundedTotal;
+                resolved = true;
+            }
+
+            if (!resolved)
+            {
+                Quarantine("unresolved_original_charge", "high", refund.TransactionId,
+                    "Refund originalTransactionId could not be resolved to an eligible charge in the current window or priorSettledCharges.");
+                continue;
+            }
+
+            if (refund.InvoiceId is null || !string.Equals(refund.InvoiceId, origInvoiceId, StringComparison.Ordinal))
+            {
+                Quarantine("refund_invoice_mismatch", "high", refund.TransactionId,
+                    "Refund invoiceId does not match the resolved original charge invoiceId.");
+            }
+
+            var cumulativeRefundGross = priorRefunded + cumulativeRefundByOriginalId.GetValueOrDefault(refund.OriginalTransactionId);
+            if (cumulativeRefundGross > origGross)
+            {
+                Quarantine("refund_exceeds_original_charge", "high", refund.TransactionId,
+                    "Individual or cumulative non-failed refunds exceed the original charge gross amount.");
+            }
         }
 
         var settledPayoutTotal = 0m;
@@ -899,13 +1029,25 @@ internal static class PaymentReconciliation
 
             ValidateItemWindow(entry.PostedAtUtc.ToUniversalTime(), entry.CarriedForward, prev, curr, entry.EntryId, quarantine);
 
-            if (entry.Kind == "invoice_payment" &&
-                entry.InvoiceAmountDue is { } due &&
-                entry.GrossAmount < due &&
-                !entry.AuthorizedMilestonePartial)
+            if (entry.InvoiceId is null &&
+                entry.Kind is "open_invoice" or "invoice_payment" or "credit_memo" or "reversal")
             {
-                quarantine("unauthorized_partial_payment", "high", entry.EntryId,
-                    "Partial invoice payment requires explicit SOW milestone authorization and CPA/owner review.");
+                quarantine("missing_invoice_reference", "high", entry.EntryId,
+                    $"Accounting {entry.Kind} entry requires an opaque invoiceId reference.");
+            }
+
+            if (entry.Kind == "invoice_payment")
+            {
+                if (entry.InvoiceAmountDue is null)
+                {
+                    quarantine("missing_invoice_amount_due", "high", entry.EntryId,
+                        "Accounting invoice_payment entry must include invoiceAmountDue so partial payments cannot bypass quarantine.");
+                }
+                else if (entry.GrossAmount < entry.InvoiceAmountDue.Value && !entry.AuthorizedMilestonePartial)
+                {
+                    quarantine("unauthorized_partial_payment", "high", entry.EntryId,
+                        "Partial invoice payment requires explicit SOW milestone authorization and CPA/owner review.");
+                }
             }
 
             if (entry.ProcessorTransactionId is null)
@@ -938,11 +1080,26 @@ internal static class PaymentReconciliation
                 quarantine("false_ledger_reversal_on_unsettled_ach", "high", entry.EntryId,
                     "Ledger reversal entry is prohibited for unsettled/pending ACH returns or non-settled items because no settled receipt was posted.");
             }
-
-            if (entry.Kind == "invoice_payment" && linkedItem.Status != "settled")
+            else if (linkedItem.Status != "settled" && entry.Kind != "open_invoice")
             {
-                quarantine("premature_unsettled_payment_posting", "high", entry.EntryId,
-                    "Pending or failed processor charge must not be posted as a settled invoice_payment in accounting.");
+                if (entry.Kind == "invoice_payment")
+                {
+                    quarantine("premature_unsettled_payment_posting", "high", entry.EntryId,
+                        "Pending or failed processor charge must not be posted as a settled invoice_payment in accounting.");
+                }
+                else
+                {
+                    quarantine("unsettled_processor_accounting_posting", "high", entry.EntryId,
+                        $"Unsettled processor {linkedItem.Kind} ({linkedItem.Status}) must not have a posted {entry.Kind} accounting entry.");
+                }
+            }
+            else if (linkedItem.Status != "settled" &&
+                     entry.Kind == "open_invoice" &&
+                     linkedItem.InvoiceId is not null &&
+                     !string.Equals(entry.InvoiceId, linkedItem.InvoiceId, StringComparison.Ordinal))
+            {
+                quarantine("accounting_amount_or_kind_mismatch", "high", entry.EntryId,
+                    "Open invoice entry invoiceId does not match linked pending or failed processor item invoiceId.");
             }
         }
 
@@ -980,13 +1137,40 @@ internal static class PaymentReconciliation
             }
 
             var expectedKind = ExpectedAccountingKind(item);
+            var requiresInvoice = expectedKind is "invoice_payment" or "credit_memo" or "reversal";
             if (matched.Kind != expectedKind ||
-                (item.InvoiceId is not null && matched.InvoiceId != item.InvoiceId) ||
+                (requiresInvoice && matched.InvoiceId is null) ||
+                !string.Equals(matched.InvoiceId, item.InvoiceId, StringComparison.Ordinal) ||
                 Math.Abs(item.Gross) != matched.GrossAmount ||
                 item.Fee != matched.FeeExpense)
             {
                 quarantine("accounting_amount_or_kind_mismatch", "high", matched.EntryId,
                     "Accounting entry kind, invoice reference, gross amount, or fee expense does not match settled processor item.");
+            }
+        }
+
+        foreach (var pendingCharge in itemById.Values.Where(candidate =>
+            candidate.Kind == "charge" && candidate.Status == "pending"))
+        {
+            var openEntries = entriesByProcessorTxn.TryGetValue(pendingCharge.TransactionId, out var group)
+                ? group.Where(candidate => candidate.Kind == "open_invoice").ToList()
+                : [];
+
+            if (openEntries.Count == 0)
+            {
+                quarantine("missing_open_invoice_for_pending_charge", "high", pendingCharge.TransactionId,
+                    "Pending processor charge requires a linked open_invoice accounting entry proving Accounts Receivable remains open.");
+            }
+            else if (openEntries.Count > 1)
+            {
+                quarantine("duplicate_accounting_match", "high", pendingCharge.TransactionId,
+                    "Pending processor charge matched multiple open_invoice accounting entries.");
+            }
+            else if (!string.Equals(openEntries[0].InvoiceId, pendingCharge.InvoiceId, StringComparison.Ordinal) ||
+                     openEntries[0].GrossAmount < pendingCharge.Gross)
+            {
+                quarantine("accounting_amount_or_kind_mismatch", "high", openEntries[0].EntryId,
+                    "Open invoice entry invoiceId or open balance does not cover the pending processor charge.");
             }
         }
     }

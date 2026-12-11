@@ -304,11 +304,19 @@ identifiers to Git**.
    Requires `repo` (`"Jamula/Jamula-www-Website"`), `environment` (`"test"`,
    `"sandbox"`, or `"live"`), `currency` (`"USD"`), `previousCutoffUtc` <
    `currentCutoffUtc`, opaque identifier tokens, and 2-decimal cent precision.
-   Unknown fields or malformed rows exit `1`. Invalid CLI flags exit `2`.
-3. **Contiguous cutoff windows & deterministic 3-way tie-out:**
-   - Requires `lastReconciledCutoffUtc == previousCutoffUtc` (or
-     `initialBaseline: true` on the initial activation run) so weekend and
-     holiday intervals are never skipped.
+   `environment` records the caller-declared extract mode only; the offline
+   verifier does not authenticate merchant-account or live/test mode provenance,
+   which the reconciler and independent reviewer must verify directly against
+   the authoritative processor, accounting, and bank exports. Unknown fields or
+   malformed rows exit `1`. Invalid CLI flags exit `2`.
+3. **Single-extract cutoff alignment & deterministic 3-way tie-out:**
+   - Within the supplied extract, requires `lastReconciledCutoffUtc == previousCutoffUtc`
+     (or `initialBaseline: true` on the initial activation run); because the CLI
+     is stateless across runs, the reconciler and independent reviewer must
+     verify `lastReconciledCutoffUtc`, `initialBaseline`, and carried-forward
+     unsettled items (`pending` charges, `in_transit` payouts, and open
+     quarantined exceptions) against the prior signed-off period archive so
+     weekend/holiday intervals and outstanding items cannot be dropped.
    - Sums `gross - fee` across `settled` processor itemized rows (`charge`,
      `refund`, `dispute`, `adjustment`, `ach_return`), verifying exact tie-out
      to each processor payout's `netAmount`, matching accounting ledger entries
