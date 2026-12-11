@@ -1,9 +1,10 @@
 // Local diagnostic only: no field vitals, throttling, or interaction measurement.
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { isAbsolute, relative as relativePath, resolve, sep } from "node:path";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative as relativePath, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { parse as parseHtml } from "parse5";
 
 const DEFAULT_BROWSER_EXIT_TIMEOUT_MS = 5000;
 
@@ -493,9 +494,984 @@ export async function runMeasurement({
   }, resources);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  runMeasurement().catch((error) => {
-    console.error(error);
-    process.exitCode = 1;
+export const CANONICAL_ORIGIN = "https://jamula.net";
+export const CANONICAL_SITEMAP_INDEX_URL = "https://jamula.net/sitemap-index.xml";
+export const CANONICAL_CHILD_SITEMAP_URL = "https://jamula.net/sitemap-0.xml";
+export const CANONICAL_GSC_PROPERTY = "sc-domain:jamula.net";
+export const MIN_EVIDENCE_IMPRESSIONS = 30;
+export const HTML_ROUTE_BUDGET_BYTES = 75 * 1024;
+export const INITIAL_TRANSFER_BUDGET_BYTES = 900 * 1024;
+export const EXPECTED_CANONICAL_SITEMAP_URLS = Object.freeze([
+  "https://jamula.net/",
+  "https://jamula.net/privacy/",
+  "https://jamula.net/tech/",
+  "https://jamula.net/tech/evidence-gated-static-delivery/",
+]);
+
+const EXPECTED_ORGANIZATION_SCHEMA = Object.freeze({
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  "@id": "https://jamula.net/#organization",
+  name: "Jamula",
+  url: "https://jamula.net/",
+  logo: "https://jamula.net/apple-touch-icon.png",
+});
+
+function isContainedPath(rootDir, candidatePath) {
+  const rel = relativePath(rootDir, candidatePath);
+  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+async function collectDistHtmlFiles(rootDir, currentDir) {
+  const entries = await readdir(currentDir, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    const fullPath = join(currentDir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await collectDistHtmlFiles(rootDir, fullPath)));
+    } else if (entry.isFile() && entry.name.endsWith(".html")) {
+      files.push({
+        fullPath,
+        relativeFile: relativePath(rootDir, fullPath).split(sep).join("/"),
+      });
+    }
+  }
+  return files.sort((a, b) => a.relativeFile.localeCompare(b.relativeFile));
+}
+
+function routeFromRelativeHtml(relativeFile) {
+  if (relativeFile === "index.html") return "/";
+  if (relativeFile.endsWith("/index.html")) {
+    return `/${relativeFile.slice(0, -"index.html".length)}`;
+  }
+  return `/${relativeFile}`;
+}
+
+function inspectHtmlDocument(html) {
+  const titles = [];
+  const descriptions = [];
+  const canonicals = [];
+  const jsonLdBlocks = [];
+  const stylesheetHrefs = [];
+  const scriptSrcs = [];
+
+  function walk(node) {
+    if (node.tagName) {
+      const attrs = Object.fromEntries(node.attrs.map(({ name, value }) => [name, value]));
+      const textContent = () =>
+        node.childNodes
+          .filter((child) => child.nodeName === "#text")
+          .map((child) => child.value)
+          .join("");
+      if (node.tagName === "title" && node.namespaceURI === "http://www.w3.org/1999/xhtml") {
+        titles.push(textContent().trim());
+      } else if (node.tagName === "meta" && (attrs.name || "").toLowerCase() === "description") {
+        descriptions.push((attrs.content || "").trim());
+      } else if (node.tagName === "link") {
+        const relTokens = (attrs.rel || "").toLowerCase().split(/\s+/);
+        if (relTokens.includes("canonical")) {
+          canonicals.push((attrs.href || "").trim());
+        }
+        if (relTokens.includes("stylesheet") && attrs.href) {
+          stylesheetHrefs.push(attrs.href.trim());
+        }
+      } else if (node.tagName === "script") {
+        if (attrs.src) {
+          scriptSrcs.push(attrs.src.trim());
+        }
+        if ((attrs.type || "").toLowerCase() === "application/ld+json") {
+          jsonLdBlocks.push(textContent().trim());
+        }
+      }
+    }
+    if (node.childNodes) {
+      for (const child of node.childNodes) walk(child);
+    }
+  }
+
+  walk(parseHtml(html));
+  return { titles, descriptions, canonicals, jsonLdBlocks, stylesheetHrefs, scriptSrcs };
+}
+
+function validateHomepageOrganizationJsonLd(jsonLdBlocks) {
+  if (jsonLdBlocks.length !== 1) {
+    return {
+      present: jsonLdBlocks.length > 0,
+      valid: false,
+      id: null,
+      url: null,
+      errors: ["index.html: homepage must contain exactly one application/ld+json script block."],
+    };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonLdBlocks[0]);
+  } catch {
+    return {
+      present: true,
+      valid: false,
+      id: null,
+      url: null,
+      errors: ["index.html: Organization JSON-LD is not valid JSON."],
+    };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {
+      present: true,
+      valid: false,
+      id: null,
+      url: null,
+      errors: ["index.html: Organization JSON-LD must be a JSON object."],
+    };
+  }
+  const schemaErrors = [];
+  for (const [key, expectedValue] of Object.entries(EXPECTED_ORGANIZATION_SCHEMA)) {
+    if (parsed[key] !== expectedValue) {
+      schemaErrors.push(
+        `index.html: Organization JSON-LD property '${key}' must equal '${expectedValue}'.`
+      );
+    }
+  }
+  const extraKeys = Object.keys(parsed).filter((key) => !(key in EXPECTED_ORGANIZATION_SCHEMA));
+  if (extraKeys.length > 0) {
+    schemaErrors.push(
+      `index.html: Organization JSON-LD contains unexpected properties: ${extraKeys.sort().join(", ")}.`
+    );
+  }
+  return {
+    present: true,
+    valid: schemaErrors.length === 0,
+    id: typeof parsed["@id"] === "string" ? parsed["@id"] : null,
+    url: typeof parsed.url === "string" ? parsed.url : null,
+    errors: schemaErrors,
+  };
+}
+
+export async function auditBuiltSeoBaseline(distDir) {
+  if (typeof distDir !== "string" || !distDir.trim()) {
+    return {
+      ok: false,
+      status: "failed",
+      distDir: null,
+      canonicalOrigin: CANONICAL_ORIGIN,
+      robotsTxt: null,
+      sitemap: null,
+      organizationSchema: null,
+      routes: [],
+      errors: ["distDir must be a non-empty directory path."],
+    };
+  }
+
+  const resolvedRoot = resolve(distDir);
+  let rootStats;
+  try {
+    rootStats = await stat(resolvedRoot);
+  } catch {
+    rootStats = null;
+  }
+  if (!rootStats || !rootStats.isDirectory()) {
+    return {
+      ok: false,
+      status: "failed",
+      distDir: resolvedRoot,
+      canonicalOrigin: CANONICAL_ORIGIN,
+      robotsTxt: null,
+      sitemap: null,
+      organizationSchema: null,
+      routes: [],
+      errors: [`Built site directory does not exist: ${resolvedRoot}`],
+    };
+  }
+
+  const errors = [];
+
+  let robotsTxt = { present: false, bytes: 0, allowsAll: false, sitemapUrl: null };
+  try {
+    const robotsBuffer = await readFile(join(resolvedRoot, "robots.txt"));
+    const directives = robotsBuffer
+      .toString("utf8")
+      .split(/\r?\n/)
+      .map((line) => line.split("#")[0].trim())
+      .filter(Boolean);
+    const sitemapLines = directives
+      .filter((line) => /^sitemap:/i.test(line))
+      .map((line) => line.replace(/^sitemap:\s*/i, ""));
+    const allowsAll = directives.includes("User-agent: *") && directives.includes("Allow: /");
+    const sitemapUrl = sitemapLines.length === 1 ? sitemapLines[0] : null;
+    robotsTxt = { present: true, bytes: robotsBuffer.length, allowsAll, sitemapUrl };
+    if (!allowsAll) {
+      errors.push("robots.txt must include 'User-agent: *' and 'Allow: /'.");
+    }
+    if (sitemapUrl !== CANONICAL_SITEMAP_INDEX_URL) {
+      errors.push(`robots.txt must declare exactly 'Sitemap: ${CANONICAL_SITEMAP_INDEX_URL}'.`);
+    }
+  } catch {
+    errors.push("robots.txt is missing from built site.");
+  }
+
+  const childSitemaps = [];
+  const sitemapUrls = [];
+  let sitemapIndexBytes = 0;
+  let childSitemapBytes = 0;
+  try {
+    const indexBuffer = await readFile(join(resolvedRoot, "sitemap-index.xml"));
+    sitemapIndexBytes = indexBuffer.length;
+    const indexXml = indexBuffer.toString("utf8");
+    const hasSitemapIndexRoot =
+      /<sitemapindex\b[^>]*xmlns=["']http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9["']/i.test(
+        indexXml
+      ) && /<\/sitemapindex>/i.test(indexXml);
+    if (!hasSitemapIndexRoot) {
+      errors.push("sitemap-index.xml must contain a valid sitemapindex root element.");
+    } else {
+      const matches = [
+        ...indexXml.matchAll(/<sitemap\b[^>]*>[\s\S]*?<loc>([\s\S]*?)<\/loc>[\s\S]*?<\/sitemap>/gi),
+      ];
+      for (const match of matches) {
+        childSitemaps.push(match[1].replace(/&amp;/g, "&").trim());
+      }
+      if (!childSitemaps.includes(CANONICAL_CHILD_SITEMAP_URL)) {
+        errors.push(`sitemap-index.xml must reference '${CANONICAL_CHILD_SITEMAP_URL}'.`);
+      }
+      for (const childUrl of childSitemaps) {
+        let parsedChild;
+        try {
+          parsedChild = new URL(childUrl);
+        } catch {
+          errors.push(`sitemap-index.xml contains an invalid sitemap URL: ${childUrl}`);
+          continue;
+        }
+        if (parsedChild.origin !== CANONICAL_ORIGIN || parsedChild.search || parsedChild.hash) {
+          errors.push(`sitemap-index.xml contains a non-canonical sitemap URL: ${childUrl}`);
+          continue;
+        }
+        let decodedChildPathname;
+        try {
+          decodedChildPathname = decodeURIComponent(parsedChild.pathname);
+        } catch {
+          errors.push(`sitemap-index.xml contains an invalid sitemap URL: ${childUrl}`);
+          continue;
+        }
+        const childFile = resolve(
+          resolvedRoot,
+          `.${sep}${decodedChildPathname.replace(/^\/+/, "")}`
+        );
+        if (!isContainedPath(resolvedRoot, childFile)) {
+          errors.push(`sitemap-index.xml references a path outside dist: ${childUrl}`);
+          continue;
+        }
+        let childBuffer;
+        try {
+          childBuffer = await readFile(childFile);
+        } catch {
+          errors.push(`sitemap-index.xml references a missing sitemap file: ${childUrl}`);
+          continue;
+        }
+        childSitemapBytes += childBuffer.length;
+        const childXml = childBuffer.toString("utf8");
+        const hasUrlsetRoot =
+          /<urlset\b[^>]*xmlns=["']http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9["']/i.test(
+            childXml
+          ) && /<\/urlset>/i.test(childXml);
+        if (!hasUrlsetRoot) {
+          errors.push(`${parsedChild.pathname} must contain a valid urlset root element.`);
+          continue;
+        }
+        const locMatches = [
+          ...childXml.matchAll(/<url\b[^>]*>[\s\S]*?<loc>([\s\S]*?)<\/loc>[\s\S]*?<\/url>/gi),
+        ];
+        for (const locMatch of locMatches) {
+          sitemapUrls.push(locMatch[1].replace(/&amp;/g, "&").trim());
+        }
+      }
+    }
+  } catch {
+    errors.push("sitemap-index.xml is missing from built site.");
+  }
+
+  if (new Set(sitemapUrls).size !== sitemapUrls.length) {
+    errors.push("Sitemap contains duplicate <loc> URLs.");
+  }
+  for (const locUrl of sitemapUrls) {
+    let parsedLoc;
+    try {
+      parsedLoc = new URL(locUrl);
+    } catch {
+      errors.push(`Sitemap contains an invalid <loc> URL: ${locUrl}`);
+      continue;
+    }
+    if (parsedLoc.origin !== CANONICAL_ORIGIN || parsedLoc.search || parsedLoc.hash) {
+      errors.push(`Sitemap contains a non-canonical <loc> URL: ${locUrl}`);
+    }
+  }
+  const excludes404 = !sitemapUrls.some((locUrl) => /\/404(?:\.html|\/)?$/.test(locUrl));
+  if (!excludes404) {
+    errors.push("Sitemap must exclude 404 error routes.");
+  }
+  const sitemapUrlSet = new Set(sitemapUrls);
+  for (const expectedUrl of EXPECTED_CANONICAL_SITEMAP_URLS) {
+    if (!sitemapUrlSet.has(expectedUrl)) {
+      errors.push(`Sitemap is missing required canonical URL: ${expectedUrl}`);
+    }
+  }
+
+  const htmlFiles = await collectDistHtmlFiles(resolvedRoot, resolvedRoot);
+  if (htmlFiles.length === 0) {
+    errors.push("Built site contains no HTML files.");
+  } else if (!htmlFiles.some((entry) => entry.relativeFile === "404.html")) {
+    errors.push("404.html is missing from built site.");
+  }
+
+  const assetSizeCache = new Map();
+  async function measureLocalAsset(htmlFullPath, relativeHtml, assetRef) {
+    let parsedRef;
+    try {
+      parsedRef = new URL(assetRef, CANONICAL_ORIGIN);
+    } catch {
+      errors.push(`${relativeHtml}: invalid asset URL '${assetRef}'.`);
+      return 0;
+    }
+    if (parsedRef.origin !== CANONICAL_ORIGIN) {
+      errors.push(`${relativeHtml}: unexpected external asset '${assetRef}'.`);
+      return 0;
+    }
+    let decodedPathname;
+    let decodedRelativeRef;
+    try {
+      decodedPathname = decodeURIComponent(parsedRef.pathname);
+      decodedRelativeRef = decodeURIComponent(assetRef.split(/[?#]/, 1)[0]);
+    } catch {
+      errors.push(`${relativeHtml}: invalid asset URL '${assetRef}'.`);
+      return 0;
+    }
+    const assetPath =
+      assetRef.startsWith("/") || /^https?:\/\//i.test(assetRef)
+        ? resolve(resolvedRoot, `.${sep}${decodedPathname.replace(/^\/+/, "")}`)
+        : resolve(dirname(htmlFullPath), decodedRelativeRef);
+    if (!isContainedPath(resolvedRoot, assetPath)) {
+      errors.push(`${relativeHtml}: asset escapes dist root '${assetRef}'.`);
+      return 0;
+    }
+    if (assetSizeCache.has(assetPath)) {
+      return assetSizeCache.get(assetPath);
+    }
+    try {
+      const assetBuffer = await readFile(assetPath);
+      assetSizeCache.set(assetPath, assetBuffer.length);
+      return assetBuffer.length;
+    } catch {
+      errors.push(`${relativeHtml}: missing local asset '${assetRef}'.`);
+      return 0;
+    }
+  }
+
+  let organizationSchema = { present: false, valid: false, id: null, url: null };
+  const routes = [];
+  const discoveredIndexableCanonicals = new Set();
+
+  for (const { fullPath, relativeFile } of htmlFiles) {
+    const htmlBuffer = await readFile(fullPath);
+    const htmlBytes = htmlBuffer.length;
+    const route = routeFromRelativeHtml(relativeFile);
+    const is404 = relativeFile === "404.html";
+    const expectedCanonical = is404 ? `${CANONICAL_ORIGIN}/404/` : `${CANONICAL_ORIGIN}${route}`;
+    const inspected = inspectHtmlDocument(htmlBuffer.toString("utf8"));
+
+    if (inspected.titles.length !== 1 || !inspected.titles[0]) {
+      errors.push(`${relativeFile}: expected exactly one non-empty <title>.`);
+    }
+    if (inspected.descriptions.length !== 1 || !inspected.descriptions[0]) {
+      errors.push(`${relativeFile}: expected exactly one non-empty <meta name="description">.`);
+    }
+    if (inspected.canonicals.length !== 1 || inspected.canonicals[0] !== expectedCanonical) {
+      errors.push(
+        `${relativeFile}: expected canonical '${expectedCanonical}', received '${inspected.canonicals.join(", ")}'.`
+      );
+    }
+
+    let cssBytes = 0;
+    for (const href of inspected.stylesheetHrefs) {
+      cssBytes += await measureLocalAsset(fullPath, relativeFile, href);
+    }
+    let jsBytes = 0;
+    for (const src of inspected.scriptSrcs) {
+      jsBytes += await measureLocalAsset(fullPath, relativeFile, src);
+    }
+    const totalInitialBytes = htmlBytes + cssBytes + jsBytes;
+    if (htmlBytes > HTML_ROUTE_BUDGET_BYTES) {
+      errors.push(
+        `${relativeFile}: HTML size ${htmlBytes} B exceeds ${HTML_ROUTE_BUDGET_BYTES} B budget.`
+      );
+    }
+    if (totalInitialBytes > INITIAL_TRANSFER_BUDGET_BYTES) {
+      errors.push(
+        `${relativeFile}: initial static asset size ${totalInitialBytes} B exceeds ${INITIAL_TRANSFER_BUDGET_BYTES} B budget.`
+      );
+    }
+
+    let hasOrganizationSchema = false;
+    if (route === "/") {
+      const orgCheck = validateHomepageOrganizationJsonLd(inspected.jsonLdBlocks);
+      organizationSchema = {
+        present: orgCheck.present,
+        valid: orgCheck.valid,
+        id: orgCheck.id,
+        url: orgCheck.url,
+      };
+      hasOrganizationSchema = orgCheck.valid;
+      errors.push(...orgCheck.errors);
+    }
+
+    const inSitemap = sitemapUrlSet.has(expectedCanonical);
+    if (!is404) {
+      discoveredIndexableCanonicals.add(expectedCanonical);
+      if (!inSitemap) {
+        errors.push(
+          `${relativeFile}: indexable canonical URL '${expectedCanonical}' is missing from sitemap.`
+        );
+      }
+    }
+
+    routes.push({
+      route,
+      file: relativeFile,
+      canonicalUrl: inspected.canonicals[0] || null,
+      title: inspected.titles[0] || null,
+      metaDescription: inspected.descriptions[0] || null,
+      hasOrganizationSchema,
+      inSitemap,
+      htmlBytes,
+      cssBytes,
+      jsBytes,
+      totalInitialBytes,
+    });
+  }
+
+  for (const locUrl of sitemapUrls) {
+    if (!discoveredIndexableCanonicals.has(locUrl)) {
+      errors.push(`Sitemap <loc> has no matching indexable HTML route in dist: ${locUrl}`);
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    status: errors.length === 0 ? "verified" : "failed",
+    distDir: resolvedRoot,
+    canonicalOrigin: CANONICAL_ORIGIN,
+    robotsTxt,
+    sitemap: {
+      indexUrl: CANONICAL_SITEMAP_INDEX_URL,
+      indexBytes: sitemapIndexBytes,
+      childSitemaps,
+      childSitemapBytes,
+      urls: sitemapUrls,
+      excludes404,
+    },
+    organizationSchema,
+    routes,
+    errors,
+  };
+}
+
+export function parseCsvRecords(csvText) {
+  const normalized = String(csvText)
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n/g, "\n")
+    .trim();
+  if (!normalized) {
+    throw new Error("CSV content is empty.");
+  }
+
+  const rows = [];
+  let currentField = "";
+  let currentRow = [];
+  let inQuotes = false;
+
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (normalized[i + 1] === '"') {
+          currentField += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        currentField += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      currentRow.push(currentField.trim());
+      currentField = "";
+    } else if (ch === "\n") {
+      currentRow.push(currentField.trim());
+      rows.push(currentRow);
+      currentRow = [];
+      currentField = "";
+    } else {
+      currentField += ch;
+    }
+  }
+
+  if (inQuotes) {
+    throw new Error("CSV contains an unterminated quoted field.");
+  }
+  currentRow.push(currentField.trim());
+  rows.push(currentRow);
+
+  const [headers, ...dataRows] = rows;
+  if (headers.some((header) => !header) || dataRows.length === 0) {
+    throw new Error("CSV must include non-empty headers and at least one data row.");
+  }
+
+  return dataRows.map((cells, rowIndex) => {
+    if (cells.length !== headers.length) {
+      throw new Error(
+        `CSV row ${rowIndex + 2} has ${cells.length} columns; expected ${headers.length}.`
+      );
+    }
+    return Object.fromEntries(headers.map((header, idx) => [header, cells[idx]]));
   });
+}
+
+function isValidIsoDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function getCaseInsensitiveField(record, fieldName) {
+  const target = fieldName.toLowerCase();
+  const matchKey = Object.keys(record).find((key) => key.toLowerCase() === target);
+  return matchKey ? record[matchKey] : undefined;
+}
+
+function parseNonNegativeNumber(rawValue, label) {
+  if (typeof rawValue === "number") {
+    if (!Number.isFinite(rawValue) || rawValue < 0) {
+      throw new Error(`${label} must be a finite non-negative number.`);
+    }
+    return rawValue;
+  }
+  const cleaned = String(rawValue ?? "")
+    .replace(/,/g, "")
+    .trim();
+  if (!/^\d+(?:\.\d+)?$/.test(cleaned)) {
+    throw new Error(`${label} must be a non-negative number, received '${rawValue}'.`);
+  }
+  return Number(cleaned);
+}
+
+function parseCtrPercent(rawValue, impressions) {
+  if (rawValue === undefined || rawValue === null || rawValue === "") {
+    return 0;
+  }
+  if (typeof rawValue === "number") {
+    if (!Number.isFinite(rawValue) || rawValue < 0 || rawValue > 100) {
+      throw new Error(`CTR must be between 0 and 100, received '${rawValue}'.`);
+    }
+    return rawValue;
+  }
+  const trimmed = String(rawValue).trim();
+  if ((trimmed === "--" || trimmed === "-") && impressions === 0) {
+    return 0;
+  }
+  const withoutPercent = trimmed.endsWith("%") ? trimmed.slice(0, -1).trim() : trimmed;
+  if (!/^\d+(?:\.\d+)?$/.test(withoutPercent)) {
+    throw new Error(`CTR must be a valid percentage, received '${rawValue}'.`);
+  }
+  const value = Number(withoutPercent);
+  if (value > 100) {
+    throw new Error(`CTR cannot exceed 100%, received '${rawValue}'.`);
+  }
+  return value;
+}
+
+function parsePositionValue(rawValue, impressions) {
+  if (impressions === 0) {
+    const text = String(rawValue ?? "").trim();
+    if (!text || text === "--" || text === "-" || text === "0") {
+      return null;
+    }
+  }
+  const parsed = parseNonNegativeNumber(rawValue, "Position");
+  if (impressions > 0 && parsed < 1) {
+    throw new Error(`Position must be >= 1 when impressions > 0, received '${rawValue}'.`);
+  }
+  return impressions === 0 ? null : parsed;
+}
+
+function summarizePerformanceCsv(csvText) {
+  const records = parseCsvRecords(csvText);
+  const dates = [];
+  let totalClicks = 0;
+  let totalImpressions = 0;
+  let weightedPositionSum = 0;
+  let singleRowCtr = null;
+
+  for (const record of records) {
+    const clicksRaw = getCaseInsensitiveField(record, "Clicks");
+    const impressionsRaw = getCaseInsensitiveField(record, "Impressions");
+    const ctrRaw = getCaseInsensitiveField(record, "CTR");
+    const positionRaw = getCaseInsensitiveField(record, "Position");
+    if (
+      clicksRaw === undefined ||
+      impressionsRaw === undefined ||
+      ctrRaw === undefined ||
+      positionRaw === undefined
+    ) {
+      throw new Error(
+        "Performance CSV must contain Clicks, Impressions, CTR, and Position columns."
+      );
+    }
+
+    const dateVal = getCaseInsensitiveField(record, "Date");
+    if (dateVal !== undefined) {
+      if (!isValidIsoDate(dateVal)) {
+        throw new Error(`Performance CSV contains invalid Date '${dateVal}'.`);
+      }
+      dates.push(dateVal);
+    }
+
+    const clicks = parseNonNegativeNumber(clicksRaw, "Clicks");
+    const impressions = parseNonNegativeNumber(impressionsRaw, "Impressions");
+    const ctrPercent = parseCtrPercent(ctrRaw, impressions);
+    const position = parsePositionValue(positionRaw, impressions);
+
+    totalClicks += clicks;
+    totalImpressions += impressions;
+    if (position !== null) {
+      weightedPositionSum += position * impressions;
+    }
+    singleRowCtr = ctrPercent;
+  }
+
+  dates.sort();
+  return {
+    derivedStartDate: dates.length > 0 ? dates[0] : null,
+    derivedEndDate: dates.length > 0 ? dates[dates.length - 1] : null,
+    metrics: {
+      clicks: totalClicks,
+      impressions: totalImpressions,
+      ctrPercent:
+        totalImpressions > 0
+          ? Number(((totalClicks / totalImpressions) * 100).toFixed(4))
+          : records.length === 1
+            ? singleRowCtr
+            : 0,
+      averagePosition:
+        totalImpressions > 0 ? Number((weightedPositionSum / totalImpressions).toFixed(2)) : null,
+      rowCount: records.length,
+    },
+  };
+}
+
+function parseIndexingCsvPages(csvText) {
+  const records = parseCsvRecords(csvText);
+  return records.map((record) => {
+    const url = getCaseInsensitiveField(record, "URL");
+    const status = getCaseInsensitiveField(record, "Status");
+    if (!url || !status) {
+      throw new Error("Indexing CSV must contain non-empty URL and Status columns.");
+    }
+    const rawIndexed = getCaseInsensitiveField(record, "Indexed");
+    const googleSelectedCanonical = getCaseInsensitiveField(record, "GoogleCanonical") || "";
+    const indexed =
+      rawIndexed !== undefined
+        ? /^(?:true|1|yes)$/i.test(rawIndexed)
+        : /^(?:submitted and indexed|indexed)$/i.test(status);
+    return { url, indexed, status, googleSelectedCanonical };
+  });
+}
+
+async function loadRawSearchConsoleSnapshot(input, metadataOverride) {
+  if (typeof input === "object" && input !== null && !Array.isArray(input)) {
+    return input;
+  }
+  if (typeof input !== "string" || !input.trim()) {
+    throw new Error("Search Console snapshot input must be a path or snapshot object.");
+  }
+
+  const resolvedPath = resolve(input);
+  let targetStats;
+  try {
+    targetStats = await stat(resolvedPath);
+  } catch {
+    throw new Error(`Search Console snapshot path does not exist: ${resolvedPath}`);
+  }
+
+  if (targetStats.isDirectory()) {
+    const entries = await readdir(resolvedPath);
+    const findFile = (names) => {
+      const lowerNames = names.map((n) => n.toLowerCase());
+      const match = entries.find((entry) => lowerNames.includes(entry.toLowerCase()));
+      return match ? join(resolvedPath, match) : null;
+    };
+
+    const metadataPath = findFile(["metadata.json"]);
+    if (!metadataPath) {
+      throw new Error(
+        "Search Console export directory must contain metadata.json with property and sitemap status."
+      );
+    }
+    const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
+    const perfCsvPath = findFile(["Dates.csv", "Performance.csv"]);
+    if (!perfCsvPath) {
+      throw new Error("Search Console export directory must contain Dates.csv or Performance.csv.");
+    }
+    const perfCsvText = await readFile(perfCsvPath, "utf8");
+    const indexingCsvPath = findFile(["Indexing.csv"]);
+    const pages = indexingCsvPath
+      ? parseIndexingCsvPages(await readFile(indexingCsvPath, "utf8"))
+      : metadata.pages;
+    return {
+      ...metadata,
+      performanceCsv: perfCsvText,
+      pages,
+    };
+  }
+
+  const rawText = await readFile(resolvedPath, "utf8");
+  if (resolvedPath.toLowerCase().endsWith(".csv")) {
+    return {
+      ...(metadataOverride || {}),
+      performanceCsv: rawText,
+    };
+  }
+  const parsedJson = JSON.parse(rawText);
+  if (!parsedJson || typeof parsedJson !== "object" || Array.isArray(parsedJson)) {
+    throw new Error("Search Console JSON snapshot must be a JSON object.");
+  }
+  return parsedJson;
+}
+
+export async function validateSearchConsoleSnapshot(input, options = {}) {
+  const expectedSitemapUrls = options.expectedSitemapUrls || EXPECTED_CANONICAL_SITEMAP_URLS;
+  const errors = [];
+  const technicalDefects = [];
+
+  let snapshot;
+  try {
+    snapshot = await loadRawSearchConsoleSnapshot(input, options.metadata);
+  } catch (error) {
+    return {
+      ok: false,
+      status: "failed",
+      property: null,
+      dateWindow: null,
+      sitemap: null,
+      performance: null,
+      indexing: null,
+      technicalDefects: [],
+      rankingClaimPermitted: false,
+      limitations: [],
+      errors: [error.message],
+    };
+  }
+
+  const property = typeof snapshot.property === "string" ? snapshot.property.trim() : "";
+  if (property !== CANONICAL_GSC_PROPERTY) {
+    errors.push(
+      `Expected Search Console property '${CANONICAL_GSC_PROPERTY}', received '${property || "<missing>"}'.`
+    );
+  }
+
+  let metrics = null;
+  let derivedStartDate = null;
+  let derivedEndDate = null;
+  try {
+    if (typeof snapshot.performanceCsv === "string") {
+      const parsedCsv = summarizePerformanceCsv(snapshot.performanceCsv);
+      metrics = parsedCsv.metrics;
+      derivedStartDate = parsedCsv.derivedStartDate;
+      derivedEndDate = parsedCsv.derivedEndDate;
+    } else if (snapshot.performance && typeof snapshot.performance === "object") {
+      const clicks = parseNonNegativeNumber(snapshot.performance.clicks, "Clicks");
+      const impressions = parseNonNegativeNumber(snapshot.performance.impressions, "Impressions");
+      const ctrPercent =
+        snapshot.performance.ctr !== undefined
+          ? parseCtrPercent(snapshot.performance.ctr, impressions)
+          : impressions > 0
+            ? Number(((clicks / impressions) * 100).toFixed(4))
+            : 0;
+      const averagePosition = parsePositionValue(snapshot.performance.position, impressions);
+      metrics = { clicks, impressions, ctrPercent, averagePosition, rowCount: 1 };
+    } else {
+      errors.push("Snapshot must include performance metrics or performanceCsv.");
+    }
+  } catch (error) {
+    errors.push(error.message);
+  }
+
+  const startDate = snapshot.startDate || derivedStartDate || "";
+  const endDate = snapshot.endDate || derivedEndDate || "";
+  if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate) || startDate > endDate) {
+    errors.push(
+      `Invalid Search Console date window: startDate='${startDate}', endDate='${endDate}'.`
+    );
+  } else if (derivedStartDate && (derivedStartDate < startDate || derivedEndDate > endDate)) {
+    errors.push(
+      `Performance CSV dates (${derivedStartDate}..${derivedEndDate}) fall outside declared window (${startDate}..${endDate}).`
+    );
+  }
+
+  const sitemapUrl = typeof snapshot.sitemapUrl === "string" ? snapshot.sitemapUrl.trim() : "";
+  const sitemapStatus =
+    typeof snapshot.sitemapStatus === "string" ? snapshot.sitemapStatus.trim() : "";
+  if (sitemapUrl !== CANONICAL_SITEMAP_INDEX_URL) {
+    errors.push(
+      `Expected sitemapUrl '${CANONICAL_SITEMAP_INDEX_URL}', received '${sitemapUrl || "<missing>"}'.`
+    );
+  }
+  if (sitemapStatus.toLowerCase() !== "success") {
+    errors.push(`Expected sitemapStatus 'Success', received '${sitemapStatus || "<missing>"}'.`);
+  }
+
+  const indexedUrls = [];
+  const unindexedUrls = [];
+  const missingCanonicalUrls = [];
+  const expectedSet = new Set(expectedSitemapUrls);
+
+  if (!Array.isArray(snapshot.pages) || snapshot.pages.length === 0) {
+    errors.push("Snapshot must include a non-empty pages indexing array or Indexing.csv.");
+  } else {
+    const seenUrls = new Set();
+    for (const page of snapshot.pages) {
+      const pageUrl = typeof page?.url === "string" ? page.url.trim() : "";
+      if (!pageUrl) {
+        errors.push("Indexing page entry is missing a URL.");
+        continue;
+      }
+      if (seenUrls.has(pageUrl)) {
+        errors.push(`Duplicate indexing page entry for URL: ${pageUrl}`);
+        continue;
+      }
+      seenUrls.add(pageUrl);
+
+      const isIndexed = Boolean(page.indexed);
+      const statusText = typeof page.status === "string" ? page.status.trim() : "";
+      const selectedCanonical =
+        typeof page.googleSelectedCanonical === "string" ? page.googleSelectedCanonical.trim() : "";
+
+      if (expectedSet.has(pageUrl)) {
+        if (isIndexed) {
+          indexedUrls.push(pageUrl);
+        } else {
+          unindexedUrls.push(pageUrl);
+        }
+        const canonicalConflict =
+          selectedCanonical !== "" &&
+          !/^(?:n\/a|none|inspected url)$/i.test(selectedCanonical) &&
+          selectedCanonical !== pageUrl;
+        const healthyStatus = isIndexed
+          ? /^(?:submitted and indexed|indexed)$/i.test(statusText)
+          : /^(?:discovered - currently not indexed|crawled - currently not indexed)$/i.test(
+              statusText
+            );
+        if (!healthyStatus || canonicalConflict) {
+          const canonicalDetail = canonicalConflict
+            ? ` (googleSelectedCanonical=${selectedCanonical})`
+            : "";
+          technicalDefects.push(
+            `${pageUrl}: ${statusText || "missing indexing status"}${canonicalDetail}`
+          );
+        }
+      } else if (isIndexed) {
+        technicalDefects.push(`Non-canonical or excluded URL is indexed: ${pageUrl}`);
+      } else if (/\b5\d\d\b|server error/i.test(statusText)) {
+        technicalDefects.push(`Server crawl error on ${pageUrl}: ${statusText}`);
+      }
+    }
+
+    for (const expectedUrl of expectedSitemapUrls) {
+      if (!seenUrls.has(expectedUrl)) {
+        missingCanonicalUrls.push(expectedUrl);
+        errors.push(`Indexing snapshot is missing canonical sitemap URL: ${expectedUrl}`);
+      }
+    }
+  }
+
+  const hasFailures = errors.length > 0 || technicalDefects.length > 0;
+  const status = hasFailures
+    ? "failed"
+    : metrics.impressions < MIN_EVIDENCE_IMPRESSIONS
+      ? "insufficient-evidence"
+      : "baseline-recorded";
+
+  const limitations = [];
+  if (!hasFailures && metrics.impressions < MIN_EVIDENCE_IMPRESSIONS) {
+    limitations.push(
+      `Impressions (${metrics.impressions}) are below the ${MIN_EVIDENCE_IMPRESSIONS}-impression threshold; classified as insufficient-evidence (not failure) with no traffic or ranking claims.`
+    );
+  }
+  if (!hasFailures && unindexedUrls.length > 0) {
+    limitations.push(
+      `${unindexedUrls.length} of ${expectedSitemapUrls.length} canonical sitemap URLs remain pending indexing with zero technical crawl or canonical defects.`
+    );
+  }
+  limitations.push(
+    "Search Console metrics are diagnostic search-visibility telemetry, not a public ranking claim or CrUX field Core Web Vitals measurement."
+  );
+
+  return {
+    ok: !hasFailures,
+    status,
+    property: property || null,
+    dateWindow: { startDate: startDate || null, endDate: endDate || null },
+    sitemap: {
+      url: sitemapUrl || null,
+      status: sitemapStatus || null,
+      expectedCanonicalCount: expectedSitemapUrls.length,
+    },
+    performance: metrics,
+    indexing: {
+      indexedCanonicalCount: indexedUrls.length,
+      unindexedCanonicalCount: unindexedUrls.length,
+      indexedUrls,
+      unindexedUrls,
+      missingCanonicalUrls,
+    },
+    technicalDefects,
+    rankingClaimPermitted: false,
+    limitations,
+    errors,
+  };
+}
+
+export async function runMeasurementCli(
+  argv = process.argv.slice(2),
+  { log = console.log, measure = runMeasurement } = {}
+) {
+  if (argv.length === 0) {
+    await measure();
+    return 0;
+  }
+  if (argv.length === 2 && argv[0] === "--audit-seo-dist") {
+    const report = await auditBuiltSeoBaseline(argv[1]);
+    log(JSON.stringify(report, null, 2));
+    return report.ok ? 0 : 1;
+  }
+  if (argv.length === 2 && argv[0] === "--validate-gsc-export") {
+    const report = await validateSearchConsoleSnapshot(argv[1]);
+    log(JSON.stringify(report, null, 2));
+    return report.ok ? 0 : 1;
+  }
+  throw new Error(
+    "Usage: node www/scripts/measure-local-performance.mjs [--audit-seo-dist <dist-dir> | --validate-gsc-export <json-or-csv-dir>]"
+  );
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  runMeasurementCli()
+    .then((code) => {
+      if (code !== 0) process.exitCode = code;
+    })
+    .catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
 }
