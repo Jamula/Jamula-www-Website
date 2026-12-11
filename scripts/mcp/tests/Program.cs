@@ -2265,16 +2265,18 @@ await RunAsync("AcceptanceGate_VerifiesExactArtifactReceiptLoopbackControlsAndFa
     var cliPassExit = await McpHost.RunMainAsync(
         ["--verify-acceptance-gate", realManifestPath],
         output: cliPassOutput);
-    var cliPassJson = cliPassOutput.ToString().Trim();
+    var cliPassRaw = cliPassOutput.ToString();
     Check(cliPassExit == 0 &&
-          cliPassJson == HostingBoundaryProbe.SerializeAcceptanceReceipt(receipt),
-        "CLI --verify-acceptance-gate must exit 0 and emit deterministic byte-identical JSON receipt");
+          !cliPassRaw.Contains("\r\n", StringComparison.Ordinal) &&
+          cliPassRaw == HostingBoundaryProbe.SerializeAcceptanceReceipt(receipt) + "\n",
+        "CLI --verify-acceptance-gate must exit 0 and emit LF-normalized byte-identical JSON receipt");
 
-    using (var parsedReceipt = JsonDocument.Parse(cliPassJson))
+    using (var parsedReceipt = JsonDocument.Parse(cliPassRaw))
     {
         var root = parsedReceipt.RootElement;
         Check(root.GetProperty("manifestVersion").GetString() == "2026-12-05.1" &&
               root.GetProperty("manifestSha256").GetString() == expectedManifestSha256 &&
+              expectedManifestSha256 == HostingBoundaryProbe.ApprovedM03ManifestSha256 &&
               root.GetProperty("approvedEntryDigests").GetProperty("evidence-gated-static-delivery").GetString() ==
                   "d163faacc6fb59aa166faaad1c6290926131bd5a285c55629cfdcb2b573fe1da" &&
               root.GetProperty("allChecksPassed").GetBoolean() &&
@@ -2283,6 +2285,27 @@ await RunAsync("AcceptanceGate_VerifiesExactArtifactReceiptLoopbackControlsAndFa
               root.GetProperty("publicExposureBlockers").GetArrayLength() == 5 &&
               !root.TryGetProperty("failureReason", out _),
             "serialized acceptance receipt must expose exact required JSON contract");
+    }
+
+    // Tampered manifest-only baseline field (approval status and entry digests kept intact) -> fail closed
+    var baselineTamperedDir = CreateManifestFixture((_, _, manifest) =>
+    {
+        manifest["baseline"]!["summary"] = "Tampered unapproved baseline summary.";
+    });
+    try
+    {
+        var baselineTamperedReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+            Path.Combine(baselineTamperedDir, "publication-manifest.json"));
+        Check(!baselineTamperedReceipt.AllChecksPassed &&
+              !baselineTamperedReceipt.LocalLoopbackAccepted &&
+              !baselineTamperedReceipt.PublicHostingAuthorized &&
+              baselineTamperedReceipt.FailureReason is not null &&
+              baselineTamperedReceipt.FailureReason.Contains("does not match approved M03 digest", StringComparison.Ordinal),
+            "manifest-only tampering must fail closed against ApprovedM03ManifestSha256");
+    }
+    finally
+    {
+        Directory.Delete(baselineTamperedDir, recursive: true);
     }
 
     // Tampered ownerApproval.status -> fail closed
@@ -2345,7 +2368,19 @@ await RunAsync("AcceptanceGate_VerifiesExactArtifactReceiptLoopbackControlsAndFa
           failedProbeReceipt.FailureReason.Contains("synthetic loopback boundary failure", StringComparison.Ordinal),
         "failed loopback self-check must fail closed with localLoopbackAccepted=false");
 
-    // Cancellation must propagate cleanly without being swallowed as a receipt failure
+    // Internal HttpClient timeout (TaskCanceledException without caller cancellation) -> fail-closed receipt
+    var timeoutProbeReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+        realManifestPath,
+        selfCheckOverride: (_, _) => Task.FromException(new TaskCanceledException("internal HTTP timeout")),
+        cancellationToken: CancellationToken.None);
+    Check(!timeoutProbeReceipt.AllChecksPassed &&
+          !timeoutProbeReceipt.LocalLoopbackAccepted &&
+          !timeoutProbeReceipt.PublicHostingAuthorized &&
+          timeoutProbeReceipt.FailureReason is not null &&
+          timeoutProbeReceipt.FailureReason.Contains("internal HTTP timeout", StringComparison.Ordinal),
+        "internal HTTP timeout without caller cancellation must convert into a fail-closed receipt");
+
+    // Caller cancellation must propagate cleanly without being swallowed as a receipt failure
     using var canceledCts = new CancellationTokenSource();
     canceledCts.Cancel();
     await ThrowsAsync<OperationCanceledException>(

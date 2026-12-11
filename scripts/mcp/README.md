@@ -80,11 +80,13 @@ dotnet run --project scripts/mcp/tests/JamulaMcp.Tests.csproj --configuration Re
 
 `--verify-acceptance-gate <manifest-path>` validates `publication-manifest.json`
 (`ownerApproval.status == "approved"`, normalized LF SHA-256 digests for all
-approved entries, and the exact SHA-256 digest of the manifest file itself),
-runs the loopback security and `/mcp` + `/api/mcp` boundary self-checks (`127.0.0.1`
-binding, `Host`/`Origin`/`Sec-Fetch-Site` `403`, `Authorization` `401`,
-`X-Forwarded-*` `403`, `1 MiB` chunked/`Content-Length` `413`, `429` rate cap,
-`503` kill switch, and `0` telemetry canary leaks), and prints a deterministic JSON
-acceptance receipt (`localLoopbackAccepted: true`, `publicHostingAuthorized: false`,
-and `publicExposureBlockers`), exiting `0` when all local M03 acceptance invariants
+approved entries, and verification of the manifest file's normalized LF SHA-256
+against `HostingBoundaryProbe.ApprovedM03ManifestSha256`), runs the loopback
+security and `/mcp` + `/api/mcp` boundary self-checks (`127.0.0.1` binding,
+`Host`/`Origin`/`Sec-Fetch-Site` `403`, `Authorization` `401`, `X-Forwarded-*`
+`403`, `1 MiB` chunked/`Content-Length` `413`, `429` rate cap, `503` kill switch,
+and separate non-empty span + metric checks with `0` telemetry canary leaks), and
+prints an LF-normalized deterministic JSON acceptance receipt
+(`localLoopbackAccepted: true`, `publicHostingAuthorized: false`, and
+`publicExposureBlockers`), exiting `0` when all local M03 acceptance invariants
 pass and `1` on any failure.

@@ -55,7 +55,8 @@ public static class McpHost
             var receipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
                 manifestTarget,
                 cancellationToken: cancellationToken);
-            writer.WriteLine(HostingBoundaryProbe.SerializeAcceptanceReceipt(receipt));
+            writer.Write(HostingBoundaryProbe.SerializeAcceptanceReceipt(receipt));
+            writer.Write('\n');
             return receipt.AllChecksPassed ? 0 : 1;
         }
 

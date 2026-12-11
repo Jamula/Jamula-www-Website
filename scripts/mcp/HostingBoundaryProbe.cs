@@ -94,6 +94,9 @@ public static class HostingBoundaryProbe
         "WWW-Authenticate"
     ];
 
+    public const string ApprovedM03ManifestSha256 =
+        "a72cb59da9c313e5850b70bbfcf3823e2cec55d05e8e5ee9d06262d7bfbf5485";
+
     private static readonly JsonSerializerOptions ReportJsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true
@@ -102,6 +105,7 @@ public static class HostingBoundaryProbe
     private static readonly JsonSerializerOptions ReceiptJsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
+        NewLine = "\n",
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
@@ -116,7 +120,7 @@ public static class HostingBoundaryProbe
     public static readonly IReadOnlyList<string> DefaultPublicExposureBlockers =
     [
         .. DefaultUnmetHardBlockers,
-        "Read-only Azure Resource Manager verification confirmed zero provisioned consumption budgets (Microsoft.Consumption/budgets = []); public internet /mcp exposure remains blocked pending an owner-authorized $0-overflow host and Cyrus's explicit #120 human release gate decision."
+        "Dated point-in-time observation (2026-12-07 UTC, not re-checked by this offline gate): read-only Azure Resource Manager inspection returned Microsoft.Consumption/budgets = [] (and Azure budgets only notify rather than enforce hard spending cutoffs); an account- or service-enforced $0 paid-overflow cap remains unverified, and public internet /mcp exposure remains blocked pending Cyrus's explicit #120 human release gate decision."
     ];
 
     public static string SerializeReport(HostingBoundaryProbeReport report) =>
@@ -142,6 +146,9 @@ public static class HostingBoundaryProbe
 
             var manifestRaw = await File.ReadAllTextAsync(fullManifestPath, Encoding.UTF8, cancellationToken);
             var manifestSha256 = PublicCorpus.ComputeNormalizedSha256(manifestRaw);
+            EnsureProbeCheck(
+                string.Equals(manifestSha256, ApprovedM03ManifestSha256, StringComparison.Ordinal),
+                $"manifest SHA-256 '{manifestSha256}' does not match approved M03 digest '{ApprovedM03ManifestSha256}'");
 
             var approvedEntryDigests = new SortedDictionary<string, string>(StringComparer.Ordinal);
             foreach (var note in corpus.ListTechNotes())
@@ -167,7 +174,11 @@ public static class HostingBoundaryProbe
                 PublicHostingAuthorized: false,
                 PublicExposureBlockers: DefaultPublicExposureBlockers);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
         {
             return new AcceptanceGateReceipt(
                 ManifestVersion: "unverified",
@@ -185,7 +196,8 @@ public static class HostingBoundaryProbe
         string fullManifestPath,
         CancellationToken cancellationToken)
     {
-        var capturedTagEntries = new ConcurrentBag<string>();
+        var capturedSpanTags = new ConcurrentBag<string>();
+        var capturedMetricTags = new ConcurrentBag<string>();
         string[] canaries =
         [
             "gate-auth-canary-8101",
@@ -201,7 +213,7 @@ public static class HostingBoundaryProbe
             {
                 foreach (var tag in activity.TagObjects)
                 {
-                    capturedTagEntries.Add($"{tag.Key}={tag.Value}");
+                    capturedSpanTags.Add($"{tag.Key}={tag.Value}");
                 }
             }
         };
@@ -221,14 +233,14 @@ public static class HostingBoundaryProbe
         {
             foreach (var tag in tags)
             {
-                capturedTagEntries.Add($"{tag.Key}={tag.Value}");
+                capturedMetricTags.Add($"{tag.Key}={tag.Value}");
             }
         });
         meterListener.SetMeasurementEventCallback<double>((_, _, tags, _) =>
         {
             foreach (var tag in tags)
             {
-                capturedTagEntries.Add($"{tag.Key}={tag.Value}");
+                capturedMetricTags.Add($"{tag.Key}={tag.Value}");
             }
         });
         meterListener.Start();
@@ -374,15 +386,26 @@ public static class HostingBoundaryProbe
             }
         }
 
-        // 4. Verify non-empty telemetry capture and zero canary leakage across all spans and metrics.
-        EnsureProbeCheck(!capturedTagEntries.IsEmpty, "acceptance gate: telemetry listeners must observe spans/metrics");
-        foreach (var tagEntry in capturedTagEntries)
+        // 4. Verify non-empty span and metric telemetry capture separately and zero canary leakage across both.
+        EnsureProbeCheck(!capturedSpanTags.IsEmpty, "acceptance gate: ActivityListener must observe span tags");
+        EnsureProbeCheck(!capturedMetricTags.IsEmpty, "acceptance gate: MeterListener must observe metric tags");
+        foreach (var spanTag in capturedSpanTags)
         {
             foreach (var canary in canaries)
             {
                 EnsureProbeCheck(
-                    !tagEntry.Contains(canary, StringComparison.Ordinal),
-                    $"acceptance gate: telemetry tag leaked canary {canary}");
+                    !spanTag.Contains(canary, StringComparison.Ordinal),
+                    $"acceptance gate: span tag leaked canary {canary}");
+            }
+        }
+
+        foreach (var metricTag in capturedMetricTags)
+        {
+            foreach (var canary in canaries)
+            {
+                EnsureProbeCheck(
+                    !metricTag.Contains(canary, StringComparison.Ordinal),
+                    $"acceptance gate: metric tag leaked canary {canary}");
             }
         }
     }
@@ -806,7 +829,9 @@ public static class HostingBoundaryProbe
         EnsureProbeCheck(quotaThirdBody.Contains("-32029", StringComparison.Ordinal), $"{topologyId}: quota -32029");
         EnsureProbeCheck(staticDuringQuotaStatus == HttpStatusCode.OK, $"{topologyId}: static / during quota 429");
 
-        // Workload benchmark bursts against Backend v2 through the edge gateway
+        // Workload benchmark bursts against Backend v2 through the edge gateway (restore pooling before bursts)
+        proxyHttpClient.DefaultRequestHeaders.ConnectionClose = null;
+        edgeClient.DefaultRequestHeaders.ConnectionClose = null;
         var metrics = await MeasureWorkloadBurstAsync(
             edgeClient,
             topologyId,
