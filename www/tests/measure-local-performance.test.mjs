@@ -1667,7 +1667,7 @@ test("SearchConsoleValidator_ClassifiesZeroAndLowImpressionsAsInsufficientEviden
         "https://jamula.net/,URL is on Google,https://jamula.net/\n" +
         "https://jamula.net/privacy/,Page is not indexed: URL is unknown to Google,\n" +
         "https://jamula.net/tech/,URL is unknown to Google,\n" +
-        "https://jamula.net/tech/evidence-gated-static-delivery/,Page is indexed,https://jamula.net/tech/evidence-gated-static-delivery/\n"
+        "https://jamula.net/tech/evidence-gated-static-delivery/,Page is indexed,Inspected URL\n"
     );
 
     const lowCsvDirReport = await validateSearchConsoleSnapshot(root);
@@ -1803,10 +1803,67 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
     )
   );
 
-  for (const alternateFailureStatus of [
-    "Blocked by robots.txt",
-    "Excluded by ‘noindex’ tag",
-    "Not found (404)",
+  for (const [aliasUrl, alternateFailureStatus, googleSelectedCanonical, expectedDefectPattern] of [
+    [
+      "https://www.jamula.net/privacy/",
+      "Blocked by robots.txt",
+      "https://jamula.net/privacy/",
+      /Alternate-host route https:\/\/www\.jamula\.net\/privacy\/ failed crawl\/indexing check/,
+    ],
+    [
+      "https://www.jamula.net/privacy/",
+      "Excluded by ‘noindex’ tag",
+      "https://jamula.net/privacy/",
+      /Alternate-host route https:\/\/www\.jamula\.net\/privacy\/ failed crawl\/indexing check/,
+    ],
+    [
+      "https://jamula.com/privacy/",
+      "Excluded by 'noindex' tag",
+      "https://jamula.net/privacy/",
+      /Alternate-host route https:\/\/jamula\.com\/privacy\/ failed crawl\/indexing check/,
+    ],
+    [
+      "https://www.jamula.net/privacy/",
+      "Not found (404)",
+      "https://jamula.net/privacy/",
+      /Alternate-host route https:\/\/www\.jamula\.net\/privacy\/ failed crawl\/indexing check/,
+    ],
+    [
+      "https://www.jamula.com/tech/",
+      "Soft 404",
+      "https://jamula.net/tech/",
+      /Alternate-host route https:\/\/www\.jamula\.com\/tech\/ failed crawl\/indexing check/,
+    ],
+    [
+      "https://www.jamula.net/privacy/",
+      "Page with redirect",
+      "https://jamula.net/privacy/",
+      /Alternate-host route https:\/\/www\.jamula\.net\/privacy\/ failed crawl\/indexing check/,
+    ],
+    [
+      "http://www.jamula.net/privacy/",
+      "Blocked by robots.txt",
+      "N/A",
+      /Alternate-host route http:\/\/www\.jamula\.net\/privacy\/ failed crawl\/indexing check/,
+    ],
+    [
+      "ftp://www.jamula.net/privacy/",
+      "Alternate page with proper canonical tag",
+      "https://jamula.net/privacy/",
+      /Alternate-host route ftp:\/\/www\.jamula\.net\/privacy\/ failed crawl\/indexing check/,
+    ],
+    [
+      "https://www.jamula.net/privacy/",
+      "",
+      "https://jamula.net/privacy/",
+      /Alternate-host route https:\/\/www\.jamula\.net\/privacy\/ failed crawl\/indexing check: missing indexing status/,
+    ],
+    [
+      "https://www.jamula.net/privacy/",
+      "URL is not on Google: Alternate page with proper canonical tag",
+      "Inspected URL",
+      /Canonical mismatch on alternate host https:\/\/www\.jamula\.net\/privacy\/: expected 'https:\/\/jamula\.net\/privacy\/', received 'Inspected URL'/,
+    ],
   ]) {
     const alternateFailureReport = await validateSearchConsoleSnapshot({
       property: CANONICAL_GSC_PROPERTY,
@@ -1818,10 +1875,10 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
       pages: [
         ...createHealthyIndexingPages({ allIndexed: true }),
         {
-          url: "https://www.jamula.net/privacy/",
+          url: aliasUrl,
           indexed: false,
           status: alternateFailureStatus,
-          googleSelectedCanonical: "https://jamula.net/privacy/",
+          googleSelectedCanonical,
         },
       ],
     });
@@ -1829,10 +1886,7 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
     assert.equal(alternateFailureReport.status, "failed");
     assert.deepEqual(alternateFailureReport.errors, []);
     assert.equal(alternateFailureReport.technicalDefects.length, 1);
-    assert.match(
-      alternateFailureReport.technicalDefects[0],
-      /Alternate-host route https:\/\/www\.jamula\.net\/privacy\/ failed crawl\/indexing check/
-    );
+    assert.match(alternateFailureReport.technicalDefects[0], expectedDefectPattern);
   }
   for (const fragment of [
     "Expected Search Console property",

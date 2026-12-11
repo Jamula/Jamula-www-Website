@@ -1421,26 +1421,35 @@ function isHealthyIndexedStatus(statusText) {
   );
 }
 
+function normalizeNonIndexedStatus(statusText) {
+  return statusText.trim().replace(/^(?:page is not indexed|url is not on google):\s*/i, "");
+}
+
 function isHealthyPendingDiscoveryStatus(statusText) {
-  const normalized = statusText.trim().replace(/^page is not indexed:\s*/i, "");
   return /^(?:discovered - currently not indexed|crawled - currently not indexed|url is unknown to google)$/i.test(
-    normalized
+    normalizeNonIndexedStatus(statusText)
   );
 }
 
 function isHealthyAlternateAliasStatus(statusText, protocol) {
+  if (protocol !== "http:" && protocol !== "https:") {
+    return false;
+  }
   if (isHealthyPendingDiscoveryStatus(statusText)) {
     return true;
   }
-  const normalized = statusText.trim().replace(/^page is not indexed:\s*/i, "");
+  const normalized = normalizeNonIndexedStatus(statusText);
   if (/^alternate page with proper canonical tag$/i.test(normalized)) {
     return true;
   }
   return protocol === "http:" && /^page with redirect$/i.test(normalized);
 }
 
-function isUnsetSelectedCanonical(selectedCanonical) {
-  return selectedCanonical === "" || /^(?:n\/a|none|inspected url)$/i.test(selectedCanonical);
+function resolveSelectedCanonical(selectedCanonical, pageUrl) {
+  if (selectedCanonical === "" || /^(?:n\/a|none)$/i.test(selectedCanonical)) {
+    return "";
+  }
+  return /^inspected url$/i.test(selectedCanonical) ? pageUrl : selectedCanonical;
 }
 
 function parseIndexingCsvPages(csvText) {
@@ -1639,8 +1648,8 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
         } else {
           unindexedUrls.push(pageUrl);
         }
-        const canonicalConflict =
-          !isUnsetSelectedCanonical(selectedCanonical) && selectedCanonical !== pageUrl;
+        const resolvedCanonical = resolveSelectedCanonical(selectedCanonical, pageUrl);
+        const canonicalConflict = resolvedCanonical !== "" && resolvedCanonical !== pageUrl;
         const healthyStatus = isIndexed
           ? isHealthyIndexedStatus(statusText)
           : isHealthyPendingDiscoveryStatus(statusText);
@@ -1671,10 +1680,8 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
               `Alternate-host route ${pageUrl} failed crawl/indexing check: ${statusText || "missing indexing status"}`
             );
           }
-          if (
-            !isUnsetSelectedCanonical(selectedCanonical) &&
-            selectedCanonical !== expectedAliasCanonical
-          ) {
+          const resolvedAliasCanonical = resolveSelectedCanonical(selectedCanonical, pageUrl);
+          if (resolvedAliasCanonical !== "" && resolvedAliasCanonical !== expectedAliasCanonical) {
             technicalDefects.push(
               `Canonical mismatch on alternate host ${pageUrl}: expected '${expectedAliasCanonical}', received '${selectedCanonical}'`
             );
