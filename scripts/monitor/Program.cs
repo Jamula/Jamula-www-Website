@@ -1007,6 +1007,7 @@ static class ReadinessAuditor
 
 static class DnsWireClient
 {
+    private static readonly TimeSpan DefaultQueryTimeout = TimeSpan.FromSeconds(5);
     private static int NextQueryId = 0x4A40;
 
     public static Task<DnsQueryResult> QueryLiveAsync(
@@ -1025,6 +1026,7 @@ static class DnsWireClient
             recordType,
             queryId,
             (packet, token) => SendUdpAsync(new IPEndPoint(server, 53), packet, token),
+            DefaultQueryTimeout,
             ct);
     }
 
@@ -1037,10 +1039,12 @@ static class DnsWireClient
             .ToList();
 
         return activeAddresses.FirstOrDefault(ip =>
-                ip.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(ip))
+                ip.AddressFamily == AddressFamily.InterNetwork
+                && !ip.Equals(IPAddress.Any)
+                && !ip.Equals(IPAddress.Broadcast))
             ?? activeAddresses.FirstOrDefault(ip =>
                 ip.AddressFamily == AddressFamily.InterNetworkV6
-                && !IPAddress.IsLoopback(ip)
+                && !ip.Equals(IPAddress.IPv6Any)
                 && !ip.IsIPv6SiteLocal
                 && !ip.IsIPv6LinkLocal)
             ?? IPAddress.Parse("1.1.1.1");
@@ -1051,19 +1055,26 @@ static class DnsWireClient
         DnsRecordType recordType,
         ushort queryId,
         Func<byte[], CancellationToken, Task<byte[]>> sendUdpAsync,
+        TimeSpan queryTimeout,
         CancellationToken ct)
     {
         byte[] query = BuildQuery(queryId, domain, recordType);
+        using var queryCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        queryCts.CancelAfter(queryTimeout);
         try
         {
-            byte[] udpPacket = await sendUdpAsync(query, ct);
+            byte[] udpPacket = await sendUdpAsync(query, queryCts.Token);
             return ParseResponse(udpPacket, queryId, recordType);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception ex) when (ex is SocketException or IOException or TaskCanceledException)
+        catch (OperationCanceledException)
+        {
+            return new DnsQueryResult(DnsLookupStatus.Error, [], "DNS query timed out.");
+        }
+        catch (Exception ex) when (ex is SocketException or IOException)
         {
             return new DnsQueryResult(DnsLookupStatus.Error, [], ex.Message);
         }
@@ -1081,9 +1092,8 @@ static class DnsWireClient
         BinaryPrimitives.WriteUInt16BigEndian(header[10..12], 1);    // ARCOUNT=1 (EDNS0 OPT)
         buffer.Write(header);
 
-        foreach (string label in labels)
+        foreach (byte[] ascii in labels.Select(Encoding.ASCII.GetBytes))
         {
-            byte[] ascii = Encoding.ASCII.GetBytes(label);
             buffer.WriteByte((byte)ascii.Length);
             buffer.Write(ascii);
         }

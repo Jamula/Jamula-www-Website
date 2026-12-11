@@ -1254,27 +1254,28 @@ static class SelfTests
 
     private static async Task RunDnsWireTestsAsync(Action<string, bool> assert)
     {
-        IPAddress ipv4Selected = DnsWireClient.SelectDnsServer(
+        IPAddress loopbackStubSelected = DnsWireClient.SelectDnsServer(
         [
             (false, [IPAddress.Parse("9.9.9.9")]),
-            (true, [IPAddress.Loopback, IPAddress.Parse("8.8.4.4")])
+            (true, [IPAddress.Any, IPAddress.Broadcast, IPAddress.Parse("127.0.0.53"), IPAddress.Parse("8.8.4.4")])
         ]);
-        assert("DnsWire_SelectsActiveNonLoopbackIpv4", ipv4Selected.Equals(IPAddress.Parse("8.8.4.4")));
+        assert("DnsWire_PreservesConfiguredLoopbackIpv4StubResolver",
+            loopbackStubSelected.Equals(IPAddress.Parse("127.0.0.53")));
 
-        IPAddress ipv6Selected = DnsWireClient.SelectDnsServer(
+        IPAddress ipv6LoopbackSelected = DnsWireClient.SelectDnsServer(
         [
             (true, [
-                IPAddress.IPv6Loopback,
+                IPAddress.IPv6Any,
                 IPAddress.Parse("fe80::1"),
                 IPAddress.Parse("fec0::1"),
-                IPAddress.Parse("2606:4700:4700::1111")
+                IPAddress.IPv6Loopback
             ])
         ]);
-        assert("DnsWire_SelectsGlobalIpv6WhenIpv4Unavailable",
-            ipv6Selected.Equals(IPAddress.Parse("2606:4700:4700::1111")));
+        assert("DnsWire_PreservesConfiguredIpv6LoopbackWhenIpv4Unavailable",
+            ipv6LoopbackSelected.Equals(IPAddress.IPv6Loopback));
 
         IPAddress fallbackSelected = DnsWireClient.SelectDnsServer(
-            [(true, [IPAddress.Loopback, IPAddress.IPv6Loopback])]);
+            [(true, [IPAddress.Any, IPAddress.Broadcast, IPAddress.IPv6Any, IPAddress.Parse("fe80::1")])]);
         assert("DnsWire_FallsBackToCloudflareResolver", fallbackSelected.Equals(IPAddress.Parse("1.1.1.1")));
 
         const ushort txId = 0x1234;
@@ -1381,24 +1382,32 @@ static class SelfTests
             DnsRecordType.Txt,
             txId,
             (_, _) => Task.FromResult(txtResponse),
+            TimeSpan.FromSeconds(2),
             CancellationToken.None);
         DnsQueryResult transportSocketErr = await DnsWireClient.QueryWithTransportAsync(
             "jamula.net",
             DnsRecordType.Txt,
             txId,
             (_, _) => Task.FromException<byte[]>(new SocketException((int)SocketError.TimedOut)),
+            TimeSpan.FromSeconds(2),
             CancellationToken.None);
         DnsQueryResult transportIoErr = await DnsWireClient.QueryWithTransportAsync(
             "jamula.net",
             DnsRecordType.Txt,
             txId,
             (_, _) => Task.FromException<byte[]>(new IOException("broken pipe")),
+            TimeSpan.FromSeconds(2),
             CancellationToken.None);
         DnsQueryResult transportTimeoutErr = await DnsWireClient.QueryWithTransportAsync(
             "jamula.net",
             DnsRecordType.Txt,
             txId,
-            (_, _) => Task.FromException<byte[]>(new TaskCanceledException("udp timeout")),
+            async (_, token) =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return [];
+            },
+            TimeSpan.FromMilliseconds(20),
             CancellationToken.None);
 
         using var dnsCancelCts = new CancellationTokenSource();
@@ -1411,6 +1420,7 @@ static class SelfTests
                 DnsRecordType.Txt,
                 txId,
                 (_, ct) => Task.FromCanceled<byte[]>(ct),
+                TimeSpan.FromSeconds(2),
                 dnsCancelCts.Token);
         }
         catch (OperationCanceledException)
@@ -1418,11 +1428,12 @@ static class SelfTests
             dnsCanceled = true;
         }
 
-        assert("DnsWire_QueryWithTransportHandlesSuccessErrorsAndCancellation",
+        assert("DnsWire_QueryWithTransportHandlesSuccessPerQueryTimeoutErrorsAndGlobalCancellation",
             transportOk.Status == DnsLookupStatus.NoError
             && transportSocketErr.Status == DnsLookupStatus.Error
             && transportIoErr.Status == DnsLookupStatus.Error
             && transportTimeoutErr.Status == DnsLookupStatus.Error
+            && transportTimeoutErr.Diagnostic == "DNS query timed out."
             && dnsCanceled);
     }
 
@@ -1468,9 +1479,8 @@ static class SelfTests
 
         // Answer 3: multi-segment TXT record
         using var rdata = new MemoryStream();
-        foreach (string seg in txtSegments)
+        foreach (byte[] utf8 in txtSegments.Select(Encoding.UTF8.GetBytes))
         {
-            byte[] utf8 = Encoding.UTF8.GetBytes(seg);
             rdata.WriteByte((byte)utf8.Length);
             rdata.Write(utf8);
         }
@@ -1506,9 +1516,8 @@ static class SelfTests
 
     private static void WriteDnsName(Stream stream, string domain)
     {
-        foreach (string label in domain.Split('.', StringSplitOptions.RemoveEmptyEntries))
+        foreach (byte[] bytes in domain.Split('.', StringSplitOptions.RemoveEmptyEntries).Select(Encoding.ASCII.GetBytes))
         {
-            byte[] bytes = Encoding.ASCII.GetBytes(label);
             stream.WriteByte((byte)bytes.Length);
             stream.Write(bytes);
         }
