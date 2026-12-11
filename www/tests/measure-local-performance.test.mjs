@@ -14,11 +14,13 @@ import {
   CANONICAL_SITEMAP_INDEX_URL,
   cleanupMeasurementResources,
   createMeasurementConnection,
+  CSS_ROUTE_BUDGET_BYTES,
   EXPECTED_CANONICAL_SITEMAP_URLS,
   extractPerformanceMetrics,
   HTML_ROUTE_BUDGET_BYTES,
   INITIAL_TRANSFER_BUDGET_BYTES,
   installPerformanceObservers,
+  JS_ROUTE_BUDGET_BYTES,
   listenMeasurementServer,
   MIN_EVIDENCE_IMPRESSIONS,
   navigateMeasurementPage,
@@ -1362,6 +1364,27 @@ test("SeoDistAudit_FlagsDirectoryRobotsSitemapAndHtmlDefects", async () => {
     assert.ok(emptyAudit.errors.some((msg) => msg.includes("robots.txt is missing")));
     assert.ok(emptyAudit.errors.some((msg) => msg.includes("sitemap-index.xml is missing")));
     assert.ok(emptyAudit.errors.some((msg) => msg.includes("no HTML files")));
+
+    const crawlerBlockedDist = join(root, "crawler-blocked");
+    await createMinimalValidDistFixture(crawlerBlockedDist);
+    await writeFile(
+      join(crawlerBlockedDist, "robots.txt"),
+      "User-agent: *\nAllow: /\nUser-agent: Googlebot\nDisallow: /\nSitemap: https://jamula.net/sitemap-index.xml\n"
+    );
+    await writeFile(
+      join(crawlerBlockedDist, "assets", "site.css"),
+      `/* ${"c".repeat(CSS_ROUTE_BUDGET_BYTES)} */`
+    );
+    await writeFile(
+      join(crawlerBlockedDist, "analytics-consent.js"),
+      `// ${"j".repeat(JS_ROUTE_BUDGET_BYTES)}`
+    );
+    const crawlerBlockedAudit = await auditBuiltSeoBaseline(crawlerBlockedDist);
+    assert.equal(crawlerBlockedAudit.ok, false);
+    assert.equal(crawlerBlockedAudit.robotsTxt.allowsAll, false);
+    assert.ok(crawlerBlockedAudit.errors.some((msg) => msg.includes("no crawler-blocking groups")));
+    assert.ok(crawlerBlockedAudit.errors.some((msg) => msg.includes("CSS size")));
+    assert.ok(crawlerBlockedAudit.errors.some((msg) => msg.includes("JavaScript size")));
 
     const malformedXmlDist = join(root, "malformed-xml");
     await createMinimalValidDistFixture(malformedXmlDist);

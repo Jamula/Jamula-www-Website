@@ -1,7 +1,7 @@
 // Local diagnostic only: no field vitals, throttling, or interaction measurement.
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative as relativePath, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse as parseHtml } from "parse5";
@@ -500,6 +500,8 @@ export const CANONICAL_CHILD_SITEMAP_URL = "https://jamula.net/sitemap-0.xml";
 export const CANONICAL_GSC_PROPERTY = "sc-domain:jamula.net";
 export const MIN_EVIDENCE_IMPRESSIONS = 30;
 export const HTML_ROUTE_BUDGET_BYTES = 75 * 1024;
+export const CSS_ROUTE_BUDGET_BYTES = 100 * 1024;
+export const JS_ROUTE_BUDGET_BYTES = 225 * 1024;
 export const INITIAL_TRANSFER_BUDGET_BYTES = 900 * 1024;
 export const EXPECTED_CANONICAL_SITEMAP_URLS = Object.freeze([
   "https://jamula.net/",
@@ -522,8 +524,8 @@ function isContainedPath(rootDir, candidatePath) {
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
-async function collectDistHtmlFiles(rootDir, currentDir) {
-  const entries = await readdir(currentDir, { withFileTypes: true });
+async function collectDistHtmlFiles(rootDir, currentDir, initialEntries = null) {
+  const entries = initialEntries || (await readdir(currentDir, { withFileTypes: true }));
   const files = [];
   for (const entry of entries) {
     const fullPath = join(currentDir, entry.name);
@@ -663,13 +665,10 @@ export async function auditBuiltSeoBaseline(distDir) {
   }
 
   const resolvedRoot = resolve(distDir);
-  let rootStats;
+  let rootEntries;
   try {
-    rootStats = await stat(resolvedRoot);
+    rootEntries = await readdir(resolvedRoot, { withFileTypes: true });
   } catch {
-    rootStats = null;
-  }
-  if (!rootStats || !rootStats.isDirectory()) {
     return {
       ok: false,
       status: "failed",
@@ -684,6 +683,11 @@ export async function auditBuiltSeoBaseline(distDir) {
   }
 
   const errors = [];
+  const expectedRobotsDirectives = [
+    "User-agent: *",
+    "Allow: /",
+    `Sitemap: ${CANONICAL_SITEMAP_INDEX_URL}`,
+  ];
 
   let robotsTxt = { present: false, bytes: 0, allowsAll: false, sitemapUrl: null };
   try {
@@ -696,13 +700,22 @@ export async function auditBuiltSeoBaseline(distDir) {
     const sitemapLines = directives
       .filter((line) => /^sitemap:/i.test(line))
       .map((line) => line.replace(/^sitemap:\s*/i, ""));
-    const allowsAll = directives.includes("User-agent: *") && directives.includes("Allow: /");
+    const nonSitemapDirectives = directives.filter((line) => !/^sitemap:/i.test(line));
+    const allowsAll =
+      nonSitemapDirectives.length === 2 &&
+      nonSitemapDirectives[0] === "User-agent: *" &&
+      nonSitemapDirectives[1] === "Allow: /";
     const sitemapUrl = sitemapLines.length === 1 ? sitemapLines[0] : null;
+    const matchesApprovedPolicy =
+      directives.length === expectedRobotsDirectives.length &&
+      directives.every((line, index) => line === expectedRobotsDirectives[index]);
     robotsTxt = { present: true, bytes: robotsBuffer.length, allowsAll, sitemapUrl };
     if (!allowsAll) {
-      errors.push("robots.txt must include 'User-agent: *' and 'Allow: /'.");
+      errors.push(
+        "robots.txt must match the approved public-crawling policy ('User-agent: *' and 'Allow: /' only, with no crawler-blocking groups)."
+      );
     }
-    if (sitemapUrl !== CANONICAL_SITEMAP_INDEX_URL) {
+    if (sitemapUrl !== CANONICAL_SITEMAP_INDEX_URL || !matchesApprovedPolicy) {
       errors.push(`robots.txt must declare exactly 'Sitemap: ${CANONICAL_SITEMAP_INDEX_URL}'.`);
     }
   } catch {
@@ -815,7 +828,7 @@ export async function auditBuiltSeoBaseline(distDir) {
     }
   }
 
-  const htmlFiles = await collectDistHtmlFiles(resolvedRoot, resolvedRoot);
+  const htmlFiles = await collectDistHtmlFiles(resolvedRoot, resolvedRoot, rootEntries);
   if (htmlFiles.length === 0) {
     errors.push("Built site contains no HTML files.");
   } else if (!htmlFiles.some((entry) => entry.relativeFile === "404.html")) {
@@ -901,6 +914,16 @@ export async function auditBuiltSeoBaseline(distDir) {
     if (htmlBytes > HTML_ROUTE_BUDGET_BYTES) {
       errors.push(
         `${relativeFile}: HTML size ${htmlBytes} B exceeds ${HTML_ROUTE_BUDGET_BYTES} B budget.`
+      );
+    }
+    if (cssBytes > CSS_ROUTE_BUDGET_BYTES) {
+      errors.push(
+        `${relativeFile}: CSS size ${cssBytes} B exceeds ${CSS_ROUTE_BUDGET_BYTES} B budget.`
+      );
+    }
+    if (jsBytes > JS_ROUTE_BUDGET_BYTES) {
+      errors.push(
+        `${relativeFile}: JavaScript size ${jsBytes} B exceeds ${JS_ROUTE_BUDGET_BYTES} B budget.`
       );
     }
     if (totalInitialBytes > INITIAL_TRANSFER_BUDGET_BYTES) {
@@ -1197,18 +1220,22 @@ async function loadRawSearchConsoleSnapshot(input, metadataOverride) {
   }
 
   const resolvedPath = resolve(input);
-  let targetStats;
+  let rawText = null;
+  let dirEntries = null;
   try {
-    targetStats = await stat(resolvedPath);
-  } catch {
-    throw new Error(`Search Console snapshot path does not exist: ${resolvedPath}`);
+    rawText = await readFile(resolvedPath, "utf8");
+  } catch (error) {
+    if (error && error.code === "EISDIR") {
+      dirEntries = await readdir(resolvedPath);
+    } else {
+      throw new Error(`Search Console snapshot path does not exist: ${resolvedPath}`);
+    }
   }
 
-  if (targetStats.isDirectory()) {
-    const entries = await readdir(resolvedPath);
+  if (dirEntries !== null) {
     const findFile = (names) => {
       const lowerNames = names.map((n) => n.toLowerCase());
-      const match = entries.find((entry) => lowerNames.includes(entry.toLowerCase()));
+      const match = dirEntries.find((entry) => lowerNames.includes(entry.toLowerCase()));
       return match ? join(resolvedPath, match) : null;
     };
 
@@ -1235,7 +1262,6 @@ async function loadRawSearchConsoleSnapshot(input, metadataOverride) {
     };
   }
 
-  const rawText = await readFile(resolvedPath, "utf8");
   if (resolvedPath.toLowerCase().endsWith(".csv")) {
     return {
       ...(metadataOverride || {}),
