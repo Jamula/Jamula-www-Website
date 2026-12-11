@@ -1035,26 +1035,21 @@ static class DnsWireClient
     public static Task<DnsQueryResult> QueryLiveAsync(
         string domain,
         DnsRecordType recordType,
-        CancellationToken ct)
-    {
-        IPAddress server = SelectDnsServer(
-            NetworkInterface.GetAllNetworkInterfaces()
-                .Select(ni => (
-                    Equals(ni.OperationalStatus, OperationalStatus.Up),
-                    (IEnumerable<IPAddress>)ni.GetIPProperties().DnsAddresses)));
-        var endpoint = new IPEndPoint(server, 53);
-        ushort queryId = unchecked((ushort)Interlocked.Increment(ref NextQueryId));
-        return QueryWithTransportAsync(
+        CancellationToken ct) =>
+        QueryAcrossServersAsync(
             domain,
             recordType,
-            queryId,
-            (packet, token) => SendUdpAsync(endpoint, packet, token),
-            (packet, token) => SendTcpAsync(endpoint, packet, token),
+            SelectDnsServers(
+                NetworkInterface.GetAllNetworkInterfaces()
+                    .Select(ni => (
+                        Equals(ni.OperationalStatus, OperationalStatus.Up),
+                        (IEnumerable<IPAddress>)ni.GetIPProperties().DnsAddresses))),
+            SendUdpAsync,
+            SendTcpAsync,
             DefaultQueryTimeout,
             ct);
-    }
 
-    internal static IPAddress SelectDnsServer(
+    internal static IReadOnlyList<IPAddress> SelectDnsServers(
         IEnumerable<(bool IsUp, IEnumerable<IPAddress> Addresses)> adapters)
     {
         var activeAddresses = adapters
@@ -1062,16 +1057,49 @@ static class DnsWireClient
             .SelectMany(adapter => adapter.Addresses)
             .ToList();
 
-        return activeAddresses.FirstOrDefault(ip =>
+        var ordered = activeAddresses
+            .Where(ip =>
                 ip.AddressFamily == AddressFamily.InterNetwork
                 && !ip.Equals(IPAddress.Any)
                 && !ip.Equals(IPAddress.Broadcast))
-            ?? activeAddresses.FirstOrDefault(ip =>
+            .Concat(activeAddresses.Where(ip =>
                 ip.AddressFamily == AddressFamily.InterNetworkV6
                 && !ip.Equals(IPAddress.IPv6Any)
                 && !ip.IsIPv6SiteLocal
-                && (!ip.IsIPv6LinkLocal || ip.ScopeId != 0))
-            ?? IPAddress.Parse("1.1.1.1");
+                && (!ip.IsIPv6LinkLocal || ip.ScopeId != 0)))
+            .Distinct()
+            .ToList();
+
+        return ordered.Count > 0 ? ordered : [IPAddress.Parse("1.1.1.1")];
+    }
+
+    internal static async Task<DnsQueryResult> QueryAcrossServersAsync(
+        string domain,
+        DnsRecordType recordType,
+        IReadOnlyList<IPAddress> servers,
+        Func<IPEndPoint, byte[], CancellationToken, Task<byte[]>> sendUdpAsync,
+        Func<IPEndPoint, byte[], CancellationToken, Task<byte[]>> sendTcpAsync,
+        TimeSpan queryTimeout,
+        CancellationToken ct)
+    {
+        DnsQueryResult lastResult = new(DnsLookupStatus.Error, [], "No DNS resolvers available.");
+        foreach (IPAddress server in servers)
+        {
+            var endpoint = new IPEndPoint(server, 53);
+            ushort queryId = unchecked((ushort)Interlocked.Increment(ref NextQueryId));
+            lastResult = await QueryWithTransportAsync(
+                domain,
+                recordType,
+                queryId,
+                (packet, token) => sendUdpAsync(endpoint, packet, token),
+                (packet, token) => sendTcpAsync(endpoint, packet, token),
+                queryTimeout,
+                ct);
+            if (lastResult.Status != DnsLookupStatus.Error)
+                return lastResult;
+        }
+
+        return lastResult;
     }
 
     internal static async Task<DnsQueryResult> QueryWithTransportAsync(

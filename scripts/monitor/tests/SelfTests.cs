@@ -1259,32 +1259,33 @@ static class SelfTests
 
     private static async Task RunDnsWireTestsAsync(Action<string, bool> assert)
     {
-        IPAddress loopbackStubSelected = DnsWireClient.SelectDnsServer(
+        IReadOnlyList<IPAddress> ipv4Servers = DnsWireClient.SelectDnsServers(
         [
             (false, [IPAddress.Parse("9.9.9.9")]),
-            (true, [IPAddress.Any, IPAddress.Broadcast, IPAddress.Parse("127.0.0.53"), IPAddress.Parse("8.8.4.4")])
+            (true, [IPAddress.Any, IPAddress.Broadcast, IPAddress.Parse("127.0.0.53"), IPAddress.Parse("8.8.4.4"), IPAddress.Parse("127.0.0.53")])
         ]);
-        assert("DnsWire_PreservesConfiguredLoopbackIpv4StubResolver",
-            loopbackStubSelected.Equals(IPAddress.Parse("127.0.0.53")));
+        assert("DnsWire_PreservesOrderedConfiguredIpv4Resolvers",
+            ipv4Servers.SequenceEqual([IPAddress.Parse("127.0.0.53"), IPAddress.Parse("8.8.4.4")]));
 
-        IPAddress ipv6LoopbackSelected = DnsWireClient.SelectDnsServer(
+        IReadOnlyList<IPAddress> ipv6Servers = DnsWireClient.SelectDnsServers(
         [
             (true, [
                 IPAddress.IPv6Any,
                 IPAddress.Parse("fe80::1"),
                 IPAddress.Parse("fec0::1"),
-                IPAddress.IPv6Loopback
+                IPAddress.IPv6Loopback,
+                IPAddress.Parse("fe80::1%2")
             ])
         ]);
-        IPAddress scopedLinkLocalSelected = DnsWireClient.SelectDnsServer(
-            [(true, [IPAddress.Parse("fe80::1"), IPAddress.Parse("fe80::1%2")])]);
         assert("DnsWire_PreservesConfiguredIpv6LoopbackAndScopedLinkLocal",
-            ipv6LoopbackSelected.Equals(IPAddress.IPv6Loopback)
-            && scopedLinkLocalSelected.ScopeId == 2);
+            ipv6Servers.Count == 2
+            && ipv6Servers[0].Equals(IPAddress.IPv6Loopback)
+            && ipv6Servers[1].ScopeId == 2);
 
-        IPAddress fallbackSelected = DnsWireClient.SelectDnsServer(
+        IReadOnlyList<IPAddress> fallbackServers = DnsWireClient.SelectDnsServers(
             [(true, [IPAddress.Any, IPAddress.Broadcast, IPAddress.IPv6Any, IPAddress.Parse("fe80::1")])]);
-        assert("DnsWire_FallsBackToCloudflareResolver", fallbackSelected.Equals(IPAddress.Parse("1.1.1.1")));
+        assert("DnsWire_FallsBackToCloudflareResolver",
+            fallbackServers.SequenceEqual([IPAddress.Parse("1.1.1.1")]));
 
         const ushort txId = 0x1234;
         byte[] txtQuery = DnsWireClient.BuildQuery(txId, "jamula.net.", DnsRecordType.Txt);
@@ -1485,6 +1486,36 @@ static class SelfTests
             && transportTimeoutErr.Status == DnsLookupStatus.Error
             && transportTimeoutErr.Diagnostic == "DNS query timed out."
             && dnsCanceled);
+
+        var attemptedServers = new List<IPAddress>();
+        DnsQueryResult failoverOk = await DnsWireClient.QueryAcrossServersAsync(
+            "jamula.net",
+            DnsRecordType.Txt,
+            [IPAddress.Parse("127.0.0.53"), IPAddress.Parse("8.8.4.4")],
+            (ep, query, _) =>
+            {
+                attemptedServers.Add(ep.Address);
+                if (ep.Address.Equals(IPAddress.Parse("127.0.0.53")))
+                    return Task.FromException<byte[]>(new SocketException((int)SocketError.TimedOut));
+                ushort dynamicId = BinaryPrimitives.ReadUInt16BigEndian(query.AsSpan(0, 2));
+                return Task.FromResult(BuildTxtResponsePacket(dynamicId, "jamula.net", ["v=spf1 -all"]));
+            },
+            (_, _, _) => Task.FromResult(Array.Empty<byte>()),
+            TimeSpan.FromSeconds(2),
+            CancellationToken.None);
+        DnsQueryResult allFail = await DnsWireClient.QueryAcrossServersAsync(
+            "jamula.net",
+            DnsRecordType.Txt,
+            [IPAddress.Parse("127.0.0.53")],
+            (_, _, _) => Task.FromException<byte[]>(new SocketException((int)SocketError.NetworkUnreachable)),
+            (_, _, _) => Task.FromResult(Array.Empty<byte>()),
+            TimeSpan.FromSeconds(2),
+            CancellationToken.None);
+        assert("DnsWire_QueryAcrossServersRetriesSecondaryOnPrimaryFailure",
+            failoverOk.Status == DnsLookupStatus.NoError
+            && failoverOk.Records.SequenceEqual(["v=spf1 -all"])
+            && attemptedServers.SequenceEqual([IPAddress.Parse("127.0.0.53"), IPAddress.Parse("8.8.4.4")])
+            && allFail.Status == DnsLookupStatus.Error);
     }
 
     private static byte[] BuildHeaderOnlyResponse(
