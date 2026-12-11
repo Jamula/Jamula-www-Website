@@ -1,6 +1,6 @@
 # Current Architecture and Trust Boundaries
 
-**Status:** Authoritative repository architecture and trust-boundary reference reconciled against `main` (`be27146`, including live [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0) at `e753976` and merged PRs [#217](https://github.com/Jamula/Jamula-www-Website/pull/217)–[#226](https://github.com/Jamula/Jamula-www-Website/pull/226)). Distinguishes **live production & implemented repository components** (solid nodes/edges) from **undeployed, client-hosted, or human-gated external boundaries** (dashed edges and explicit status notes). This document does not authorize cloud spend, vendor selection, analytics activation, or production deployment; see the [current delivery roadmap](../roadmap/current-roadmap.md) for the `9` remaining open human/external gates and [Two Free Static Web Apps](two-free-static-apps.md) for the approved domain/hosting contract.
+**Status:** Authoritative repository architecture and trust-boundary reference reconciled against `main` (`4b82e4d`, `2026-12-11 UTC`, including live [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0) at `e753976` and merged PRs [#217](https://github.com/Jamula/Jamula-www-Website/pull/217)–[#228](https://github.com/Jamula/Jamula-www-Website/pull/228), [#230](https://github.com/Jamula/Jamula-www-Website/pull/230), and [#234](https://github.com/Jamula/Jamula-www-Website/pull/234)). Distinguishes **live production & implemented repository components** (solid nodes/edges) from **undeployed, client-hosted, or human-gated external boundaries** (dashed edges and explicit status notes). This document does not authorize cloud spend, vendor selection, analytics activation, or production deployment; see the [current delivery roadmap](../roadmap/current-roadmap.md) for the `9` remaining open human/external gates and [Two Free Static Web Apps](two-free-static-apps.md) for the approved domain/hosting contract.
 
 ## 1. Repository components, quality gate, and live hosting topology
 
@@ -8,7 +8,7 @@ All `14` first-party executable components in [`scripts/coverage/inventory.json`
 
 ```mermaid
 flowchart LR
-  subgraph MAIN["Protected GitHub main (Implemented & CI-Verified — be27146)"]
+  subgraph MAIN["Protected GitHub main (Implemented & CI-Verified — 4b82e4d)"]
     MAN["www/src/content/publication-manifest.json<br/>Owner-Approved Public Corpus (#207 Closed)"]
     WWW["www/ — Astro 7 Static Site<br/>Woven Plane · /tech/ · /llms.txt · analytics-consent.js"]
     GHA[".github/workflows + .github/scripts/*.mjs<br/>Release, .westus2.3 Preview, CSP, Exact Rollback & Alert Verifiers"]

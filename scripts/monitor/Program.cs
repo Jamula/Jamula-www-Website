@@ -23,9 +23,11 @@
 
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -722,6 +724,10 @@ static class ReadinessAuditor
         {
             return (null, null, null, $"request failed: {ex.Message}");
         }
+        catch (InvalidOperationException ex)
+        {
+            return (null, null, null, $"response decoding failed: {ex.Message}");
+        }
     }
 
     internal static (string? Version, string? Revision, string? Error) TryParseReleasePayload(string payload)
@@ -802,6 +808,10 @@ static class ReadinessAuditor
         {
             return $"request failed: {ex.Message}";
         }
+        catch (InvalidOperationException ex)
+        {
+            return $"response decoding failed: {ex.Message}";
+        }
     }
 
     private static async Task CheckDomainDnsPostureAsync(
@@ -841,10 +851,18 @@ static class ReadinessAuditor
         }
         else
         {
-            string? spfRecord = txtResult.Records.FirstOrDefault(IsSpfRecord);
-            if (spfRecord is null)
+            var spfRecords = txtResult.Records.Where(IsSpfRecord).ToList();
+            if (spfRecords.Count == 0)
             {
                 recordFailure(13, "dns-spf", domain, "missing v=spf1 TXT record.");
+            }
+            else if (spfRecords.Count > 1)
+            {
+                recordFailure(
+                    13,
+                    "dns-spf",
+                    domain,
+                    $"multiple v=spf1 TXT records ({spfRecords.Count} found; RFC 7208 permerror).");
             }
             else
             {
@@ -853,7 +871,7 @@ static class ReadinessAuditor
                     domain,
                     "PASS",
                     "INFO",
-                    $"SPF TXT present ({spfRecord})."));
+                    $"SPF TXT present ({spfRecords[0]})."));
             }
 
             int gsvCount = txtResult.Records.Count(IsGoogleSiteVerificationRecord);
@@ -888,8 +906,10 @@ static class ReadinessAuditor
             return;
         }
 
-        string? dmarcRecord = dmarcResult.Records.FirstOrDefault(IsDmarcRecord);
-        if (dmarcRecord is null)
+        var dmarcVersionRecords = dmarcResult.Status == DnsLookupStatus.NoError
+            ? dmarcResult.Records.Where(HasDmarcVersionTag).ToList()
+            : [];
+        if (dmarcResult.Status == DnsLookupStatus.NxDomain || dmarcVersionRecords.Count == 0)
         {
             string stateLabel = dmarcResult.Status == DnsLookupStatus.NxDomain
                 ? "NXDOMAIN"
@@ -901,6 +921,24 @@ static class ReadinessAuditor
                 "ADVISORY",
                 $"Missing _dmarc TXT policy ({stateLabel}); publish v=DMARC1 TXT before external inquiry cutover."));
         }
+        else if (dmarcVersionRecords.Count > 1)
+        {
+            findings.Add(new ReadinessFinding(
+                "dns-dmarc",
+                dmarcHost,
+                "WARN",
+                "ADVISORY",
+                $"Invalid _dmarc TXT posture (multiple v=DMARC1 records: {dmarcVersionRecords.Count}); publish a single v=DMARC1 TXT policy before external inquiry cutover."));
+        }
+        else if (!IsDmarcRecord(dmarcVersionRecords[0]))
+        {
+            findings.Add(new ReadinessFinding(
+                "dns-dmarc",
+                dmarcHost,
+                "WARN",
+                "ADVISORY",
+                "Invalid _dmarc TXT policy (malformed v=DMARC1 record); fix DMARC tag syntax before external inquiry cutover."));
+        }
         else
         {
             findings.Add(new ReadinessFinding(
@@ -908,7 +946,7 @@ static class ReadinessAuditor
                 dmarcHost,
                 "PASS",
                 "INFO",
-                $"DMARC TXT present ({dmarcRecord})."));
+                $"DMARC TXT present ({dmarcVersionRecords[0]})."));
         }
     }
 
@@ -930,28 +968,174 @@ static class ReadinessAuditor
         record.StartsWith("google-site-verification=", StringComparison.Ordinal)
         && record.Length > "google-site-verification=".Length;
 
+    internal static bool HasDmarcVersionTag(string record)
+    {
+        ReadOnlySpan<char> firstSegment = record.AsSpan().Trim(" \t");
+        int semi = firstSegment.IndexOf(';');
+        if (semi >= 0)
+            firstSegment = firstSegment[..semi];
+
+        return TrySplitDmarcTag(firstSegment, out ReadOnlySpan<char> key, out ReadOnlySpan<char> val)
+            && key.Equals("v", StringComparison.OrdinalIgnoreCase)
+            && val.Equals("DMARC1", StringComparison.Ordinal);
+    }
+
     internal static bool IsDmarcRecord(string record)
     {
-        string[] tags = record.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (tags.Length < 2 || !tags[0].Equals("v=DMARC1", StringComparison.OrdinalIgnoreCase))
+        ReadOnlySpan<char> trimmed = record.AsSpan().Trim(" \t");
+        if (trimmed.EndsWith(';'))
+            trimmed = trimmed[..^1].TrimEnd(" \t");
+
+        string[] rawTags = trimmed.ToString().Split(';');
+        if (rawTags.Length < 2)
             return false;
 
-        foreach (string tag in tags.Skip(1))
+        var seenTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < rawTags.Length; i++)
         {
-            int eq = tag.IndexOf('=');
-            if (eq <= 0)
+            if (!TrySplitDmarcTag(rawTags[i], out ReadOnlySpan<char> keySpan, out ReadOnlySpan<char> valSpan))
                 return false;
-            string key = tag[..eq].Trim();
-            string val = tag[(eq + 1)..].Trim();
-            if (key.Equals("p", StringComparison.OrdinalIgnoreCase))
+
+            string key = keySpan.ToString();
+            string val = valSpan.ToString();
+            if (!seenTags.Add(key))
+                return false;
+
+            bool isValidTag = i switch
             {
-                return val.Equals("none", StringComparison.OrdinalIgnoreCase)
-                    || val.Equals("quarantine", StringComparison.OrdinalIgnoreCase)
-                    || val.Equals("reject", StringComparison.OrdinalIgnoreCase);
-            }
+                0 => key.Equals("v", StringComparison.OrdinalIgnoreCase)
+                    && val.Equals("DMARC1", StringComparison.Ordinal),
+                1 => key.Equals("p", StringComparison.OrdinalIgnoreCase)
+                    && IsDmarcPolicy(val),
+                _ => IsValidOptionalDmarcTag(key, val)
+            };
+            if (!isValidTag)
+                return false;
         }
 
-        return false;
+        return true;
+    }
+
+    private static bool TrySplitDmarcTag(
+        ReadOnlySpan<char> rawTag,
+        out ReadOnlySpan<char> key,
+        out ReadOnlySpan<char> val)
+    {
+        int eq = rawTag.IndexOf('=');
+        if (eq < 0)
+        {
+            key = default;
+            val = default;
+            return false;
+        }
+
+        key = rawTag[..eq].Trim(" \t");
+        val = rawTag[(eq + 1)..].Trim(" \t");
+        return IsDmarcTagName(key) && IsDmarcTagValue(val);
+    }
+
+    private static bool IsDmarcTagName(ReadOnlySpan<char> key)
+    {
+        if (key.IsEmpty || !char.IsAsciiLetter(key[0]))
+            return false;
+
+        for (int i = 1; i < key.Length; i++)
+        {
+            if (!char.IsAsciiLetterOrDigit(key[i]) && key[i] != '_')
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsDmarcTagValue(ReadOnlySpan<char> val)
+    {
+        if (val.IsEmpty)
+            return false;
+
+        for (int i = 0; i < val.Length; i++)
+        {
+            if (val[i] is < ' ' or > '~')
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsDmarcPolicy(string val) =>
+        val.Equals("none", StringComparison.OrdinalIgnoreCase)
+        || val.Equals("quarantine", StringComparison.OrdinalIgnoreCase)
+        || val.Equals("reject", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsValidOptionalDmarcTag(string key, string val)
+    {
+        if (key.Equals("sp", StringComparison.OrdinalIgnoreCase))
+            return IsDmarcPolicy(val);
+        if (key.Equals("adkim", StringComparison.OrdinalIgnoreCase)
+            || key.Equals("aspf", StringComparison.OrdinalIgnoreCase))
+        {
+            return val.Equals("r", StringComparison.OrdinalIgnoreCase)
+                || val.Equals("s", StringComparison.OrdinalIgnoreCase);
+        }
+        if (key.Equals("pct", StringComparison.OrdinalIgnoreCase))
+        {
+            return int.TryParse(val, NumberStyles.None, CultureInfo.InvariantCulture, out int pct)
+                && pct <= 100
+                && (val.Length == 1 || val[0] != '0');
+        }
+        if (key.Equals("ri", StringComparison.OrdinalIgnoreCase))
+            return uint.TryParse(val, NumberStyles.None, CultureInfo.InvariantCulture, out _);
+        if (key.Equals("fo", StringComparison.OrdinalIgnoreCase))
+            return val.Split(':').All(IsDmarcFailureOption);
+        if (key.Equals("rf", StringComparison.OrdinalIgnoreCase))
+            return val.Split(':').All(IsDmarcReportFormat);
+        if (key.Equals("rua", StringComparison.OrdinalIgnoreCase)
+            || key.Equals("ruf", StringComparison.OrdinalIgnoreCase))
+        {
+            return val.Split(',').All(IsValidDmarcUri);
+        }
+
+        return true;
+    }
+
+    private static bool IsDmarcFailureOption(string option)
+    {
+        ReadOnlySpan<char> trimmed = option.AsSpan().Trim(" \t");
+        return trimmed.Length == 1 && "01dsDS".Contains(trimmed[0]);
+    }
+
+    private static bool IsDmarcReportFormat(string format)
+    {
+        ReadOnlySpan<char> trimmed = format.AsSpan().Trim(" \t");
+        if (trimmed.IsEmpty || !char.IsAsciiLetterOrDigit(trimmed[0]) || !char.IsAsciiLetterOrDigit(trimmed[^1]))
+            return false;
+
+        for (int i = 1; i < trimmed.Length - 1; i++)
+        {
+            if (!char.IsAsciiLetterOrDigit(trimmed[i]) && trimmed[i] != '-')
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsValidDmarcUri(string item)
+    {
+        ReadOnlySpan<char> trimmed = item.AsSpan().Trim(" \t");
+        int bang = trimmed.LastIndexOf('!');
+        if (bang >= 0)
+        {
+            ReadOnlySpan<char> sizeSpec = trimmed[(bang + 1)..];
+            if (!sizeSpec.IsEmpty && "kmgtKMGT".Contains(sizeSpec[^1]))
+                sizeSpec = sizeSpec[..^1];
+            if (!ulong.TryParse(sizeSpec, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+                return false;
+            trimmed = trimmed[..bang];
+        }
+
+        return Uri.TryCreate(trimmed.ToString(), UriKind.Absolute, out Uri? uri)
+            && uri.Scheme is "mailto" or "https" or "http"
+            && (uri.Scheme != "mailto" || uri.UserInfo.Length > 0);
     }
 
     private static void WriteTextReport(
@@ -1029,8 +1213,7 @@ static class ReadinessAuditor
 static class DnsWireClient
 {
     private const string TruncatedDiagnostic = "DNS UDP response truncated.";
-    private static readonly TimeSpan DefaultQueryTimeout = TimeSpan.FromSeconds(5);
-    private static int NextQueryId = 0x4A40;
+    private static readonly TimeSpan DefaultLookupTimeout = TimeSpan.FromSeconds(6);
 
     public static Task<DnsQueryResult> QueryLiveAsync(
         string domain,
@@ -1046,8 +1229,11 @@ static class DnsWireClient
                         (IEnumerable<IPAddress>)ni.GetIPProperties().DnsAddresses))),
             SendUdpAsync,
             SendTcpAsync,
-            DefaultQueryTimeout,
+            DefaultLookupTimeout,
             ct);
+
+    internal static ushort CreateQueryId() =>
+        (ushort)RandomNumberGenerator.GetInt32(ushort.MaxValue + 1);
 
     internal static IReadOnlyList<IPAddress> SelectDnsServers(
         IEnumerable<(bool IsUp, IEnumerable<IPAddress> Addresses)> adapters)
@@ -1079,20 +1265,30 @@ static class DnsWireClient
         IReadOnlyList<IPAddress> servers,
         Func<IPEndPoint, byte[], CancellationToken, Task<byte[]>> sendUdpAsync,
         Func<IPEndPoint, byte[], CancellationToken, Task<byte[]>> sendTcpAsync,
-        TimeSpan queryTimeout,
+        TimeSpan lookupTimeout,
         CancellationToken ct)
     {
-        DnsQueryResult lastResult = new(DnsLookupStatus.Error, [], "No DNS resolvers available.");
-        foreach (IPEndPoint endpoint in servers.Select(server => new IPEndPoint(server, 53)))
+        if (servers.Count == 0)
+            return new DnsQueryResult(DnsLookupStatus.Error, [], "No DNS resolvers available.");
+
+        var stopwatch = Stopwatch.StartNew();
+        DnsQueryResult lastResult = new(DnsLookupStatus.Error, [], "DNS query timed out.");
+        for (int i = 0; i < servers.Count; i++)
         {
-            ushort queryId = unchecked((ushort)Interlocked.Increment(ref NextQueryId));
+            TimeSpan remaining = lookupTimeout - stopwatch.Elapsed;
+            if (remaining <= TimeSpan.Zero)
+                break;
+
+            TimeSpan attemptTimeout = remaining / (servers.Count - i);
+            IPEndPoint endpoint = new(servers[i], 53);
+            ushort queryId = CreateQueryId();
             lastResult = await QueryWithTransportAsync(
                 domain,
                 recordType,
                 queryId,
                 (packet, token) => sendUdpAsync(endpoint, packet, token),
                 (packet, token) => sendTcpAsync(endpoint, packet, token),
-                queryTimeout,
+                attemptTimeout,
                 ct);
             if (lastResult.Status != DnsLookupStatus.Error)
                 return lastResult;
@@ -1116,11 +1312,11 @@ static class DnsWireClient
         try
         {
             byte[] udpPacket = await sendUdpAsync(query, queryCts.Token);
-            DnsQueryResult parsed = ParseResponse(udpPacket, queryId, recordType);
+            DnsQueryResult parsed = ParseResponse(udpPacket, queryId, domain, recordType);
             if (parsed.Status == DnsLookupStatus.Error && parsed.Diagnostic == TruncatedDiagnostic)
             {
                 byte[] tcpPacket = await sendTcpAsync(query, queryCts.Token);
-                return ParseResponse(tcpPacket, queryId, recordType);
+                return ParseResponse(tcpPacket, queryId, domain, recordType);
             }
 
             return parsed;
@@ -1141,7 +1337,7 @@ static class DnsWireClient
 
     internal static byte[] BuildQuery(ushort queryId, string domain, DnsRecordType recordType)
     {
-        string normalized = domain.Trim().TrimEnd('.');
+        string normalized = NormalizeDomainName(domain);
         string[] labels = normalized.Split('.', StringSplitOptions.RemoveEmptyEntries);
         using var buffer = new MemoryStream(64);
         Span<byte> header = stackalloc byte[12];
@@ -1168,9 +1364,13 @@ static class DnsWireClient
         return buffer.ToArray();
     }
 
+    private static string NormalizeDomainName(string domain) =>
+        domain.Trim().TrimEnd('.');
+
     internal static DnsQueryResult ParseResponse(
         ReadOnlySpan<byte> packet,
         ushort expectedId,
+        string expectedDomain,
         DnsRecordType expectedType)
     {
         if (packet.Length < 12)
@@ -1183,6 +1383,25 @@ static class DnsWireClient
         if ((packet[2] & 0x80) == 0)
             return new DnsQueryResult(DnsLookupStatus.Error, [], "DNS packet is not a response.");
 
+        ushort questionCount = BinaryPrimitives.ReadUInt16BigEndian(packet[4..6]);
+        if (questionCount != 1)
+            return new DnsQueryResult(DnsLookupStatus.Error, [], "DNS question count mismatch.");
+
+        int offset = 12;
+        if (!TryReadName(packet, ref offset, packet.Length, out string questionName) || offset + 4 > packet.Length)
+            return new DnsQueryResult(DnsLookupStatus.Error, [], "Malformed DNS question section.");
+
+        ushort qType = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(offset, 2));
+        ushort qClass = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(offset + 2, 2));
+        offset += 4;
+
+        if (!questionName.Equals(NormalizeDomainName(expectedDomain), StringComparison.OrdinalIgnoreCase)
+            || qType != (ushort)expectedType
+            || qClass != 1)
+        {
+            return new DnsQueryResult(DnsLookupStatus.Error, [], "DNS question mismatch.");
+        }
+
         if ((packet[2] & 0x02) != 0)
             return new DnsQueryResult(DnsLookupStatus.Error, [], TruncatedDiagnostic);
 
@@ -1192,16 +1411,7 @@ static class DnsWireClient
         if (rcode != 0)
             return new DnsQueryResult(DnsLookupStatus.Error, [], $"DNS server returned RCODE {rcode}.");
 
-        ushort questionCount = BinaryPrimitives.ReadUInt16BigEndian(packet[4..6]);
         ushort answerCount = BinaryPrimitives.ReadUInt16BigEndian(packet[6..8]);
-        int offset = 12;
-
-        for (int q = 0; q < questionCount; q++)
-        {
-            if (!TrySkipName(packet, ref offset) || offset + 4 > packet.Length)
-                return new DnsQueryResult(DnsLookupStatus.Error, [], "Malformed DNS question section.");
-            offset += 4;
-        }
 
         var records = new List<string>();
         for (int a = 0; a < answerCount; a++)

@@ -6,7 +6,7 @@ dated planning records, not evidence that a control, vendor, phase, professional
 review, or public claim is current or approved. Check each artifact's status and
 source date before relying on it.
 
-The [current delivery roadmap](roadmap/current-roadmap.md) is the single authoritative active issue map, dependency sequence, and release-gate ledger across `M01`–`M05` (`16` of the `25`-issue active baseline closed — `21` of `30` total `M01`–`M05` milestone issues including `5` earlier `M02` closures — with `M02` and `M05` `100%` closed and `9` open external/human-gated issues: `#94`, `#95`, `#120`, `#180`, `#181`, `#186`, `#187`, `#193`, `#209`). The [current architecture and trust boundaries](architecture/current-architecture.md) distinguishes live `v0.1.0` production and implemented repository components on `main` (`be27146`) from undeployed, client-hosted, or human-gated external boundaries.
+The [current delivery roadmap](roadmap/current-roadmap.md) is the single authoritative active issue map, dependency sequence, and release-gate ledger across `M01`–`M05` (`16` of the `25`-issue active baseline closed — `21` of `30` total `M01`–`M05` milestone issues including `5` earlier `M02` closures — with `M02` and `M05` `100%` closed and `9` open external/human-gated issues: `#94`, `#95`, `#120`, `#180`, `#181`, `#186`, `#187`, `#193`, `#209`). The [current architecture and trust boundaries](architecture/current-architecture.md) distinguishes live `v0.1.0` production and implemented repository components on `main` (`4b82e4d`, `2026-12-11 UTC`) from undeployed, client-hosted, or human-gated external boundaries.
 
 ## Architecture & milestone topology
 
@@ -107,7 +107,7 @@ flowchart LR
 - [Current delivery roadmap](roadmap/current-roadmap.md) —
   authoritative `M01`–`M05` ledger (`16` of `25` active-baseline issues closed /
   `21` of `30` total milestone issues closed; `9` remaining open external/human
-  gates), `main` (`be27146`) & live `v0.1.0` evidence, and `#208` reference-audit
+  gates), `main` (`4b82e4d`, `2026-12-11 UTC`) & live `v0.1.0` evidence, and `#208` reference-audit
   disposition
 - [Current architecture and trust boundaries](architecture/current-architecture.md) —
   live `v0.1.0` hosting, publication-manifest, dual-SWA release/exact-rollback,

@@ -16,7 +16,7 @@ for the reconciled `M01`–`M05` milestone ledger (`16` of the `25`-issue active
 baseline closed — `21` of `30` total `M01`–`M05` milestone issues including `5`
 earlier `M02` closures — with `M02` and `M05` `100%` closed and `9` remaining
 open external/human gates: `#94`, `#95`, `#120`, `#180`, `#181`, `#186`, `#187`,
-`#193`, `#209`), exact `main` (`be27146`) and live
+`#193`, `#209`), exact `main` (`4b82e4d`, `2026-12-11 UTC`) and live
 [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
 evidence, and the boundary between live production endpoints, loopback tooling,
 and client-hosted deliverables.
@@ -25,7 +25,7 @@ and client-hosted deliverables.
 
 ```mermaid
 flowchart TB
-  subgraph Repo["Repository Components on Protected main (14 Coverage-Gated Components — be27146)"]
+  subgraph Repo["Repository Components on Protected main (14 Coverage-Gated Components — 4b82e4d)"]
     MAN["www/src/content/publication-manifest.json<br/>Owner-Approved Public Corpus (#207 Closed)"]
     WWW["www/ — Astro 7 Static Site<br/>Woven Plane CSS · /tech/ Collection<br/>/llms.txt & /llms-full.txt · analytics-consent.js"]
     VAL["scripts/validation/ (.NET 11)<br/>Governance, Markdown Links, Gitignore & ZIP/CRC32"]
@@ -105,7 +105,8 @@ flowchart TB
     apex DNS A-record, HTTP-to-HTTPS same-host upgrade, HTTPS 200 content,
     canonical link, and Jamula custom 404 drift monitor (`JamulaMonitor`), plus
     a read-only post-release readiness audit CLI (`JamulaMonitor --audit-readiness [--json]`)
-    checking 4-origin `/release.json` convergence, canonical routes, and
+    checking 4-origin `/release.json` convergence, core canonical-host routes
+    (`/robots.txt`, `/sitemap-index.xml`, `/llms.txt`, `/tech/`), and
     `jamula.net`/`jamula.com` `MX`, `SPF`, `google-site-verification`, and `_dmarc`
     DNS posture. Scheduled failures open one GitHub issue with the failing run
     link via `.github/scripts/uptime-alert.mjs`; further failures reuse it until
