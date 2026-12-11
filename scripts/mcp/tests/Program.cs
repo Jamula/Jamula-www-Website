@@ -2237,6 +2237,125 @@ await RunAsync("HostingBoundaryProbe_VerifiesTopologiesFailClosedControlsAndCliB
         "CLI --probe-hosting-boundary <manifestPath> must exit 0");
 });
 
+await RunAsync("AcceptanceGate_VerifiesExactArtifactReceiptLoopbackControlsAndFailClosedPaths", async () =>
+{
+    await ThrowsAsync<ArgumentException>(
+        () => HostingBoundaryProbe.VerifyAcceptanceGateAsync(" "),
+        "manifestPath");
+    Check(await McpHost.RunMainAsync(["--verify-acceptance-gate"]) == 2,
+        "CLI --verify-acceptance-gate without manifest path must exit 2");
+    Check(await McpHost.RunMainAsync(["--verify-acceptance-gate", " "]) == 2,
+        "CLI --verify-acceptance-gate with blank manifest path must exit 2");
+
+    var expectedManifestSha256 = PublicCorpus.ComputeNormalizedSha256(
+        await File.ReadAllTextAsync(realManifestPath, Encoding.UTF8));
+    var receipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(realManifestPath);
+    Check(receipt.AllChecksPassed &&
+          receipt.LocalLoopbackAccepted &&
+          !receipt.PublicHostingAuthorized &&
+          receipt.FailureReason is null &&
+          receipt.ManifestVersion == "2026-12-05.1" &&
+          receipt.ManifestSha256 == expectedManifestSha256 &&
+          receipt.ApprovedEntryDigests.TryGetValue("evidence-gated-static-delivery", out var noteDigest) &&
+          noteDigest == "d163faacc6fb59aa166faaad1c6290926131bd5a285c55629cfdcb2b573fe1da" &&
+          receipt.PublicExposureBlockers.Count == 5,
+        "passing acceptance gate receipt must verify manifest, entry digests, loopback acceptance, and public-hosting block");
+
+    using var cliPassOutput = new StringWriter();
+    var cliPassExit = await McpHost.RunMainAsync(
+        ["--verify-acceptance-gate", realManifestPath],
+        output: cliPassOutput);
+    var cliPassJson = cliPassOutput.ToString().Trim();
+    Check(cliPassExit == 0 &&
+          cliPassJson == HostingBoundaryProbe.SerializeAcceptanceReceipt(receipt),
+        "CLI --verify-acceptance-gate must exit 0 and emit deterministic byte-identical JSON receipt");
+
+    using (var parsedReceipt = JsonDocument.Parse(cliPassJson))
+    {
+        var root = parsedReceipt.RootElement;
+        Check(root.GetProperty("manifestVersion").GetString() == "2026-12-05.1" &&
+              root.GetProperty("manifestSha256").GetString() == expectedManifestSha256 &&
+              root.GetProperty("approvedEntryDigests").GetProperty("evidence-gated-static-delivery").GetString() ==
+                  "d163faacc6fb59aa166faaad1c6290926131bd5a285c55629cfdcb2b573fe1da" &&
+              root.GetProperty("allChecksPassed").GetBoolean() &&
+              root.GetProperty("localLoopbackAccepted").GetBoolean() &&
+              !root.GetProperty("publicHostingAuthorized").GetBoolean() &&
+              root.GetProperty("publicExposureBlockers").GetArrayLength() == 5 &&
+              !root.TryGetProperty("failureReason", out _),
+            "serialized acceptance receipt must expose exact required JSON contract");
+    }
+
+    // Tampered ownerApproval.status -> fail closed
+    var unapprovedDir = CreateManifestFixture((_, _, manifest) =>
+    {
+        manifest["ownerApproval"]!["status"] = "pending";
+    });
+    try
+    {
+        var unapprovedReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+            Path.Combine(unapprovedDir, "publication-manifest.json"));
+        Check(!unapprovedReceipt.AllChecksPassed &&
+              !unapprovedReceipt.LocalLoopbackAccepted &&
+              !unapprovedReceipt.PublicHostingAuthorized &&
+              unapprovedReceipt.ApprovedEntryDigests.Count == 0 &&
+              unapprovedReceipt.FailureReason is not null &&
+              unapprovedReceipt.FailureReason.Contains("owner approval", StringComparison.OrdinalIgnoreCase),
+            "unapproved manifest must fail closed with localLoopbackAccepted=false");
+    }
+    finally
+    {
+        Directory.Delete(unapprovedDir, recursive: true);
+    }
+
+    // Tampered Markdown content -> CLI exits 1 and emits fail-closed receipt
+    var tamperedDir = CreateManifestFixture((_, techDir, _) =>
+    {
+        File.AppendAllText(
+            Path.Combine(techDir, "evidence-gated-static-delivery.md"),
+            "\nTampered unapproved line.\n");
+    });
+    try
+    {
+        using var cliTamperedOutput = new StringWriter();
+        var cliTamperedExit = await McpHost.RunMainAsync(
+            ["--verify-acceptance-gate", Path.Combine(tamperedDir, "publication-manifest.json")],
+            output: cliTamperedOutput);
+        using var tamperedDoc = JsonDocument.Parse(cliTamperedOutput.ToString());
+        var tamperedRoot = tamperedDoc.RootElement;
+        Check(cliTamperedExit == 1 &&
+              !tamperedRoot.GetProperty("allChecksPassed").GetBoolean() &&
+              !tamperedRoot.GetProperty("localLoopbackAccepted").GetBoolean() &&
+              !tamperedRoot.GetProperty("publicHostingAuthorized").GetBoolean() &&
+              tamperedRoot.GetProperty("failureReason").GetString()!.Contains("SHA-256 digest", StringComparison.OrdinalIgnoreCase),
+            "CLI --verify-acceptance-gate on tampered entry must exit 1 with fail-closed receipt");
+    }
+    finally
+    {
+        Directory.Delete(tamperedDir, recursive: true);
+    }
+
+    // Simulated loopback self-check failure -> fail closed
+    var failedProbeReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+        realManifestPath,
+        selfCheckOverride: (_, _) => throw new InvalidOperationException("synthetic loopback boundary failure"));
+    Check(!failedProbeReceipt.AllChecksPassed &&
+          !failedProbeReceipt.LocalLoopbackAccepted &&
+          !failedProbeReceipt.PublicHostingAuthorized &&
+          failedProbeReceipt.FailureReason is not null &&
+          failedProbeReceipt.FailureReason.Contains("synthetic loopback boundary failure", StringComparison.Ordinal),
+        "failed loopback self-check must fail closed with localLoopbackAccepted=false");
+
+    // Cancellation must propagate cleanly without being swallowed as a receipt failure
+    using var canceledCts = new CancellationTokenSource();
+    canceledCts.Cancel();
+    await ThrowsAsync<OperationCanceledException>(
+        () => HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+            realManifestPath,
+            selfCheckOverride: (_, ct) => Task.FromCanceled(ct),
+            cancellationToken: canceledCts.Token),
+        "");
+});
+
 Console.WriteLine($"{passed} deterministic offline MCP checks passed.");
 return 0;
 

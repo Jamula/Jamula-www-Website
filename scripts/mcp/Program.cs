@@ -49,6 +49,16 @@ public static class McpHost
             return 0;
         }
 
+        if (args.Length == 2 && args[0] == "--verify-acceptance-gate" && !string.IsNullOrWhiteSpace(args[1]))
+        {
+            var manifestTarget = ResolveCorpusArgumentPath(args[1]);
+            var receipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+                manifestTarget,
+                cancellationToken: cancellationToken);
+            writer.WriteLine(HostingBoundaryProbe.SerializeAcceptanceReceipt(receipt));
+            return receipt.AllChecksPassed ? 0 : 1;
+        }
+
         var port = 0;
         if (args.Length == 2 && args[0] == "--port" &&
             int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var parsedPort) &&
@@ -58,7 +68,7 @@ public static class McpHost
         }
         else if (args.Length != 0)
         {
-            Console.Error.WriteLine("Usage: dotnet run --project scripts/mcp/JamulaMcp.csproj [-- --port <0..65535> | --verify-corpus <manifest-or-content-dir> | --probe-hosting-boundary [manifest-or-content-dir]]");
+            Console.Error.WriteLine("Usage: dotnet run --project scripts/mcp/JamulaMcp.csproj [-- --port <0..65535> | --verify-corpus <manifest-or-content-dir> | --probe-hosting-boundary [manifest-or-content-dir] | --verify-acceptance-gate <manifest-path>]");
             return 2;
         }
 

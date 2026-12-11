@@ -71,8 +71,20 @@ explicit outcomes, and grounded responses record content-free
 ## Run or verify offline
 
 ```powershell
-dotnet run --project scripts\mcp\JamulaMcp.csproj --configuration Release -- --port 5180
-dotnet run --project scripts\mcp\JamulaMcp.csproj --configuration Release -- --verify-corpus www\src\content\publication-manifest.json
-dotnet run --project scripts\mcp\JamulaMcp.csproj --configuration Release -- --probe-hosting-boundary
-dotnet run --project scripts\mcp\tests\JamulaMcp.Tests.csproj --configuration Release
+dotnet run --project scripts/mcp/JamulaMcp.csproj --configuration Release -- --port 5180
+dotnet run --project scripts/mcp/JamulaMcp.csproj --configuration Release -- --verify-corpus www/src/content/publication-manifest.json
+dotnet run --project scripts/mcp/JamulaMcp.csproj --configuration Release -- --probe-hosting-boundary
+dotnet run --project scripts/mcp/JamulaMcp.csproj --configuration Release -- --verify-acceptance-gate www/src/content/publication-manifest.json
+dotnet run --project scripts/mcp/tests/JamulaMcp.Tests.csproj --configuration Release
 ```
+
+`--verify-acceptance-gate <manifest-path>` validates `publication-manifest.json`
+(`ownerApproval.status == "approved"`, normalized LF SHA-256 digests for all
+approved entries, and the exact SHA-256 digest of the manifest file itself),
+runs the loopback security and `/mcp` + `/api/mcp` boundary self-checks (`127.0.0.1`
+binding, `Host`/`Origin`/`Sec-Fetch-Site` `403`, `Authorization` `401`,
+`X-Forwarded-*` `403`, `1 MiB` chunked/`Content-Length` `413`, `429` rate cap,
+`503` kill switch, and `0` telemetry canary leaks), and prints a deterministic JSON
+acceptance receipt (`localLoopbackAccepted: true`, `publicHostingAuthorized: false`,
+and `publicExposureBlockers`), exiting `0` when all local M03 acceptance invariants
+pass and `1` on any failure.
