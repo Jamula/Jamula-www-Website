@@ -1083,9 +1083,8 @@ static class DnsWireClient
         CancellationToken ct)
     {
         DnsQueryResult lastResult = new(DnsLookupStatus.Error, [], "No DNS resolvers available.");
-        foreach (IPAddress server in servers)
+        foreach (IPEndPoint endpoint in servers.Select(server => new IPEndPoint(server, 53)))
         {
-            var endpoint = new IPEndPoint(server, 53);
             ushort queryId = unchecked((ushort)Interlocked.Increment(ref NextQueryId));
             lastResult = await QueryWithTransportAsync(
                 domain,
