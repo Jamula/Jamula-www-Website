@@ -12,10 +12,12 @@ commitments.
 
 See the [current delivery roadmap](docs/roadmap/current-roadmap.md) and
 [current architecture and trust boundaries](docs/architecture/current-architecture.md)
-for the reconciled `M01`–`M05` milestone ledger (`16` closed issues including
-`100%` of `M02` and `M05`; `9` remaining open external/human gates: `#94`, `#95`,
-`#120`, `#180`, `#181`, `#186`, `#187`, `#193`, `#209`), exact `main` (`be27146`)
-and live [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
+for the reconciled `M01`–`M05` milestone ledger (`16` of the `25`-issue active
+baseline closed — `21` of `30` total `M01`–`M05` milestone issues including `5`
+earlier `M02` closures — with `M02` and `M05` `100%` closed and `9` remaining
+open external/human gates: `#94`, `#95`, `#120`, `#180`, `#181`, `#186`, `#187`,
+`#193`, `#209`), exact `main` (`be27146`) and live
+[v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
 evidence, and the boundary between live production endpoints, loopback tooling,
 and client-hosted deliverables.
 
@@ -45,7 +47,7 @@ flowchart TB
   VAL --> GHA
   COV --> WWW & VAL & GHA & MCP & MON & MBR & ACC
   GHA -->|"Authorized manual workflow_dispatch (material | fix | rollback)"| SWA1 & SWA2
-  MON -->|"15-min checks (>80h green) + --audit-readiness"| SWA1 & SWA2
+  MON -->|"Scheduled checks (>80h 0-failure window) + --audit-readiness"| SWA1 & SWA2
 ```
 
 ## Current repository state
@@ -74,15 +76,15 @@ flowchart TB
   hostname. Website operation must not add paid operating services; free-tier
   quotas and lack of an SLA remain real constraints rather than availability
   guarantees. See [`docs/architecture/two-free-static-apps.md`](docs/architecture/two-free-static-apps.md).
-- **Canonical milestones (`M01`–`M05`; `16` closed, `9` open):**
+- **Canonical milestones (`M01`–`M05`; `16` of `25`-issue active baseline closed — `21` of `30` total milestone issues — with `9` open):**
   - `M01 - Public website launch & buyer trust` (`#182`, `#183`, `#204`, `#205`,
     and `#206` closed; remaining open gates: [#94](https://github.com/Jamula/Jamula-www-Website/issues/94),
     [#95](https://github.com/Jamula/Jamula-www-Website/issues/95),
     [#180](https://github.com/Jamula/Jamula-www-Website/issues/180),
     [#181](https://github.com/Jamula/Jamula-www-Website/issues/181), and
     [#209](https://github.com/Jamula/Jamula-www-Website/issues/209)).
-  - `M02 - .NET 11, 95%/90% coverage & CI modernization` (`100%` closed,
-    including `#109`, `#208`, and `#191`).
+  - `M02 - .NET 11, 95%/90% coverage & CI modernization` (`100%` closed across
+    all `8` issues: `#110`, `#184`, `#185`, `#190`, `#192`, `#109`, `#208`, `#191`).
   - `M03 - Zero-inference-cost MCP & content-suppressed OTel` (`#108`, `#115`,
     `#116`, `#119`, and `#207` closed via [`docs/operations/m03-acceptance-matrix.md`](docs/operations/m03-acceptance-matrix.md);
     [#120](https://github.com/Jamula/Jamula-www-Website/issues/120) human/RAI
@@ -149,8 +151,10 @@ gh workflow run azure-static-web-apps.yml --ref main -f change_type=material
 # Non-material operational/script fix: reuses the latest immutable published release tag
 gh workflow run azure-static-web-apps.yml --ref main -f change_type=fix
 
-# Exact-artifact rollback: restores an SLSA-attested release asset (v0.1.1+) or unexpired Actions artifact
-gh workflow run azure-static-web-apps.yml --ref main -f change_type=rollback -f rollback_tag=v0.1.0 -f rollback_run_id=47732869212
+# Exact-artifact rollback: restores permanent release assets (v0.1.1+)
+# or an unexpired Actions artifact (-f rollback_run_id=<run-id> within the 5-day retention cap;
+# once an Actions-only artifact expires, use reviewed main revert + change_type=fix source recovery)
+gh workflow run azure-static-web-apps.yml --ref main -f change_type=rollback -f rollback_tag=<vX.Y.Z>
 ```
 
 Monitor the run through `swa-deployment` environment approval, `.net` and `.com`

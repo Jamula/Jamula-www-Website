@@ -510,10 +510,10 @@ sealed record CoreRouteSpec(
 static class ReadinessAuditor
 {
     private static readonly Regex SemverPattern =
-        new(@"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$", RegexOptions.CultureInvariant);
+        new(@"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z", RegexOptions.CultureInvariant);
 
     private static readonly Regex RevisionShaPattern =
-        new(@"^[0-9a-f]{40}$", RegexOptions.CultureInvariant);
+        new(@"\A[0-9a-f]{40}\z", RegexOptions.CultureInvariant);
 
     internal static readonly CoreRouteSpec[] CoreRoutes =
     [
@@ -702,7 +702,7 @@ static class ReadinessAuditor
                 return (null, null, null, $"returned HTTP {statusCode}; expected 200.");
 
             string mediaType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
-            if (!mediaType.Contains("json", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(mediaType, "application/json", StringComparison.OrdinalIgnoreCase))
             {
                 return (null, null, null,
                     $"unexpected content-type '{(mediaType.Length == 0 ? "(absent)" : mediaType)}'; expected application/json.");
@@ -916,8 +916,10 @@ static class ReadinessAuditor
     {
         string trimmed = record.Trim();
         int space = trimmed.IndexOf(' ');
-        string exchange = (space >= 0 ? trimmed[(space + 1)..] : trimmed).Trim().TrimEnd('.');
-        return exchange.Length > 0;
+        string exchange = space >= 0
+            ? trimmed[(space + 1)..]
+            : ushort.TryParse(trimmed, out _) ? string.Empty : trimmed;
+        return exchange.Trim().TrimEnd('.').Length > 0;
     }
 
     private static bool IsSpfRecord(string record) =>
@@ -928,10 +930,29 @@ static class ReadinessAuditor
         record.StartsWith("google-site-verification=", StringComparison.Ordinal)
         && record.Length > "google-site-verification=".Length;
 
-    private static bool IsDmarcRecord(string record) =>
-        record.Equals("v=DMARC1", StringComparison.OrdinalIgnoreCase)
-        || record.StartsWith("v=DMARC1;", StringComparison.OrdinalIgnoreCase)
-        || record.StartsWith("v=DMARC1 ", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsDmarcRecord(string record)
+    {
+        string[] tags = record.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tags.Length < 2 || !tags[0].Equals("v=DMARC1", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        foreach (string tag in tags.Skip(1))
+        {
+            int eq = tag.IndexOf('=');
+            if (eq <= 0)
+                return false;
+            string key = tag[..eq].Trim();
+            string val = tag[(eq + 1)..].Trim();
+            if (key.Equals("p", StringComparison.OrdinalIgnoreCase))
+            {
+                return val.Equals("none", StringComparison.OrdinalIgnoreCase)
+                    || val.Equals("quarantine", StringComparison.OrdinalIgnoreCase)
+                    || val.Equals("reject", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        return false;
+    }
 
     private static void WriteTextReport(
         TextWriter output,
@@ -1007,6 +1028,7 @@ static class ReadinessAuditor
 
 static class DnsWireClient
 {
+    private const string TruncatedDiagnostic = "DNS UDP response truncated.";
     private static readonly TimeSpan DefaultQueryTimeout = TimeSpan.FromSeconds(5);
     private static int NextQueryId = 0x4A40;
 
@@ -1020,12 +1042,14 @@ static class DnsWireClient
                 .Select(ni => (
                     Equals(ni.OperationalStatus, OperationalStatus.Up),
                     (IEnumerable<IPAddress>)ni.GetIPProperties().DnsAddresses)));
+        var endpoint = new IPEndPoint(server, 53);
         ushort queryId = unchecked((ushort)Interlocked.Increment(ref NextQueryId));
         return QueryWithTransportAsync(
             domain,
             recordType,
             queryId,
-            (packet, token) => SendUdpAsync(new IPEndPoint(server, 53), packet, token),
+            (packet, token) => SendUdpAsync(endpoint, packet, token),
+            (packet, token) => SendTcpAsync(endpoint, packet, token),
             DefaultQueryTimeout,
             ct);
     }
@@ -1046,7 +1070,7 @@ static class DnsWireClient
                 ip.AddressFamily == AddressFamily.InterNetworkV6
                 && !ip.Equals(IPAddress.IPv6Any)
                 && !ip.IsIPv6SiteLocal
-                && !ip.IsIPv6LinkLocal)
+                && (!ip.IsIPv6LinkLocal || ip.ScopeId != 0))
             ?? IPAddress.Parse("1.1.1.1");
     }
 
@@ -1055,6 +1079,7 @@ static class DnsWireClient
         DnsRecordType recordType,
         ushort queryId,
         Func<byte[], CancellationToken, Task<byte[]>> sendUdpAsync,
+        Func<byte[], CancellationToken, Task<byte[]>> sendTcpAsync,
         TimeSpan queryTimeout,
         CancellationToken ct)
     {
@@ -1064,7 +1089,14 @@ static class DnsWireClient
         try
         {
             byte[] udpPacket = await sendUdpAsync(query, queryCts.Token);
-            return ParseResponse(udpPacket, queryId, recordType);
+            DnsQueryResult parsed = ParseResponse(udpPacket, queryId, recordType);
+            if (parsed.Status == DnsLookupStatus.Error && parsed.Diagnostic == TruncatedDiagnostic)
+            {
+                byte[] tcpPacket = await sendTcpAsync(query, queryCts.Token);
+                return ParseResponse(tcpPacket, queryId, recordType);
+            }
+
+            return parsed;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -1125,7 +1157,7 @@ static class DnsWireClient
             return new DnsQueryResult(DnsLookupStatus.Error, [], "DNS packet is not a response.");
 
         if ((packet[2] & 0x02) != 0)
-            return new DnsQueryResult(DnsLookupStatus.Error, [], "DNS UDP response truncated.");
+            return new DnsQueryResult(DnsLookupStatus.Error, [], TruncatedDiagnostic);
 
         int rcode = packet[3] & 0x0F;
         if (rcode == 3)
@@ -1224,7 +1256,7 @@ static class DnsWireClient
             return false;
         }
 
-        value = $"{preference} {exchange}";
+        value = exchange.Length == 0 ? $"{preference} ." : $"{preference} {exchange}";
         return true;
     }
 
@@ -1295,7 +1327,34 @@ static class DnsWireClient
         CancellationToken ct)
     {
         using var udp = new UdpClient(endpoint.AddressFamily);
-        await udp.SendAsync(query, endpoint, ct);
+        udp.Connect(endpoint);
+        await udp.SendAsync(query, ct);
         return (await udp.ReceiveAsync(ct)).Buffer;
+    }
+
+    private static async Task<byte[]> SendTcpAsync(
+        IPEndPoint endpoint,
+        byte[] query,
+        CancellationToken ct)
+    {
+        using var tcp = new TcpClient(endpoint.AddressFamily);
+        await tcp.ConnectAsync(endpoint.Address, endpoint.Port, ct);
+        await using NetworkStream stream = tcp.GetStream();
+        return await ExchangeTcpFrameAsync(stream, stream, query, ct);
+    }
+
+    internal static async Task<byte[]> ExchangeTcpFrameAsync(
+        Stream writeStream,
+        Stream readStream,
+        byte[] query,
+        CancellationToken ct)
+    {
+        byte[] lenBuf = [(byte)(query.Length >> 8), (byte)query.Length];
+        await writeStream.WriteAsync(lenBuf, ct);
+        await writeStream.WriteAsync(query, ct);
+        await readStream.ReadExactlyAsync(lenBuf, ct);
+        byte[] response = new byte[(lenBuf[0] << 8) | lenBuf[1]];
+        await readStream.ReadExactlyAsync(response, ct);
+        return response;
     }
 }

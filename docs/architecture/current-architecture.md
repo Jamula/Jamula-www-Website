@@ -36,13 +36,13 @@ flowchart LR
 
   WWW --> GHA
   GHA -->|"Authorized workflow_dispatch (material | fix | rollback)"| SWA1 & SWA2
-  MON -->|"15-min probes (>80h green; #204 closed) + --audit-readiness"| SWA1 & SWA2
+  MON -->|"Scheduled probes (>80h 0-failure window; #204 closed) + --audit-readiness"| SWA1 & SWA2
   WWW -.->|"Opt-in consent + GPC check + #95 disposition"| GA4
   MCP -->|"127.0.0.1 HTTP /mcp"| MCPLIVE
   ACC -.->|"Client-side deployment per DEPLOYMENT_PLAYBOOK.md"| CLIENT
 ```
 
-- **Implemented vs. live status:** No server-side CMS, public contact-form backend, or Jamula-hosted customer portal exists. Both Free Azure Static Web Apps in `rg-jamula-web-prod` (`7faa7eb7-9d9c-4629-bda5-06116254506b`, West US 2) actively serve [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0) (`e753976bed605d3a59a1d971a57ff6f678e43a37`, run [#47732869212](https://github.com/Jamula/Jamula-www-Website/actions/runs/47732869212)) with HTTP `200` across all four custom HTTPS hostnames and `>80` consecutive hours of green scheduled monitor runs (`#182`, `#183`, `#204`, `#205`, `#206` closed; Exchange Online inquiry-mailbox provisioning and `_dmarc` TXT tracked under open [#209](https://github.com/Jamula/Jamula-www-Website/issues/209) / [#181](https://github.com/Jamula/Jamula-www-Website/issues/181) / [#180](https://github.com/Jamula/Jamula-www-Website/issues/180) Checkpoint B). `JamulaMbr` and `JamulaMcp` bind strictly to `127.0.0.1`.
+- **Implemented vs. live status:** No server-side CMS, public contact-form backend, or Jamula-hosted customer portal exists. Both Free Azure Static Web Apps in `rg-jamula-web-prod` (`7faa7eb7-9d9c-4629-bda5-06116254506b`, West US 2) actively serve [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0) (`e753976bed605d3a59a1d971a57ff6f678e43a37`, run [#47732869212](https://github.com/Jamula/Jamula-www-Website/actions/runs/47732869212)) with HTTP `200` across all four custom HTTPS hostnames and `>80` elapsed hours of passing `uptime-apex-monitor.yml` runs (`10` consecutive passes, `0` failures; `#182`, `#183`, `#204`, `#205`, `#206` closed; scheduled cron throttling caveats, Exchange Online inquiry-mailbox provisioning, and `_dmarc` TXT tracked under open [#209](https://github.com/Jamula/Jamula-www-Website/issues/209) / [#181](https://github.com/Jamula/Jamula-www-Website/issues/181) / [#180](https://github.com/Jamula/Jamula-www-Website/issues/180) Checkpoint B). `JamulaMbr` and `JamulaMcp` bind strictly to `127.0.0.1`.
 
 ## 2. Publication-manifest and zero-inference-cost MCP boundary (`#207`, `#115`, `#116`)
 

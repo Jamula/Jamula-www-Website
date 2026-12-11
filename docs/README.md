@@ -6,7 +6,7 @@ dated planning records, not evidence that a control, vendor, phase, professional
 review, or public claim is current or approved. Check each artifact's status and
 source date before relying on it.
 
-The [current delivery roadmap](roadmap/current-roadmap.md) is the single authoritative active issue map, dependency sequence, and release-gate ledger across `M01`–`M05` (`16` closed issues including `100%` of `M02` and `M05`; `9` open external/human-gated issues: `#94`, `#95`, `#120`, `#180`, `#181`, `#186`, `#187`, `#193`, `#209`). The [current architecture and trust boundaries](architecture/current-architecture.md) distinguishes live `v0.1.0` production and implemented repository components on `main` (`be27146`) from undeployed, client-hosted, or human-gated external boundaries.
+The [current delivery roadmap](roadmap/current-roadmap.md) is the single authoritative active issue map, dependency sequence, and release-gate ledger across `M01`–`M05` (`16` of the `25`-issue active baseline closed — `21` of `30` total `M01`–`M05` milestone issues including `5` earlier `M02` closures — with `M02` and `M05` `100%` closed and `9` open external/human-gated issues: `#94`, `#95`, `#120`, `#180`, `#181`, `#186`, `#187`, `#193`, `#209`). The [current architecture and trust boundaries](architecture/current-architecture.md) distinguishes live `v0.1.0` production and implemented repository components on `main` (`be27146`) from undeployed, client-hosted, or human-gated external boundaries.
 
 ## Architecture & milestone topology
 
@@ -58,8 +58,10 @@ flowchart LR
 - Inaugural production release [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
   (`e753976bed605d3a59a1d971a57ff6f678e43a37`, workflow run [#47732869212](https://github.com/Jamula/Jamula-www-Website/actions/runs/47732869212))
   is live across all four HTTPS origins (`jamula.net`, `www.jamula.net`,
-  `jamula.com`, and `www.jamula.com`) with `>80` consecutive hours of green
-  scheduled `uptime-apex-monitor.yml` checks (`#182`, `#183`, and `#204` closed).
+  `jamula.com`, and `www.jamula.com`) with `>80` elapsed hours of passing
+  `uptime-apex-monitor.yml` runs (`10` consecutive passes, `0` failures;
+  `#182`, `#183`, and `#204` closed; scheduled cron throttling caveats recorded
+  in [`production-readiness.md`](operations/production-readiness.md)).
   The production deployment workflow
   ([`.github/workflows/azure-static-web-apps.yml`](../.github/workflows/azure-static-web-apps.yml))
   builds from protected `main` and deploys only via authorized manual
@@ -80,9 +82,9 @@ flowchart LR
   and `#181`), alongside [`/tech/`](../www/src/pages/tech/index.astro) technical
   notes, a scoped analytics privacy notice at [`/privacy/`](../www/src/pages/privacy.astro),
   and consent-gated GA4 controls (`#95` open).
-- Work across the five canonical `M01`–`M05` milestones (`16` closed, `9` open):
+- Work across the five canonical `M01`–`M05` milestones (`16` closed from the `25`-issue active ledger — `21` of `30` total milestone issues including `5` earlier `M02` closures — and `9` open):
   - `M01 - Public website launch & buyer trust` (`5` closed: `#182`, `#183`, `#204`, `#205`, `#206`; `5` open: `#94`, `#95`, `#180`, `#181`, `#209`)
-  - `M02 - .NET 11, 95%/90% coverage & CI modernization` (`100%` closed: `#110`, `#184`, `#185`, `#190`, `#192`, `#109`, `#208`, `#191`)
+  - `M02 - .NET 11, 95%/90% coverage & CI modernization` (`100%` closed across all `8` issues: `#110`, `#184`, `#185`, `#190`, `#192`, `#109`, `#208`, `#191`)
   - `M03 - Zero-inference-cost MCP & content-suppressed OTel` (`5` closed: `#108`, `#115`, `#116`, `#119`, `#207`; `1` open: `#120`)
   - `M04 - Turnkey business operations (CRM, scheduling & billing)` (`3` open: `#186`, `#187`, `#193`)
   - `M05 - Client-deployable .NET 11 Aspire RAG accelerator` (`100%` closed: `#189`, `#188`, `#194`)
@@ -103,9 +105,10 @@ flowchart LR
 <a id="integration-and-governance"></a>
 
 - [Current delivery roadmap](roadmap/current-roadmap.md) —
-  authoritative `M01`–`M05` ledger (`16` closed issues; `9` remaining open
-  external/human gates), `main` (`be27146`) & live `v0.1.0` evidence, and `#208`
-  reference-audit disposition
+  authoritative `M01`–`M05` ledger (`16` of `25` active-baseline issues closed /
+  `21` of `30` total milestone issues closed; `9` remaining open external/human
+  gates), `main` (`be27146`) & live `v0.1.0` evidence, and `#208` reference-audit
+  disposition
 - [Current architecture and trust boundaries](architecture/current-architecture.md) —
   live `v0.1.0` hosting, publication-manifest, dual-SWA release/exact-rollback,
   and client-owned M05 `.NET 11` Aspire trust-boundary diagrams

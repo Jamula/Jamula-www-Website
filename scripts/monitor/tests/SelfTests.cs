@@ -1004,9 +1004,9 @@ static class SelfTests
             dnsFactory: (domain, recordType) =>
             {
                 if (domain == "_dmarc.jamula.net")
-                    return new DnsQueryResult(DnsLookupStatus.NoError, ["v=DMARC1"]);
+                    return new DnsQueryResult(DnsLookupStatus.NoError, ["v=DMARC1; p=none; adkim=r; aspf=r"]);
                 if (domain == "_dmarc.jamula.com")
-                    return new DnsQueryResult(DnsLookupStatus.NoError, ["v=DMARC1 p=quarantine"]);
+                    return new DnsQueryResult(DnsLookupStatus.NoError, ["v=DMARC1; pct=100; p=reject;"]);
                 if (domain == "jamula.com" && recordType == DnsRecordType.Txt)
                 {
                     return new DnsQueryResult(
@@ -1040,7 +1040,9 @@ static class SelfTests
                 if (domain == "_dmarc.jamula.net")
                     return new DnsQueryResult(DnsLookupStatus.NxDomain, []);
                 if (domain == "_dmarc.jamula.com")
-                    return new DnsQueryResult(DnsLookupStatus.NoError, ["some-other-txt=1"]);
+                    return new DnsQueryResult(
+                        DnsLookupStatus.NoError,
+                        ["v=DMARC1", "v=DMARC1 p=quarantine", "v=DMARC1; badtag", "v=DMARC1; sp=reject", "v=DMARC1; p=invalid"]);
                 return DefaultAuditDnsResponse(domain, recordType);
             });
         using (JsonDocument warnDoc = JsonDocument.Parse(missingDmarcJson.Output))
@@ -1109,7 +1111,7 @@ static class SelfTests
                 if (uri.Host == "jamula.net" && uri.AbsolutePath == "/release.json")
                     return TypedResponse(HttpStatusCode.OK, ValidReleaseJson, mediaType: null);
                 if (uri.Host == "www.jamula.net" && uri.AbsolutePath == "/release.json")
-                    return TypedResponse(HttpStatusCode.OK, ValidReleaseJson, "text/html");
+                    return TypedResponse(HttpStatusCode.OK, ValidReleaseJson, "application/notjson");
                 if (uri.Host == "jamula.com" && uri.AbsolutePath == "/release.json")
                     throw new TaskCanceledException("release timeout");
                 if (uri.Host == "www.jamula.com" && uri.AbsolutePath == "/release.json")
@@ -1119,7 +1121,7 @@ static class SelfTests
         assert("Audit_ReleaseContentTypeTimeoutAndHttpExceptionHandled",
             releaseContentTypeMissing.ExitCode == 11
             && releaseContentTypeMissing.Output.Contains("unexpected content-type '(absent)'", StringComparison.Ordinal)
-            && releaseContentTypeMissing.Output.Contains("unexpected content-type 'text/html'", StringComparison.Ordinal)
+            && releaseContentTypeMissing.Output.Contains("unexpected content-type 'application/notjson'", StringComparison.Ordinal)
             && releaseContentTypeMissing.Output.Contains("request timed out", StringComparison.Ordinal)
             && releaseContentTypeMissing.Output.Contains("request failed", StringComparison.Ordinal));
 
@@ -1129,8 +1131,11 @@ static class SelfTests
             && ReadinessAuditor.TryParseReleasePayload("{}").Error!.Contains("version", StringComparison.Ordinal)
             && ReadinessAuditor.TryParseReleasePayload("{\"version\":1}").Error!.Contains("version", StringComparison.Ordinal)
             && ReadinessAuditor.TryParseReleasePayload("{\"version\":\"01.1.0\",\"revision\":\"" + ValidReleaseRevision + "\"}").Error!.Contains("version", StringComparison.Ordinal)
+            && ReadinessAuditor.TryParseReleasePayload("{\"version\":\"0.\\u0661.0\",\"revision\":\"" + ValidReleaseRevision + "\"}").Error!.Contains("version", StringComparison.Ordinal)
+            && ReadinessAuditor.TryParseReleasePayload("{\"version\":\"0.1.0\\n\",\"revision\":\"" + ValidReleaseRevision + "\"}").Error!.Contains("version", StringComparison.Ordinal)
             && ReadinessAuditor.TryParseReleasePayload("{\"version\":\"0.1.0\"}").Error!.Contains("revision", StringComparison.Ordinal)
             && ReadinessAuditor.TryParseReleasePayload("{\"version\":\"0.1.0\",\"revision\":123}").Error!.Contains("revision", StringComparison.Ordinal)
+            && ReadinessAuditor.TryParseReleasePayload("{\"version\":\"0.1.0\",\"revision\":\"" + ValidReleaseRevision + "\\n\"}").Error!.Contains("revision", StringComparison.Ordinal)
             && ReadinessAuditor.TryParseReleasePayload("{\"version\":\"0.1.0\",\"revision\":\"ABCDEF\"}").Error!.Contains("revision", StringComparison.Ordinal));
 
         var coreRouteFailures = await RunAuditScenarioAsync(
@@ -1271,8 +1276,11 @@ static class SelfTests
                 IPAddress.IPv6Loopback
             ])
         ]);
-        assert("DnsWire_PreservesConfiguredIpv6LoopbackWhenIpv4Unavailable",
-            ipv6LoopbackSelected.Equals(IPAddress.IPv6Loopback));
+        IPAddress scopedLinkLocalSelected = DnsWireClient.SelectDnsServer(
+            [(true, [IPAddress.Parse("fe80::1"), IPAddress.Parse("fe80::1%2")])]);
+        assert("DnsWire_PreservesConfiguredIpv6LoopbackAndScopedLinkLocal",
+            ipv6LoopbackSelected.Equals(IPAddress.IPv6Loopback)
+            && scopedLinkLocalSelected.ScopeId == 2);
 
         IPAddress fallbackSelected = DnsWireClient.SelectDnsServer(
             [(true, [IPAddress.Any, IPAddress.Broadcast, IPAddress.IPv6Any, IPAddress.Parse("fe80::1")])]);
@@ -1299,6 +1307,26 @@ static class SelfTests
             parsedMx.Status == DnsLookupStatus.NoError
             && parsedMx.Records.Count == 1
             && parsedMx.Records[0] == "10 mail.jamula.net");
+
+        byte[] nullMxPacket =
+        [
+            .. BuildHeaderOnlyResponse(txId, 0x81, 0x80, qdCount: 0, anCount: 1),
+            0, 0, 15, 0, 1, 0, 0, 0, 60, 0, 3, 0, 0, 0
+        ];
+        DnsQueryResult parsedNullMx = DnsWireClient.ParseResponse(nullMxPacket, txId, DnsRecordType.Mx);
+        var nullMxAudit = await RunAuditScenarioAsync(
+            jsonOutput: false,
+            dnsFactory: (domain, recordType) => domain == "jamula.net" && recordType == DnsRecordType.Mx
+                ? parsedNullMx
+                : domain == "jamula.com" && recordType == DnsRecordType.Mx
+                    ? new DnsQueryResult(DnsLookupStatus.NoError, ["0 "])
+                    : DefaultAuditDnsResponse(domain, recordType));
+        assert("DnsWire_NullMxWirePacketPreservesRootAndAuditorRejectsIt",
+            parsedNullMx.Status == DnsLookupStatus.NoError
+            && parsedNullMx.Records.SequenceEqual(["0 ."])
+            && nullMxAudit.ExitCode == 13
+            && nullMxAudit.Output.Contains("dns-mx (jamula.net): no active MX record found", StringComparison.Ordinal)
+            && nullMxAudit.Output.Contains("dns-mx (jamula.com): no active MX record found", StringComparison.Ordinal));
 
         byte[] nxPacket = BuildHeaderOnlyResponse(txId, flagsHi: 0x81, flagsLo: 0x83, qdCount: 0, anCount: 0);
         assert("DnsWire_ParseResponseMapsNxDomain",
@@ -1382,6 +1410,22 @@ static class SelfTests
             DnsRecordType.Txt,
             txId,
             (_, _) => Task.FromResult(txtResponse),
+            (_, _) => Task.FromException<byte[]>(new InvalidOperationException("TCP should not run")),
+            TimeSpan.FromSeconds(2),
+            CancellationToken.None);
+        DnsQueryResult transportTruncatedTcpRetry = await DnsWireClient.QueryWithTransportAsync(
+            "jamula.net",
+            DnsRecordType.Txt,
+            txId,
+            (_, _) => Task.FromResult(BuildHeaderOnlyResponse(txId, 0x83, 0x80, 0, 0)),
+            async (query, token) =>
+            {
+                using var outbound = new MemoryStream();
+                byte[] framedReply = [(byte)(txtResponse.Length >> 8), (byte)txtResponse.Length, .. txtResponse];
+                using var inbound = new MemoryStream(framedReply);
+                byte[] decoded = await DnsWireClient.ExchangeTcpFrameAsync(outbound, inbound, query, token);
+                return outbound.Length == query.Length + 2 ? decoded : [];
+            },
             TimeSpan.FromSeconds(2),
             CancellationToken.None);
         DnsQueryResult transportSocketErr = await DnsWireClient.QueryWithTransportAsync(
@@ -1389,6 +1433,7 @@ static class SelfTests
             DnsRecordType.Txt,
             txId,
             (_, _) => Task.FromException<byte[]>(new SocketException((int)SocketError.TimedOut)),
+            (_, _) => Task.FromResult(Array.Empty<byte>()),
             TimeSpan.FromSeconds(2),
             CancellationToken.None);
         DnsQueryResult transportIoErr = await DnsWireClient.QueryWithTransportAsync(
@@ -1396,6 +1441,7 @@ static class SelfTests
             DnsRecordType.Txt,
             txId,
             (_, _) => Task.FromException<byte[]>(new IOException("broken pipe")),
+            (_, _) => Task.FromResult(Array.Empty<byte>()),
             TimeSpan.FromSeconds(2),
             CancellationToken.None);
         DnsQueryResult transportTimeoutErr = await DnsWireClient.QueryWithTransportAsync(
@@ -1407,6 +1453,7 @@ static class SelfTests
                 await Task.Delay(Timeout.InfiniteTimeSpan, token);
                 return [];
             },
+            (_, _) => Task.FromResult(Array.Empty<byte>()),
             TimeSpan.FromMilliseconds(20),
             CancellationToken.None);
 
@@ -1420,6 +1467,7 @@ static class SelfTests
                 DnsRecordType.Txt,
                 txId,
                 (_, ct) => Task.FromCanceled<byte[]>(ct),
+                (_, _) => Task.FromResult(Array.Empty<byte>()),
                 TimeSpan.FromSeconds(2),
                 dnsCancelCts.Token);
         }
@@ -1428,8 +1476,10 @@ static class SelfTests
             dnsCanceled = true;
         }
 
-        assert("DnsWire_QueryWithTransportHandlesSuccessPerQueryTimeoutErrorsAndGlobalCancellation",
+        assert("DnsWire_QueryWithTransportHandlesSuccessTcpRetryPerQueryTimeoutErrorsAndGlobalCancellation",
             transportOk.Status == DnsLookupStatus.NoError
+            && transportTruncatedTcpRetry.Status == DnsLookupStatus.NoError
+            && transportTruncatedTcpRetry.Records.SequenceEqual(["v=spf1 include:spf.protection.outlook.com -all"])
             && transportSocketErr.Status == DnsLookupStatus.Error
             && transportIoErr.Status == DnsLookupStatus.Error
             && transportTimeoutErr.Status == DnsLookupStatus.Error
