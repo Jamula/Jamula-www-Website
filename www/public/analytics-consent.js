@@ -20,6 +20,7 @@ export function initializeAnalytics(win = window, doc = document) {
   const preferences = doc.querySelector("#analytics-preferences");
   const withdraw = doc.querySelector("#analytics-withdraw");
   const releaseVersion = panel.getAttribute("data-release-version");
+  const analyticsDisabled = panel.getAttribute("data-analytics-disabled") === "true";
   const id =
     win.location.protocol === "https:" && !win.location.port
       ? HOSTS.get(win.location.hostname)
@@ -85,6 +86,33 @@ export function initializeAnalytics(win = window, doc = document) {
     script?.remove();
     clearCookies();
     return wasActive;
+  }
+
+  if (analyticsDisabled) {
+    showPanel(false);
+    preferences.hidden = true;
+    withdraw.hidden = true;
+    accept.disabled = true;
+    stop();
+    let cleanupFailed = false;
+    try {
+      const raw = win.localStorage.getItem(STORAGE_KEY);
+      if (raw !== null && readChoice()?.granted !== false) {
+        win.localStorage.removeItem(STORAGE_KEY);
+        if (win.localStorage.getItem(STORAGE_KEY) !== null) {
+          throw new Error("Prior consent was not removed.");
+        }
+      }
+    } catch (error) {
+      cleanupFailed = true;
+      win.console.warn("Analytics consent storage could not be cleared.", error);
+    }
+    report(
+      cleanupFailed
+        ? "Analytics is off. Prior analytics permission could not be cleared; clear site data before returning."
+        : "Optional analytics is off."
+    );
+    return;
   }
 
   function permitted() {

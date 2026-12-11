@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { parse } from "parse5";
 import { initializeAnalytics } from "../public/analytics-consent.js";
@@ -48,6 +52,7 @@ function harness({
   gpc = false,
   storage: sharedStorage,
   releaseVersion = "0.1.0",
+  analyticsDisabled,
 } = {}) {
   const elements = new Map(
     ["consent", "status", "accept", "reject", "preferences", "withdraw"].map((name) => [
@@ -61,6 +66,14 @@ function harness({
   const timers = new Map();
   if (releaseVersion) {
     elements.get("#analytics-consent").setAttribute("data-release-version", releaseVersion);
+  }
+  if (analyticsDisabled !== undefined) {
+    elements
+      .get("#analytics-consent")
+      .setAttribute(
+        "data-analytics-disabled",
+        analyticsDisabled === true ? "true" : String(analyticsDisabled)
+      );
   }
   const storage = sharedStorage ?? new Map(stored === undefined ? [] : [[KEY, stored]]);
   const win = new EventTarget();
@@ -518,7 +531,170 @@ test("tag load failure disables analytics and reports the failure", () => {
   assert.equal(h.scripts.length, 1);
 });
 
+test("opt-in kill switch hides controls, clears prior grant and owned cookies, and blocks GA4", async (t) => {
+  for (const [label, url, id] of [
+    ["net apex", "https://jamula.net/", "G-7JW27J2XSW"],
+    ["net www", "https://www.jamula.net/", "G-7JW27J2XSW"],
+    ["com apex", "https://jamula.com/", "G-90MTZQ2EXX"],
+    ["com www", "https://www.jamula.com/", "G-90MTZQ2EXX"],
+    ["local unmapped", "http://localhost:4321/", undefined],
+  ]) {
+    await t.test(label, () => {
+      const host = new URL(url).hostname;
+      const h = harness({
+        url,
+        stored: JSON.stringify(receipt({ host })),
+        analyticsDisabled: true,
+      });
+      h.storage.set("unrelated-preference", "preserved");
+      h.elements.get("#analytics-consent").hidden = false;
+      h.elements.get("#analytics-preferences").hidden = false;
+      h.elements.get("#analytics-preferences").setAttribute("aria-expanded", "true");
+      h.elements.get("#analytics-withdraw").hidden = false;
+      h.win.dataLayer = [["existing"]];
+      h.win.gtag = () => {
+        throw new Error("prior gtag must be neutralized");
+      };
+
+      h.init();
+      h.click("preferences");
+      h.click("accept");
+      h.click("reject");
+      h.click("withdraw");
+      h.contactClick();
+      h.storageEvent();
+      h.doc.dispatchEvent(new Event("visibilitychange"));
+      h.win.gtag();
+
+      assert.equal(h.elements.get("#analytics-consent").hidden, true);
+      assert.equal(h.elements.get("#analytics-preferences").hidden, true);
+      assert.equal(h.elements.get("#analytics-preferences").getAttribute("aria-expanded"), "false");
+      assert.equal(h.elements.get("#analytics-withdraw").hidden, true);
+      assert.equal(h.elements.get("#analytics-accept").disabled, true);
+      assert.equal(h.storage.has(KEY), false);
+      assert.equal(h.storage.get("unrelated-preference"), "preserved");
+      assert.deepEqual(h.scripts, []);
+      assert.deepEqual(h.commands(), []);
+      assert.equal(h.win.reloads, 0);
+      assert.equal(h.status(), "Optional analytics is off.");
+
+      if (id) {
+        assert.equal(h.win[`ga-disable-${id}`], true);
+        assert.deepEqual(h.cookies, [
+          "jamula_ga=; Max-Age=0; Path=/; Secure; SameSite=Lax",
+          `jamula_ga_${id.slice(2)}=; Max-Age=0; Path=/; Secure; SameSite=Lax`,
+        ]);
+      } else {
+        assert.deepEqual(h.cookies, []);
+      }
+
+      const reenabled = harness({ url, storage: h.storage });
+      reenabled.init();
+      assert.deepEqual(reenabled.scripts, []);
+      assert.equal(reenabled.elements.get("#analytics-consent").hidden, false);
+    });
+  }
+});
+
+test("kill switch preserves valid denied receipts across disable and re-enable transitions", () => {
+  const deniedReceipt = JSON.stringify(receipt({ granted: false, time: NOW - 10 * DAY }));
+  const h = harness({
+    stored: deniedReceipt,
+    analyticsDisabled: true,
+  });
+  h.init();
+  assert.equal(h.storage.get(KEY), deniedReceipt);
+  assert.equal(h.elements.get("#analytics-consent").hidden, true);
+  assert.equal(h.status(), "Optional analytics is off.");
+
+  const reenabled = harness({ storage: h.storage });
+  reenabled.init();
+  assert.deepEqual(reenabled.scripts, []);
+  assert.equal(reenabled.elements.get("#analytics-consent").hidden, true);
+  assert.equal(reenabled.status(), "Optional analytics is off.");
+});
+
+test("kill switch verifies grant removal and warns when storage read or removal fails", async (t) => {
+  for (const [label, configure] of [
+    [
+      "getItem throws",
+      (h) => {
+        h.win.localStorage.getItem = () => {
+          throw new Error("read blocked");
+        };
+      },
+    ],
+    [
+      "removeItem throws",
+      (h) => {
+        h.win.localStorage.removeItem = () => {
+          throw new Error("remove blocked");
+        };
+      },
+    ],
+    [
+      "removeItem silent no-op",
+      (h) => {
+        h.win.localStorage.removeItem = () => {};
+      },
+    ],
+  ]) {
+    await t.test(label, () => {
+      const h = harness({
+        stored: JSON.stringify(receipt()),
+        analyticsDisabled: true,
+      });
+      configure(h);
+      h.init();
+      h.click("accept");
+      h.contactClick();
+      assert.equal(h.elements.get("#analytics-consent").hidden, true);
+      assert.equal(h.elements.get("#analytics-preferences").hidden, true);
+      assert.equal(h.elements.get("#analytics-withdraw").hidden, true);
+      assert.equal(h.win["ga-disable-G-7JW27J2XSW"], true);
+      assert.deepEqual(h.scripts, []);
+      assert.deepEqual(h.cookies, [
+        "jamula_ga=; Max-Age=0; Path=/; Secure; SameSite=Lax",
+        "jamula_ga_7JW27J2XSW=; Max-Age=0; Path=/; Secure; SameSite=Lax",
+      ]);
+      assert.ok(h.warnings.length >= 1);
+      assert.match(h.status(), /Prior analytics permission could not be cleared/);
+      assert.match(h.status(), /clear site data before returning/);
+    });
+  }
+});
+
+test("kill switch with no stored receipt leaves storage untouched and reports off", () => {
+  const h = harness({ analyticsDisabled: true });
+  h.init();
+  assert.equal(h.storage.size, 0);
+  assert.equal(h.warnings.length, 0);
+  assert.equal(h.status(), "Optional analytics is off.");
+});
+
+test("non-true data-analytics-disabled attribute preserves normal consent-gate behavior", () => {
+  const h = harness({ analyticsDisabled: "false" });
+  h.init();
+  assert.equal(h.elements.get("#analytics-consent").hidden, false);
+  assert.equal(h.elements.get("#analytics-preferences").hidden, false);
+  assert.equal(h.elements.get("#analytics-withdraw").hidden, false);
+  h.click("accept");
+  assert.equal(h.scripts.length, 1);
+});
+
 test("built pages expose accessible consent controls without unconditional Google resources", async () => {
+  const componentSource = await readFile(
+    new URL("../src/components/AnalyticsConsent.astro", import.meta.url),
+    "utf8"
+  );
+  assert.match(
+    componentSource,
+    /import\.meta\.env\.PUBLIC_ANALYTICS_DISABLED\s*===\s*"1"\s*\?\s*"true"\s*:\s*undefined/
+  );
+  assert.match(componentSource, /data-analytics-disabled=\{analyticsDisabled\}/);
+
+  const expectedDisabled = process.env.PUBLIC_ANALYTICS_DISABLED === "1" ? "true" : undefined;
+
   for (const page of ["index.html", "privacy/index.html", "404.html"]) {
     const html = await readFile(new URL(`../dist/${page}`, import.meta.url), "utf8");
     const nodes = [];
@@ -536,6 +712,7 @@ test("built pages expose accessible consent controls without unconditional Googl
       assert.equal(attrs(button).tabindex, undefined);
     }
     assert.equal(attrs(byId("analytics-consent"))["aria-labelledby"], "analytics-heading");
+    assert.equal(attrs(byId("analytics-consent"))["data-analytics-disabled"], expectedDisabled);
     assert.equal(attrs(byId("analytics-preferences"))["aria-controls"], "analytics-consent");
     assert.equal(attrs(byId("analytics-status")).role, "status");
     assert.ok(nodes.some((node) => node.tagName === "noscript"));
@@ -546,6 +723,40 @@ test("built pages expose accessible consent controls without unconditional Googl
     assert.ok(
       nodes.some((node) => node.tagName === "script" && attrs(node).src === "/analytics-consent.js")
     );
+  }
+});
+
+test("PUBLIC_ANALYTICS_DISABLED=1 Astro build emits data-analytics-disabled=true across generated pages", async () => {
+  const wwwRoot = fileURLToPath(new URL("../", import.meta.url));
+  const astroCli = fileURLToPath(new URL("../node_modules/astro/bin/astro.mjs", import.meta.url));
+  const disabledOutDir = await mkdtemp(path.join(tmpdir(), "jamula-analytics-disabled-dist-"));
+  try {
+    const build = spawnSync(process.execPath, [astroCli, "build", "--outDir", disabledOutDir], {
+      cwd: wwwRoot,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        NODE_V8_COVERAGE: "",
+        PUBLIC_ANALYTICS_DISABLED: "1",
+      },
+    });
+    assert.equal(build.status, 0, build.stderr || build.stdout);
+
+    for (const page of ["index.html", "privacy/index.html", "404.html"]) {
+      const html = await readFile(path.join(disabledOutDir, page), "utf8");
+      const nodes = [];
+      function walk(node) {
+        nodes.push(node);
+        for (const child of node.childNodes ?? []) walk(child);
+      }
+      walk(parse(html));
+      const attrs = (node) => Object.fromEntries((node.attrs ?? []).map((a) => [a.name, a.value]));
+      const consent = nodes.find((node) => attrs(node).id === "analytics-consent");
+      assert.ok(consent, `expected #analytics-consent on ${page}`);
+      assert.equal(attrs(consent)["data-analytics-disabled"], "true");
+    }
+  } finally {
+    await rm(disabledOutDir, { recursive: true, force: true });
   }
 });
 
