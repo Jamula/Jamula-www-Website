@@ -74,7 +74,8 @@ public sealed record AcceptanceGateReceipt(
     bool LocalLoopbackAccepted,
     bool PublicHostingAuthorized,
     IReadOnlyList<string> PublicExposureBlockers,
-    string? FailureReason = null);
+    string? FailureCode = null,
+    [property: JsonIgnore] string? DiagnosticDetail = null);
 
 /// <summary>
 /// Local loopback hosting-boundary mechanism probe and deterministic workload unit benchmark (#108).
@@ -102,6 +103,10 @@ public static class HostingBoundaryProbe
         "a72cb59da9c313e5850b70bbfcf3823e2cec55d05e8e5ee9d06262d7bfbf5485";
 
     private const int RequiredMaxMcpBodyBytes = 1024 * 1024;
+
+    private static readonly UTF8Encoding StrictUtf8NoBom = new(
+        encoderShouldEmitUTF8Identifier: false,
+        throwOnInvalidBytes: true);
 
     private static readonly JsonSerializerOptions ReportJsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -146,6 +151,24 @@ public static class HostingBoundaryProbe
         return (informationalVersion, assemblySha256);
     }
 
+    private static AcceptanceGateReceipt CreateFailedReceipt(
+        string serverVersion,
+        string serverAssemblySha256,
+        string failureCode,
+        string diagnosticDetail) =>
+        new(
+            ServerVersion: serverVersion,
+            ServerAssemblySha256: serverAssemblySha256,
+            ManifestVersion: "unverified",
+            ManifestSha256: string.Empty,
+            ApprovedEntryDigests: new SortedDictionary<string, string>(StringComparer.Ordinal),
+            AllChecksPassed: false,
+            LocalLoopbackAccepted: false,
+            PublicHostingAuthorized: false,
+            PublicExposureBlockers: DefaultPublicExposureBlockers,
+            FailureCode: failureCode,
+            DiagnosticDetail: diagnosticDetail);
+
     public static async Task<AcceptanceGateReceipt> VerifyAcceptanceGateAsync(
         string manifestPath,
         Func<string, CancellationToken, Task>? selfCheckOverride = null,
@@ -170,14 +193,19 @@ public static class HostingBoundaryProbe
                 var sourceTechDir = Path.Join(Path.GetDirectoryName(fullManifestPath)!, "tech");
                 foreach (var mdFile in Directory.EnumerateFiles(sourceTechDir, "*.md"))
                 {
-                    File.Copy(mdFile, Path.Join(snapshotTechDir, Path.GetFileName(mdFile)));
+                    var destNotePath = Path.Join(snapshotTechDir, Path.GetFileName(mdFile));
+                    File.Copy(mdFile, destNotePath);
+                    _ = StrictUtf8NoBom.GetString(await File.ReadAllBytesAsync(destNotePath, cancellationToken));
                 }
 
-                var manifestRaw = await File.ReadAllTextAsync(snapshotManifestPath, Encoding.UTF8, cancellationToken);
+                var manifestBytes = await File.ReadAllBytesAsync(snapshotManifestPath, cancellationToken);
+                var manifestRaw = StrictUtf8NoBom.GetString(manifestBytes);
                 var manifestSha256 = PublicCorpus.ComputeNormalizedSha256(manifestRaw);
-                EnsureProbeCheck(
-                    string.Equals(manifestSha256, ApprovedM03ManifestSha256, StringComparison.Ordinal),
-                    $"manifest SHA-256 '{manifestSha256}' does not match approved M03 digest '{ApprovedM03ManifestSha256}'");
+                if (!string.Equals(manifestSha256, ApprovedM03ManifestSha256, StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException(
+                        $"Manifest SHA-256 '{manifestSha256}' does not match approved M03 digest '{ApprovedM03ManifestSha256}'.");
+                }
 
                 var corpus = PublicCorpus.LoadFromManifest(snapshotManifestPath);
                 EnsureProbeCheck(
@@ -215,23 +243,25 @@ public static class HostingBoundaryProbe
                 Directory.Delete(snapshotDir, recursive: true);
             }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            throw;
+            return CreateFailedReceipt(serverVersion, serverAssemblySha256, "boundary_check_timeout", ex.Message);
         }
-        catch (Exception ex)
+        catch (DecoderFallbackException ex)
         {
-            return new AcceptanceGateReceipt(
-                ServerVersion: serverVersion,
-                ServerAssemblySha256: serverAssemblySha256,
-                ManifestVersion: "unverified",
-                ManifestSha256: string.Empty,
-                ApprovedEntryDigests: new SortedDictionary<string, string>(StringComparer.Ordinal),
-                AllChecksPassed: false,
-                LocalLoopbackAccepted: false,
-                PublicHostingAuthorized: false,
-                PublicExposureBlockers: DefaultPublicExposureBlockers,
-                FailureReason: ex.Message);
+            return CreateFailedReceipt(serverVersion, serverAssemblySha256, "manifest_invalid_utf8", ex.Message);
+        }
+        catch (InvalidDataException ex)
+        {
+            return CreateFailedReceipt(serverVersion, serverAssemblySha256, "manifest_validation_failed", ex.Message);
+        }
+        catch (IOException ex)
+        {
+            return CreateFailedReceipt(serverVersion, serverAssemblySha256, "manifest_or_entry_not_found", ex.Message);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return CreateFailedReceipt(serverVersion, serverAssemblySha256, "boundary_check_failed", ex.Message);
         }
     }
 
@@ -347,11 +377,17 @@ public static class HostingBoundaryProbe
                 EnsureProbeCheck(!authResp.Headers.ToString().Contains(canaries[0], StringComparison.Ordinal), "acceptance gate: zero auth header echo");
             }
 
-            EnsureProbeCheck(
-                McpHost.MaxMcpRequestBytes == RequiredMaxMcpBodyBytes,
-                "acceptance gate: MaxMcpRequestBytes must equal 1 MiB");
-            var oversizedPayload = """{"jsonrpc":"2.0","id":203,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"gate","version":"1.0"},"io.modelcontextprotocol/clientCapabilities":{}}}}"""
-                .PadRight(RequiredMaxMcpBodyBytes + 32, ' ');
+            var baseBodyJson = """{"jsonrpc":"2.0","id":203,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"gate","version":"1.0"},"io.modelcontextprotocol/clientCapabilities":{}}}}""";
+            var exactOneMibPayload = baseBodyJson.PadRight(RequiredMaxMcpBodyBytes, ' ');
+            var oversizedPayload = exactOneMibPayload + "                                ";
+
+            using (var exactLimitReq = CreatePrebuiltModernMcpRequest("/mcp", exactOneMibPayload, "tools/list", null))
+            using (var exactLimitResp = await http.SendAsync(exactLimitReq, cancellationToken))
+            {
+                EnsureProbeCheck(
+                    exactLimitResp.StatusCode == HttpStatusCode.OK,
+                    "acceptance gate: exact 1 MiB request 200");
+            }
 
             using (var contentLengthOverReq = CreatePrebuiltModernMcpRequest("/mcp", oversizedPayload, "tools/list", null))
             using (var contentLengthOverResp = await http.SendAsync(contentLengthOverReq, cancellationToken))

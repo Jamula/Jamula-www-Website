@@ -57,6 +57,12 @@ public static class McpHost
                 cancellationToken: cancellationToken);
             writer.Write(HostingBoundaryProbe.SerializeAcceptanceReceipt(receipt));
             writer.Write('\n');
+            if (!receipt.AllChecksPassed)
+            {
+                await Console.Error.WriteLineAsync(
+                    $"Acceptance gate failed ({receipt.FailureCode}): {receipt.DiagnosticDetail}");
+            }
+
             return receipt.AllChecksPassed ? 0 : 1;
         }
 
