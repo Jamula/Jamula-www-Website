@@ -826,7 +826,7 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
           cleanResult.Summary.OpenDisputeCount == 0,
         "M04Reconciliation_ContiguousWeekendWindowWithPendingAchAndRetainedFeeRefund_ReconcilesCleanly");
 
-    // 2. Initial baseline + post-settlement late ACH return requiring exact 1 reversal
+    // 2. Initial baseline + post-settlement late ACH return + newly assessed refund fee with retained original fee
     var baselineBatch = new PaymentReconciliationImport(
         Repo: GitHub.Repo,
         Environment: "sandbox",
@@ -834,24 +834,43 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
         PreviousCutoffUtc: friCutoff,
         CurrentCutoffUtc: monCutoff,
         InitialBaseline: true,
-        Payouts: [new ProcessorPayout("po_late_ach", "settled", "USD", -2515.00m, monPayoutTime)],
+        Payouts: [new ProcessorPayout("po_late_ach", "settled", "USD", -2536.50m, monPayoutTime)],
         ProcessorItems:
         [
             new ProcessorItemizedRow("ret_ach_settled_4242424242424243", "ach_return", "settled", "USD", -2500.00m, 15.00m, satEvent,
-                PayoutId: "po_late_ach", InvoiceId: "inv_0999", PriorChargeSettled: true)
+                PayoutId: "po_late_ach", InvoiceId: "inv_0999", PriorChargeSettled: true),
+            new ProcessorItemizedRow("re_new_fee", "refund", "settled", "USD", -20.00m, 1.50m, satEvent.AddHours(1),
+                PayoutId: "po_late_ach", InvoiceId: "inv_0998", RetainsOriginalFee: true, NewRefundFeeAssessed: true)
         ],
         AccountingEntries:
         [
             new AccountingLedgerEntry("le_rev_0999", "reversal", "USD", 2500.00m, 15.00m, satEvent,
-                InvoiceId: "inv_0999", ProcessorTransactionId: "ret_ach_settled_4242424242424243")
+                InvoiceId: "inv_0999", ProcessorTransactionId: "ret_ach_settled_4242424242424243"),
+            new AccountingLedgerEntry("le_cm_0998", "credit_memo", "USD", 20.00m, 1.50m, satEvent.AddHours(1),
+                InvoiceId: "inv_0998", ProcessorTransactionId: "re_new_fee")
         ],
         BankDeposits:
         [
-            new BankDepositEntry("dep_late_ach", "po_late_ach", "USD", -2515.00m, monBankTime)
+            new BankDepositEntry("dep_late_ach", "po_late_ach", "USD", -2536.50m, monBankTime)
         ]);
     var baselineResult = OperationsEvidence.VerifyReconciliationJson(JsonSerializer.Serialize(baselineBatch, jsonOptions));
-    check(baselineResult.Reconciled && baselineResult.Summary.SettledSignedItemizedNet == -2515.00m,
-        "M04Reconciliation_InitialBaselineAndSettledLateAchReversal_ReconcilesCleanly");
+    check(baselineResult.Reconciled && baselineResult.Summary.SettledSignedItemizedNet == -2536.50m,
+        "M04Reconciliation_InitialBaselineLateAchAndAssessedRefundFee_ReconcilesCleanly");
+
+    // Zero-value pre-settlement ACH return with an invalid nonzero linked accounting entry MUST be quarantined, not skipped
+    var zeroAchWithBogusPosting = cleanBatch with
+    {
+        AccountingEntries =
+        [
+            .. cleanBatch.AccountingEntries,
+            new AccountingLedgerEntry("le_bogus_zero_ach", "fee_adjustment", "USD", 0.00m, 25.00m, satEvent.AddHours(4),
+                ProcessorTransactionId: "ret_ach_nofee")
+        ]
+    };
+    var zeroAchQuarantined = OperationsEvidence.VerifyReconciliationJson(JsonSerializer.Serialize(zeroAchWithBogusPosting, jsonOptions));
+    check(!zeroAchQuarantined.Reconciled &&
+          zeroAchQuarantined.QuarantinedExceptions.Any(item => item.Code == "accounting_amount_or_kind_mismatch" && item.ReferenceId == "le_bogus_zero_ach"),
+        "M04Quarantine_ZeroValueAchReturnWithNonzeroAccountingPosting_IsQuarantined");
 
     // 3. Hard SEV-1 Zero-PAN / CVC / Credential / Email Guard (never echoes raw digits/secrets!)
     foreach (var (label, hostileJson, secretFragment) in new (string, string, string)[]
@@ -861,6 +880,9 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
         ("SpacedAmexPan", cleanJson.Replace("inv_1001", "3782 822463 10005"), "3782 822463"),
         ("NumericPositivePan", """{"repo":"Jamula/Jamula-www-Website","number":4111111111111111}""", "4111111111111111"),
         ("NumericNegativePan", """{"repo":"Jamula/Jamula-www-Website","number":-4111111111111111}""", "4111111111111111"),
+        ("NumericDecimalSuffixPan", """{"repo":"Jamula/Jamula-www-Website","netAmount":4111111111111111.00}""", "4111111111111111"),
+        ("NumericExponentPan", """{"repo":"Jamula/Jamula-www-Website","netAmount":4.111111111111111e15}""", "4111111111111111"),
+        ("NumericCentSplitPan", """{"repo":"Jamula/Jamula-www-Website","netAmount":41111111111111.60}""", "41111111111111"),
         ("CvcPropertyKey", """{"repo":"Jamula/Jamula-www-Website","cvc":"987"}""", "987"),
         ("CvvPropertyKey", """{"repo":"Jamula/Jamula-www-Website","card_cvv":"654"}""", "654"),
         ("RoutingNumberKey", """{"repo":"Jamula/Jamula-www-Website","routingNumber":"021000021"}""", "021000021"),
@@ -1022,6 +1044,8 @@ static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check
     foreach (var (label, invalidJson) in new (string, string)[]
     {
         ("NullRoot", "null"),
+        ("OverflowDecimalNumber", """{"repo":"Jamula/Jamula-www-Website","environment":"test","currency":"USD","previousCutoffUtc":"2026-12-04T23:00:00Z","currentCutoffUtc":"2026-12-07T23:00:00Z","payouts":[{"payoutId":"po_1","status":"settled","currency":"USD","netAmount":1e100,"initiatedAtUtc":"2026-12-07T14:00:00Z"}],"processorItems":[],"accountingEntries":[],"bankDeposits":[]}"""),
+        ("RefundAssessedFlagWithZeroFee", JsonSerializer.Serialize(cleanBatch with { ProcessorItems = [new ProcessorItemizedRow("tx_1", "refund", "settled", "USD", -10.00m, 0.00m, satEvent, NewRefundFeeAssessed: true)] }, jsonOptions)),
         ("UnmappedProperty", """{"repo":"Jamula/Jamula-www-Website","environment":"test","currency":"USD","previousCutoffUtc":"2026-12-04T23:00:00Z","currentCutoffUtc":"2026-12-07T23:00:00Z","payouts":[],"processorItems":[],"accountingEntries":[],"bankDeposits":[],"unexpected":true}"""),
         ("WrongRepo", JsonSerializer.Serialize(cleanBatch with { Repo = "other/repo" }, jsonOptions)),
         ("WrongEnvironment", JsonSerializer.Serialize(cleanBatch with { Environment = "staging" }, jsonOptions)),

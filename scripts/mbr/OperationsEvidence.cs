@@ -301,6 +301,7 @@ public sealed record ProcessorItemizedRow(
     string? InvoiceId = null,
     string? OriginalTransactionId = null,
     bool RetainsOriginalFee = true,
+    bool NewRefundFeeAssessed = false,
     bool PriorChargeSettled = false,
     string? DisputeState = null,
     bool CarriedForward = false);
@@ -464,28 +465,31 @@ internal static class PaymentReconciliation
 
     private static void InspectNumberForPan(string rawNumber)
     {
-        var span = rawNumber.AsSpan().Trim();
-        if (span.StartsWith("-"))
+        if (!decimal.TryParse(
+            rawNumber,
+            System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var parsed))
         {
-            span = span[1..];
+            return;
         }
 
-        if (span.Length is >= 13 and <= 19 && AllAsciiDigits(span) && PassesLuhn(span))
+        var abs = decimal.Abs(parsed);
+        var canonical = abs.ToString("0.#############################", System.Globalization.CultureInfo.InvariantCulture);
+        var significantDigits = canonical.Replace(".", "", StringComparison.Ordinal);
+        if (significantDigits.Length is >= 13 and <= 19 && PassesLuhn(significantDigits))
         {
             throw Sev1Violation("Luhn-valid 13-19 digit numeric PAN candidate");
         }
-    }
 
-    private static bool AllAsciiDigits(ReadOnlySpan<char> span)
-    {
-        foreach (var ch in span)
+        if (decimal.Truncate(abs) != abs && decimal.Round(abs, 2) == abs)
         {
-            if (!char.IsAsciiDigit(ch))
+            var centScaledDigits = (abs * 100m).ToString("F0", System.Globalization.CultureInfo.InvariantCulture);
+            if (centScaledDigits.Length is >= 13 and <= 19 && PassesLuhn(centScaledDigits))
             {
-                return false;
+                throw Sev1Violation("Luhn-valid 13-19 digit numeric PAN candidate");
             }
         }
-        return true;
     }
 
     private static void InspectStringForSensitiveMaterial(string value)
@@ -651,12 +655,12 @@ internal static class PaymentReconciliation
     private static bool IsValidProcessorItemKindAndSigns(ProcessorItemizedRow item) =>
         item.Kind switch
         {
-            "charge" => item.Gross > 0m && item.Fee >= 0m && item.DisputeState is null,
-            "refund" => item.Gross < 0m && item.DisputeState is null,
-            "dispute" => item.Gross <= 0m && item.Fee >= 0m &&
+            "charge" => item.Gross > 0m && item.Fee >= 0m && !item.NewRefundFeeAssessed && item.DisputeState is null,
+            "refund" => item.Gross < 0m && (!item.NewRefundFeeAssessed || item.Fee > 0m) && item.DisputeState is null,
+            "dispute" => item.Gross <= 0m && item.Fee >= 0m && !item.NewRefundFeeAssessed &&
                          item.DisputeState is null or "open" or "under_review" or "won" or "lost",
-            "adjustment" => (item.Gross != 0m || item.Fee != 0m) && item.Fee >= 0m && item.DisputeState is null,
-            "ach_return" => item.Gross <= 0m && item.Fee >= 0m && item.DisputeState is null,
+            "adjustment" => (item.Gross != 0m || item.Fee != 0m) && item.Fee >= 0m && !item.NewRefundFeeAssessed && item.DisputeState is null,
+            "ach_return" => item.Gross <= 0m && item.Fee >= 0m && !item.NewRefundFeeAssessed && item.DisputeState is null,
             _ => false
         };
 
@@ -742,10 +746,10 @@ internal static class PaymentReconciliation
 
             ValidateItemWindow(item.OccurredAtUtc.ToUniversalTime(), item.CarriedForward, prev, curr, item.TransactionId, Quarantine);
 
-            if (item.Kind == "refund" && item.RetainsOriginalFee && item.Fee > 0m)
+            if (item.Kind == "refund" && item.RetainsOriginalFee && item.Fee > 0m && !item.NewRefundFeeAssessed)
             {
                 Quarantine("refund_double_fee_subtraction", "high", item.TransactionId,
-                    "Refund row subtracts a positive fee while retainsOriginalFee is true; retained original charge fees must not be subtracted twice.");
+                    "Refund row subtracts a positive fee while retainsOriginalFee is true and newRefundFeeAssessed is false; retained original charge fees must not be subtracted twice.");
             }
 
             if (item.Kind == "dispute" && (item.DisputeState ?? "open") is "open" or "under_review")
@@ -797,16 +801,14 @@ internal static class PaymentReconciliation
             }
         }
 
-        foreach (var item in itemById.Values)
+        foreach (var item in itemById.Values.Where(candidate =>
+            candidate.Kind == "refund" &&
+            candidate.OriginalTransactionId is not null &&
+            itemById.TryGetValue(candidate.OriginalTransactionId, out var original) &&
+            (original.Kind != "charge" || Math.Abs(candidate.Gross) > original.Gross)))
         {
-            if (item.Kind == "refund" &&
-                item.OriginalTransactionId is not null &&
-                itemById.TryGetValue(item.OriginalTransactionId, out var original) &&
-                (original.Kind != "charge" || Math.Abs(item.Gross) > original.Gross))
-            {
-                Quarantine("refund_exceeds_original_charge", "high", item.TransactionId,
-                    "Refund references a non-charge or exceeds the original charge gross amount.");
-            }
+            Quarantine("refund_exceeds_original_charge", "high", item.TransactionId,
+                "Refund references a non-charge or exceeds the original charge gross amount.");
         }
 
         var settledPayoutTotal = 0m;
@@ -822,7 +824,7 @@ internal static class PaymentReconciliation
             if (itemizedCount == 0 || itemizedNet != payout.NetAmount)
             {
                 Quarantine("payout_itemized_net_mismatch", "high", payout.PayoutId,
-                    $"Payout netAmount ({payout.NetAmount:F2} USD) does not match signed settled itemized net ({itemizedNet:F2} USD across {itemizedCount} item(s)).");
+                    "Payout netAmount does not match signed settled itemized net across attributed items.");
             }
         }
 
@@ -950,13 +952,13 @@ internal static class PaymentReconciliation
                 ? group.Where(candidate => candidate.Kind != "open_invoice").ToList()
                 : [];
 
-            if (item.Kind == "ach_return" && !item.PriorChargeSettled && item.Gross == 0m && item.Fee == 0m)
-            {
-                continue;
-            }
-
             if (posted.Count == 0)
             {
+                if (item.Kind == "ach_return" && !item.PriorChargeSettled && item.Gross == 0m && item.Fee == 0m)
+                {
+                    continue;
+                }
+
                 quarantine("missing_accounting_entry", "high", item.TransactionId,
                     $"Settled processor {item.Kind} has no matching accounting ledger entry.");
                 continue;
@@ -1055,7 +1057,7 @@ internal static class PaymentReconciliation
             if (deposit.Amount != matchedPayout.NetAmount)
             {
                 quarantine("bank_deposit_amount_mismatch", "high", deposit.DepositId,
-                    $"Bank deposit amount ({deposit.Amount:F2} USD) does not match payout netAmount ({matchedPayout.NetAmount:F2} USD).");
+                    "Bank deposit amount does not match settled payout netAmount.");
             }
 
             if (settledAt < matchedPayout.InitiatedAtUtc.ToUniversalTime())
@@ -1065,13 +1067,11 @@ internal static class PaymentReconciliation
             }
         }
 
-        foreach (var payout in payoutById.Values.Where(candidate => candidate.Status == "settled"))
+        foreach (var payout in payoutById.Values.Where(candidate =>
+            candidate.Status == "settled" && !depositByPayoutId.ContainsKey(candidate.PayoutId)))
         {
-            if (!depositByPayoutId.ContainsKey(payout.PayoutId))
-            {
-                quarantine("missing_bank_deposit_for_payout", "high", payout.PayoutId,
-                    "Settled processor payout has no matching bank deposit settlement reference.");
-            }
+            quarantine("missing_bank_deposit_for_payout", "high", payout.PayoutId,
+                "Settled processor payout has no matching bank deposit settlement reference.");
         }
 
         return bankDepositTotal;

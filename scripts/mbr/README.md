@@ -317,9 +317,12 @@ identifiers to Git**.
      deposit settlement references (`payoutId`, `USD`, `amount`, and settlement
      window).
    - Ensures refunds with `retainsOriginalFee: true` never double-subtract
-     retained original charge fees, and unsettled/pending `T+4` ACH charges or
+     retained original charge fees (while allowing explicitly flagged newly
+     assessed refund fees via `newRefundFeeAssessed: true` paired with matching
+     credit-memo fee expense), and unsettled/pending `T+4` ACH charges or
      pre-settlement `ach_return` rows (`priorChargeSettled: false`) never
-     generate false ledger `reversal` entries.
+     generate false ledger `reversal` entries (while still validating any
+     supplied accounting postings on zero-value returns).
    - Emits structured `quarantinedExceptions` whenever any mismatch, cutoff
      gap/overlap, unauthorized partial payment, or open/under-review dispute
      exists (`status: "reconciled"` exits `0`; `status: "quarantined"` exits
