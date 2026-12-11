@@ -17,7 +17,9 @@ import {
   CSS_ROUTE_BUDGET_BYTES,
   EXPECTED_CANONICAL_SITEMAP_URLS,
   extractPerformanceMetrics,
+  FONT_ROUTE_BUDGET_BYTES,
   HTML_ROUTE_BUDGET_BYTES,
+  IMAGE_ROUTE_BUDGET_BYTES,
   INITIAL_TRANSFER_BUDGET_BYTES,
   installPerformanceObservers,
   JS_ROUTE_BUDGET_BYTES,
@@ -1247,6 +1249,7 @@ function renderSeoHtmlFixture({
   stylesheets = ["/assets/site.css"],
   scripts = ["/analytics-consent.js"],
   extraHead = "",
+  bodyContent = "<main>fixture</main>",
 } = {}) {
   const titleTag = title === null ? "" : `<title>${title}</title>`;
   const descTag = description === null ? "" : `<meta name="description" content="${description}">`;
@@ -1254,7 +1257,7 @@ function renderSeoHtmlFixture({
   const ldTag = jsonLd === null ? "" : `<script type="application/ld+json">${jsonLd}</script>`;
   const cssTags = stylesheets.map((href) => `<link rel="stylesheet" href="${href}">`).join("");
   const jsTags = scripts.map((src) => `<script type="module" src="${src}"></script>`).join("");
-  return `<!DOCTYPE html><html lang="en"><head>${titleTag}${descTag}${canonTag}${ldTag}${cssTags}${jsTags}${extraHead}</head><body><main>fixture</main></body></html>`;
+  return `<!DOCTYPE html><html lang="en"><head>${titleTag}${descTag}${canonTag}${ldTag}${cssTags}${jsTags}${extraHead}</head><body>${bodyContent}</body></html>`;
 }
 
 async function createMinimalValidDistFixture(root) {
@@ -1372,19 +1375,63 @@ test("SeoDistAudit_FlagsDirectoryRobotsSitemapAndHtmlDefects", async () => {
       "User-agent: *\nAllow: /\nUser-agent: Googlebot\nDisallow: /\nSitemap: https://jamula.net/sitemap-index.xml\n"
     );
     await writeFile(
+      join(crawlerBlockedDist, "sitemap-0.xml"),
+      '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
+        "<!-- <url><loc>https://jamula.net/</loc></url>" +
+        "<url><loc>https://jamula.net/privacy/</loc></url>" +
+        "<url><loc>https://jamula.net/tech/</loc></url>" +
+        "<url><loc>https://jamula.net/tech/evidence-gated-static-delivery/</loc></url> -->" +
+        "</urlset>"
+    );
+    await writeFile(
+      join(crawlerBlockedDist, "assets", "hero.png"),
+      "p".repeat(IMAGE_ROUTE_BUDGET_BYTES + 1)
+    );
+    await writeFile(
+      join(crawlerBlockedDist, "assets", "font.woff2"),
+      "f".repeat(FONT_ROUTE_BUDGET_BYTES + 1)
+    );
+    await writeFile(join(crawlerBlockedDist, "assets", "extra.bin"), "binary");
+    await writeFile(join(crawlerBlockedDist, "dep.mjs"), "export const v = 1;");
+    await writeFile(
       join(crawlerBlockedDist, "assets", "site.css"),
-      `/* ${"c".repeat(CSS_ROUTE_BUDGET_BYTES)} */`
+      `/* ${"c".repeat(CSS_ROUTE_BUDGET_BYTES)} */\nbody { background: url("./font.woff2"), url("data:image/gif;base64,R0lGODlhAQABAAAAACw="); }`
     );
     await writeFile(
       join(crawlerBlockedDist, "analytics-consent.js"),
-      `// ${"j".repeat(JS_ROUTE_BUDGET_BYTES)}`
+      `import "./dep.mjs";\n// ${"j".repeat(JS_ROUTE_BUDGET_BYTES)}`
+    );
+    await writeFile(
+      join(crawlerBlockedDist, "index.html"),
+      renderSeoHtmlFixture({
+        canonical: "https://jamula.net/",
+        jsonLd: VALID_ORG_LD_JSON,
+        stylesheets: ["assets/site.css"],
+        extraHead:
+          '<meta name="robots" content="noindex, follow">' +
+          '<style>.inline { background: url("/assets/extra.bin"); }</style>' +
+          '<link rel="modulepreload" href="/dep.mjs">' +
+          '<link rel="preload" href="/assets/font.woff2" as="font">' +
+          '<link rel="preload" href="/assets/hero.png" as="image">' +
+          '<link rel="preload" href="/assets/site.css" as="style">' +
+          '<link rel="preload" href="/analytics-consent.js" as="script">' +
+          '<link rel="preload" href="/assets/extra.bin">',
+        bodyContent:
+          '<img src="/assets/hero.png" srcset="/assets/hero.png 1x"><img src="/assets/lazy.png" loading="lazy"><main>fixture</main>',
+      })
     );
     const crawlerBlockedAudit = await auditBuiltSeoBaseline(crawlerBlockedDist);
     assert.equal(crawlerBlockedAudit.ok, false);
     assert.equal(crawlerBlockedAudit.robotsTxt.allowsAll, false);
+    assert.deepEqual(crawlerBlockedAudit.sitemap.urls, []);
     assert.ok(crawlerBlockedAudit.errors.some((msg) => msg.includes("no crawler-blocking groups")));
+    assert.ok(
+      crawlerBlockedAudit.errors.some((msg) => msg.includes("noindex/none robots directives"))
+    );
     assert.ok(crawlerBlockedAudit.errors.some((msg) => msg.includes("CSS size")));
     assert.ok(crawlerBlockedAudit.errors.some((msg) => msg.includes("JavaScript size")));
+    assert.ok(crawlerBlockedAudit.errors.some((msg) => msg.includes("initial fonts")));
+    assert.ok(crawlerBlockedAudit.errors.some((msg) => msg.includes("initial imagery size")));
 
     const malformedXmlDist = join(root, "malformed-xml");
     await createMinimalValidDistFixture(malformedXmlDist);
@@ -1585,10 +1632,10 @@ test("SearchConsoleValidator_ClassifiesZeroAndLowImpressionsAsInsufficientEviden
     await writeFile(
       join(root, "Indexing.csv"),
       "URL,Status,GoogleCanonical\n" +
-        "https://jamula.net/,Submitted and indexed,https://jamula.net/\n" +
-        "https://jamula.net/privacy/,Crawled - currently not indexed,\n" +
-        "https://jamula.net/tech/,Discovered - currently not indexed,\n" +
-        "https://jamula.net/tech/evidence-gated-static-delivery/,Submitted and indexed,https://jamula.net/tech/evidence-gated-static-delivery/\n"
+        "https://jamula.net/,URL is on Google,https://jamula.net/\n" +
+        "https://jamula.net/privacy/,Page is not indexed: URL is unknown to Google,\n" +
+        "https://jamula.net/tech/,URL is unknown to Google,\n" +
+        "https://jamula.net/tech/evidence-gated-static-delivery/,Page is indexed,https://jamula.net/tech/evidence-gated-static-delivery/\n"
     );
 
     const lowCsvDirReport = await validateSearchConsoleSnapshot(root);
@@ -1705,12 +1752,24 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
       { url: "https://jamula.net/privacy/", indexed: false, status: "" },
       { url: "https://jamula.com/", indexed: true, status: "Indexed" },
       { url: "https://www.jamula.com/", indexed: false, status: "Server error (5xx)" },
+      {
+        url: "https://www.jamula.net/privacy/",
+        indexed: false,
+        status: "Alternate page with proper canonical tag",
+        googleSelectedCanonical: "https://jamula.net/",
+      },
+      { url: "http://[::1", indexed: false, status: "Excluded" },
     ],
   });
   assert.equal(badMetricsAndCrawl.ok, false);
   assert.equal(badMetricsAndCrawl.status, "failed");
   assert.equal(badMetricsAndCrawl.indexing.missingCanonicalUrls.length, 2);
-  assert.equal(badMetricsAndCrawl.technicalDefects.length, 4);
+  assert.equal(badMetricsAndCrawl.technicalDefects.length, 5);
+  assert.ok(
+    badMetricsAndCrawl.technicalDefects.some((msg) =>
+      msg.includes("Canonical mismatch on alternate host https://www.jamula.net/privacy/")
+    )
+  );
   for (const fragment of [
     "Expected Search Console property",
     "Invalid Search Console date window",
@@ -1727,14 +1786,13 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
     );
   }
 
-  for (const badPerf of [
-    { clicks: -1, impressions: 5, ctr: 10, position: 2 },
-    { clicks: "abc", impressions: 5, ctr: 10, position: 2 },
-    { clicks: 1, impressions: 5, ctr: 150, position: 2 },
-    { clicks: 1, impressions: 5, ctr: "bad%", position: 2 },
-    { clicks: 1, impressions: 5, ctr: "105%", position: 2 },
-    { clicks: 1, impressions: 5, position: 0.5 },
-    { clicks: 0, impressions: 0 },
+  for (const [badPerf, expectedError] of [
+    [{ clicks: -1, impressions: 5, ctr: 10, position: 2 }, /Clicks must be a finite non-negative/],
+    [{ clicks: "abc", impressions: 5, ctr: 10, position: 2 }, /Clicks must be a non-negative/],
+    [{ clicks: 1, impressions: 5, ctr: 150, position: 2 }, /CTR must be between 0 and 100/],
+    [{ clicks: 1, impressions: 5, ctr: "bad%", position: 2 }, /CTR must be a valid percentage/],
+    [{ clicks: 1, impressions: 5, ctr: "105%", position: 2 }, /CTR cannot exceed 100%/],
+    [{ clicks: 1, impressions: 5, position: 0.5 }, /Position must be >= 1/],
   ]) {
     const report = await validateSearchConsoleSnapshot({
       property: CANONICAL_GSC_PROPERTY,
@@ -1743,10 +1801,24 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
       sitemapUrl: CANONICAL_SITEMAP_INDEX_URL,
       sitemapStatus: "Success",
       performance: badPerf,
-      pages: [],
+      pages: createHealthyIndexingPages({ allIndexed: true }),
     });
     assert.equal(report.ok, false);
+    assert.equal(report.errors.length, 1, JSON.stringify(report.errors));
+    assert.match(report.errors[0], expectedError);
   }
+
+  const validZeroMetricReport = await validateSearchConsoleSnapshot({
+    property: CANONICAL_GSC_PROPERTY,
+    startDate: "2026-12-07",
+    endDate: "2026-12-08",
+    sitemapUrl: CANONICAL_SITEMAP_INDEX_URL,
+    sitemapStatus: "Success",
+    performance: { clicks: 0, impressions: 0 },
+    pages: createHealthyIndexingPages({ allIndexed: true }),
+  });
+  assert.equal(validZeroMetricReport.ok, true, JSON.stringify(validZeroMetricReport.errors));
+  assert.equal(validZeroMetricReport.status, "insufficient-evidence");
 
   const root = await mkdtemp(join(tmpdir(), "jamula-gsc-errors-"));
   try {

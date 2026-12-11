@@ -2,9 +2,21 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative as relativePath, resolve, sep } from "node:path";
+import { createRequire } from "node:module";
+import {
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative as relativePath,
+  resolve,
+  sep,
+} from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse as parseHtml } from "parse5";
+
+const requireFromWww = createRequire(new URL("../package.json", import.meta.url));
+const { SaxesParser } = requireFromWww("saxes");
 
 const DEFAULT_BROWSER_EXIT_TIMEOUT_MS = 5000;
 
@@ -502,12 +514,23 @@ export const MIN_EVIDENCE_IMPRESSIONS = 30;
 export const HTML_ROUTE_BUDGET_BYTES = 75 * 1024;
 export const CSS_ROUTE_BUDGET_BYTES = 100 * 1024;
 export const JS_ROUTE_BUDGET_BYTES = 225 * 1024;
+export const FONT_ROUTE_BUDGET_BYTES = 120 * 1024;
+export const MAX_FONT_FILES_PER_ROUTE = 2;
+export const IMAGE_ROUTE_BUDGET_BYTES = 450 * 1024;
 export const INITIAL_TRANSFER_BUDGET_BYTES = 900 * 1024;
 export const EXPECTED_CANONICAL_SITEMAP_URLS = Object.freeze([
   "https://jamula.net/",
   "https://jamula.net/privacy/",
   "https://jamula.net/tech/",
   "https://jamula.net/tech/evidence-gated-static-delivery/",
+]);
+
+const SITEMAP_XMLNS = "http://www.sitemaps.org/schemas/sitemap/0.9";
+const APPROVED_SITE_HOSTS = new Set([
+  "jamula.net",
+  "www.jamula.net",
+  "jamula.com",
+  "www.jamula.com",
 ]);
 
 const EXPECTED_ORGANIZATION_SCHEMA = Object.freeze({
@@ -549,13 +572,103 @@ function routeFromRelativeHtml(relativeFile) {
   return `/${relativeFile}`;
 }
 
+function parseSitemapXmlLocations(xmlText, expectedRootLocal, entryLocal) {
+  const parser = new SaxesParser({ xmlns: true });
+  const locations = [];
+  const stack = [];
+  let rootElement = null;
+  let currentLocText = null;
+
+  parser.on("opentag", (tag) => {
+    if (!rootElement) {
+      rootElement = { local: tag.local, uri: tag.uri };
+    }
+    stack.push({ local: tag.local, uri: tag.uri });
+    if (
+      stack.length === 3 &&
+      stack[0].local === expectedRootLocal &&
+      stack[0].uri === SITEMAP_XMLNS &&
+      stack[1].local === entryLocal &&
+      stack[1].uri === SITEMAP_XMLNS &&
+      tag.local === "loc" &&
+      tag.uri === SITEMAP_XMLNS
+    ) {
+      currentLocText = "";
+    }
+  });
+
+  parser.on("text", (text) => {
+    if (currentLocText !== null) {
+      currentLocText += text;
+    }
+  });
+
+  parser.on("closetag", () => {
+    if (currentLocText !== null && stack.length === 3) {
+      locations.push(currentLocText.trim());
+      currentLocText = null;
+    }
+    stack.pop();
+  });
+
+  parser.write(xmlText).close();
+
+  if (
+    !rootElement ||
+    rootElement.local !== expectedRootLocal ||
+    rootElement.uri !== SITEMAP_XMLNS
+  ) {
+    throw new Error(`Expected <${expectedRootLocal} xmlns="${SITEMAP_XMLNS}"> root element.`);
+  }
+  return locations;
+}
+
+function extractCssAssetRefs(cssText) {
+  const withoutComments = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+  const refs = [];
+  for (const match of withoutComments.matchAll(
+    /@import\s+(?:url\(\s*)?["']([^"']+)["']\s*\)?|url\(\s*["']?([^"')]+?)["']?\s*\)/gi
+  )) {
+    const candidate = (match[1] || match[2] || "").trim();
+    if (candidate && !/^(?:data:|#)/i.test(candidate)) {
+      refs.push(candidate);
+    }
+  }
+  return refs;
+}
+
+function extractJsModuleRefs(jsText) {
+  const withoutComments = jsText.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+  const refs = [];
+  for (const match of withoutComments.matchAll(
+    /(?:import|export)\s+(?:[^"';]*?\s+from\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g
+  )) {
+    const candidate = (match[1] || match[2] || "").trim();
+    if (/^(?:\/|\.\.?\/|https?:\/\/)/i.test(candidate)) {
+      refs.push(candidate);
+    }
+  }
+  return refs;
+}
+
+function classifyAssetKind(filePath, fallbackKind) {
+  const ext = extname(filePath).toLowerCase();
+  if (ext === ".css") return "css";
+  if (ext === ".js" || ext === ".mjs") return "js";
+  if (ext === ".woff2" || ext === ".woff" || ext === ".ttf" || ext === ".otf") return "font";
+  if ([".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".svg", ".ico"].includes(ext)) {
+    return "image";
+  }
+  return fallbackKind;
+}
+
 function inspectHtmlDocument(html) {
   const titles = [];
   const descriptions = [];
   const canonicals = [];
+  const robotsDirectives = [];
   const jsonLdBlocks = [];
-  const stylesheetHrefs = [];
-  const scriptSrcs = [];
+  const initialResources = [];
 
   function walk(node) {
     if (node.tagName) {
@@ -567,22 +680,65 @@ function inspectHtmlDocument(html) {
           .join("");
       if (node.tagName === "title" && node.namespaceURI === "http://www.w3.org/1999/xhtml") {
         titles.push(textContent().trim());
-      } else if (node.tagName === "meta" && (attrs.name || "").toLowerCase() === "description") {
-        descriptions.push((attrs.content || "").trim());
+      } else if (node.tagName === "meta") {
+        const metaName = (attrs.name || "").toLowerCase();
+        if (metaName === "description") {
+          descriptions.push((attrs.content || "").trim());
+        } else if (metaName === "robots" || metaName === "googlebot") {
+          for (const token of (attrs.content || "").split(",")) {
+            const cleaned = token.trim().toLowerCase();
+            if (cleaned) robotsDirectives.push(cleaned);
+          }
+        }
+      } else if (node.tagName === "style") {
+        for (const cssRef of extractCssAssetRefs(textContent())) {
+          initialResources.push({ ref: cssRef, kind: "other" });
+        }
       } else if (node.tagName === "link") {
         const relTokens = (attrs.rel || "").toLowerCase().split(/\s+/);
         if (relTokens.includes("canonical")) {
           canonicals.push((attrs.href || "").trim());
         }
-        if (relTokens.includes("stylesheet") && attrs.href) {
-          stylesheetHrefs.push(attrs.href.trim());
+        if (attrs.href) {
+          const href = attrs.href.trim();
+          if (relTokens.includes("stylesheet")) {
+            initialResources.push({ ref: href, kind: "css" });
+          } else if (relTokens.includes("modulepreload")) {
+            initialResources.push({ ref: href, kind: "js" });
+          } else if (relTokens.includes("preload")) {
+            const asType = (attrs.as || "").toLowerCase();
+            const preloadKind =
+              asType === "style"
+                ? "css"
+                : asType === "script"
+                  ? "js"
+                  : asType === "font"
+                    ? "font"
+                    : asType === "image"
+                      ? "image"
+                      : "other";
+            initialResources.push({ ref: href, kind: preloadKind });
+          }
         }
       } else if (node.tagName === "script") {
         if (attrs.src) {
-          scriptSrcs.push(attrs.src.trim());
+          initialResources.push({ ref: attrs.src.trim(), kind: "js" });
         }
         if ((attrs.type || "").toLowerCase() === "application/ld+json") {
           jsonLdBlocks.push(textContent().trim());
+        }
+      } else if (
+        (node.tagName === "img" || node.tagName === "source") &&
+        (attrs.loading || "").toLowerCase() !== "lazy"
+      ) {
+        if (attrs.src) {
+          initialResources.push({ ref: attrs.src.trim(), kind: "image" });
+        }
+        if (attrs.srcset) {
+          for (const candidate of attrs.srcset.split(",")) {
+            const urlToken = candidate.trim().split(/\s+/)[0];
+            if (urlToken) initialResources.push({ ref: urlToken, kind: "image" });
+          }
         }
       }
     }
@@ -592,7 +748,7 @@ function inspectHtmlDocument(html) {
   }
 
   walk(parseHtml(html));
-  return { titles, descriptions, canonicals, jsonLdBlocks, stylesheetHrefs, scriptSrcs };
+  return { titles, descriptions, canonicals, robotsDirectives, jsonLdBlocks, initialResources };
 }
 
 function validateHomepageOrganizationJsonLd(jsonLdBlocks) {
@@ -726,23 +882,26 @@ export async function auditBuiltSeoBaseline(distDir) {
   const sitemapUrls = [];
   let sitemapIndexBytes = 0;
   let childSitemapBytes = 0;
+  let sitemapIndexPresent = true;
+  let indexXml = "";
   try {
     const indexBuffer = await readFile(join(resolvedRoot, "sitemap-index.xml"));
     sitemapIndexBytes = indexBuffer.length;
-    const indexXml = indexBuffer.toString("utf8");
-    const hasSitemapIndexRoot =
-      /<sitemapindex\b[^>]*xmlns=["']http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9["']/i.test(
-        indexXml
-      ) && /<\/sitemapindex>/i.test(indexXml);
-    if (!hasSitemapIndexRoot) {
+    indexXml = indexBuffer.toString("utf8");
+  } catch {
+    sitemapIndexPresent = false;
+    errors.push("sitemap-index.xml is missing from built site.");
+  }
+
+  if (sitemapIndexPresent) {
+    let parsedIndexLocations = null;
+    try {
+      parsedIndexLocations = parseSitemapXmlLocations(indexXml, "sitemapindex", "sitemap");
+    } catch {
       errors.push("sitemap-index.xml must contain a valid sitemapindex root element.");
-    } else {
-      const matches = [
-        ...indexXml.matchAll(/<sitemap\b[^>]*>[\s\S]*?<loc>([\s\S]*?)<\/loc>[\s\S]*?<\/sitemap>/gi),
-      ];
-      for (const match of matches) {
-        childSitemaps.push(match[1].replace(/&amp;/g, "&").trim());
-      }
+    }
+    if (parsedIndexLocations !== null) {
+      childSitemaps.push(...parsedIndexLocations);
       if (!childSitemaps.includes(CANONICAL_CHILD_SITEMAP_URL)) {
         errors.push(`sitemap-index.xml must reference '${CANONICAL_CHILD_SITEMAP_URL}'.`);
       }
@@ -781,25 +940,14 @@ export async function auditBuiltSeoBaseline(distDir) {
           continue;
         }
         childSitemapBytes += childBuffer.length;
-        const childXml = childBuffer.toString("utf8");
-        const hasUrlsetRoot =
-          /<urlset\b[^>]*xmlns=["']http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9["']/i.test(
-            childXml
-          ) && /<\/urlset>/i.test(childXml);
-        if (!hasUrlsetRoot) {
+        try {
+          const childLocs = parseSitemapXmlLocations(childBuffer.toString("utf8"), "urlset", "url");
+          sitemapUrls.push(...childLocs);
+        } catch {
           errors.push(`${parsedChild.pathname} must contain a valid urlset root element.`);
-          continue;
-        }
-        const locMatches = [
-          ...childXml.matchAll(/<url\b[^>]*>[\s\S]*?<loc>([\s\S]*?)<\/loc>[\s\S]*?<\/url>/gi),
-        ];
-        for (const locMatch of locMatches) {
-          sitemapUrls.push(locMatch[1].replace(/&amp;/g, "&").trim());
         }
       }
     }
-  } catch {
-    errors.push("sitemap-index.xml is missing from built site.");
   }
 
   if (new Set(sitemapUrls).size !== sitemapUrls.length) {
@@ -835,18 +983,21 @@ export async function auditBuiltSeoBaseline(distDir) {
     errors.push("404.html is missing from built site.");
   }
 
-  const assetSizeCache = new Map();
-  async function measureLocalAsset(htmlFullPath, relativeHtml, assetRef) {
+  const assetCache = new Map();
+  async function loadLocalAsset(ownerFullPath, relativeOwner, assetRef) {
+    if (/^(?:data:|#)/i.test(assetRef)) {
+      return null;
+    }
     let parsedRef;
     try {
       parsedRef = new URL(assetRef, CANONICAL_ORIGIN);
     } catch {
-      errors.push(`${relativeHtml}: invalid asset URL '${assetRef}'.`);
-      return 0;
+      errors.push(`${relativeOwner}: invalid asset URL '${assetRef}'.`);
+      return null;
     }
     if (parsedRef.origin !== CANONICAL_ORIGIN) {
-      errors.push(`${relativeHtml}: unexpected external asset '${assetRef}'.`);
-      return 0;
+      errors.push(`${relativeOwner}: unexpected external asset '${assetRef}'.`);
+      return null;
     }
     let decodedPathname;
     let decodedRelativeRef;
@@ -854,27 +1005,33 @@ export async function auditBuiltSeoBaseline(distDir) {
       decodedPathname = decodeURIComponent(parsedRef.pathname);
       decodedRelativeRef = decodeURIComponent(assetRef.split(/[?#]/, 1)[0]);
     } catch {
-      errors.push(`${relativeHtml}: invalid asset URL '${assetRef}'.`);
-      return 0;
+      errors.push(`${relativeOwner}: invalid asset URL '${assetRef}'.`);
+      return null;
     }
     const assetPath =
       assetRef.startsWith("/") || /^https?:\/\//i.test(assetRef)
         ? resolve(resolvedRoot, `.${sep}${decodedPathname.replace(/^\/+/, "")}`)
-        : resolve(dirname(htmlFullPath), decodedRelativeRef);
+        : resolve(dirname(ownerFullPath), decodedRelativeRef);
     if (!isContainedPath(resolvedRoot, assetPath)) {
-      errors.push(`${relativeHtml}: asset escapes dist root '${assetRef}'.`);
-      return 0;
+      errors.push(`${relativeOwner}: asset escapes dist root '${assetRef}'.`);
+      return null;
     }
-    if (assetSizeCache.has(assetPath)) {
-      return assetSizeCache.get(assetPath);
+    if (assetCache.has(assetPath)) {
+      return assetCache.get(assetPath);
     }
     try {
       const assetBuffer = await readFile(assetPath);
-      assetSizeCache.set(assetPath, assetBuffer.length);
-      return assetBuffer.length;
+      const kind = classifyAssetKind(assetPath, "other");
+      const entry = {
+        assetPath,
+        bytes: assetBuffer.length,
+        text: kind === "css" || kind === "js" ? assetBuffer.toString("utf8") : "",
+      };
+      assetCache.set(assetPath, entry);
+      return entry;
     } catch {
-      errors.push(`${relativeHtml}: missing local asset '${assetRef}'.`);
-      return 0;
+      errors.push(`${relativeOwner}: missing local asset '${assetRef}'.`);
+      return null;
     }
   }
 
@@ -901,16 +1058,58 @@ export async function auditBuiltSeoBaseline(distDir) {
         `${relativeFile}: expected canonical '${expectedCanonical}', received '${inspected.canonicals.join(", ")}'.`
       );
     }
+    if (
+      !is404 &&
+      inspected.robotsDirectives.some(
+        (directive) => directive === "noindex" || directive === "none"
+      )
+    ) {
+      errors.push(
+        `${relativeFile}: indexable canonical route must not declare noindex/none robots directives (${inspected.robotsDirectives.join(", ")}).`
+      );
+    }
 
     let cssBytes = 0;
-    for (const href of inspected.stylesheetHrefs) {
-      cssBytes += await measureLocalAsset(fullPath, relativeFile, href);
-    }
     let jsBytes = 0;
-    for (const src of inspected.scriptSrcs) {
-      jsBytes += await measureLocalAsset(fullPath, relativeFile, src);
+    let imageBytes = 0;
+    let fontBytes = 0;
+    let fontFiles = 0;
+    let otherAssetBytes = 0;
+    const visitedRouteAssets = new Set();
+
+    async function walkRouteAsset(ownerFullPath, assetRef, fallbackKind) {
+      const loaded = await loadLocalAsset(ownerFullPath, relativeFile, assetRef);
+      if (!loaded || visitedRouteAssets.has(loaded.assetPath)) {
+        return;
+      }
+      visitedRouteAssets.add(loaded.assetPath);
+      const effectiveKind = classifyAssetKind(loaded.assetPath, fallbackKind);
+      if (effectiveKind === "css") {
+        cssBytes += loaded.bytes;
+        for (const subRef of extractCssAssetRefs(loaded.text)) {
+          await walkRouteAsset(loaded.assetPath, subRef, "other");
+        }
+      } else if (effectiveKind === "js") {
+        jsBytes += loaded.bytes;
+        for (const subRef of extractJsModuleRefs(loaded.text)) {
+          await walkRouteAsset(loaded.assetPath, subRef, "js");
+        }
+      } else if (effectiveKind === "font") {
+        fontBytes += loaded.bytes;
+        fontFiles++;
+      } else if (effectiveKind === "image") {
+        imageBytes += loaded.bytes;
+      } else {
+        otherAssetBytes += loaded.bytes;
+      }
     }
-    const totalInitialBytes = htmlBytes + cssBytes + jsBytes;
+
+    for (const resource of inspected.initialResources) {
+      await walkRouteAsset(fullPath, resource.ref, resource.kind);
+    }
+
+    const totalInitialBytes =
+      htmlBytes + cssBytes + jsBytes + imageBytes + fontBytes + otherAssetBytes;
     if (htmlBytes > HTML_ROUTE_BUDGET_BYTES) {
       errors.push(
         `${relativeFile}: HTML size ${htmlBytes} B exceeds ${HTML_ROUTE_BUDGET_BYTES} B budget.`
@@ -924,6 +1123,16 @@ export async function auditBuiltSeoBaseline(distDir) {
     if (jsBytes > JS_ROUTE_BUDGET_BYTES) {
       errors.push(
         `${relativeFile}: JavaScript size ${jsBytes} B exceeds ${JS_ROUTE_BUDGET_BYTES} B budget.`
+      );
+    }
+    if (fontBytes > FONT_ROUTE_BUDGET_BYTES || fontFiles > MAX_FONT_FILES_PER_ROUTE) {
+      errors.push(
+        `${relativeFile}: initial fonts (${fontBytes} B across ${fontFiles} files) exceed ${FONT_ROUTE_BUDGET_BYTES} B / ${MAX_FONT_FILES_PER_ROUTE}-file budget.`
+      );
+    }
+    if (imageBytes > IMAGE_ROUTE_BUDGET_BYTES) {
+      errors.push(
+        `${relativeFile}: initial imagery size ${imageBytes} B exceeds ${IMAGE_ROUTE_BUDGET_BYTES} B budget.`
       );
     }
     if (totalInitialBytes > INITIAL_TRANSFER_BUDGET_BYTES) {
@@ -961,11 +1170,15 @@ export async function auditBuiltSeoBaseline(distDir) {
       canonicalUrl: inspected.canonicals[0] || null,
       title: inspected.titles[0] || null,
       metaDescription: inspected.descriptions[0] || null,
+      robotsDirectives: inspected.robotsDirectives,
       hasOrganizationSchema,
       inSitemap,
       htmlBytes,
       cssBytes,
       jsBytes,
+      imageBytes,
+      fontBytes,
+      otherAssetBytes,
       totalInitialBytes,
     });
   }
@@ -1193,6 +1406,23 @@ function summarizePerformanceCsv(csvText) {
   };
 }
 
+function isHealthyIndexedStatus(statusText) {
+  return /^(?:submitted and indexed|indexed|page is indexed|url is on google)$/i.test(
+    statusText.trim()
+  );
+}
+
+function isHealthyPendingDiscoveryStatus(statusText) {
+  const normalized = statusText.trim().replace(/^page is not indexed:\s*/i, "");
+  return /^(?:discovered - currently not indexed|crawled - currently not indexed|url is unknown to google)$/i.test(
+    normalized
+  );
+}
+
+function isUnsetSelectedCanonical(selectedCanonical) {
+  return selectedCanonical === "" || /^(?:n\/a|none|inspected url)$/i.test(selectedCanonical);
+}
+
 function parseIndexingCsvPages(csvText) {
   const records = parseCsvRecords(csvText);
   return records.map((record) => {
@@ -1206,7 +1436,7 @@ function parseIndexingCsvPages(csvText) {
     const indexed =
       rawIndexed !== undefined
         ? /^(?:true|1|yes)$/i.test(rawIndexed)
-        : /^(?:submitted and indexed|indexed)$/i.test(status);
+        : isHealthyIndexedStatus(status);
     return { url, indexed, status, googleSelectedCanonical };
   });
 }
@@ -1390,14 +1620,10 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
           unindexedUrls.push(pageUrl);
         }
         const canonicalConflict =
-          selectedCanonical !== "" &&
-          !/^(?:n\/a|none|inspected url)$/i.test(selectedCanonical) &&
-          selectedCanonical !== pageUrl;
+          !isUnsetSelectedCanonical(selectedCanonical) && selectedCanonical !== pageUrl;
         const healthyStatus = isIndexed
-          ? /^(?:submitted and indexed|indexed)$/i.test(statusText)
-          : /^(?:discovered - currently not indexed|crawled - currently not indexed)$/i.test(
-              statusText
-            );
+          ? isHealthyIndexedStatus(statusText)
+          : isHealthyPendingDiscoveryStatus(statusText);
         if (!healthyStatus || canonicalConflict) {
           const canonicalDetail = canonicalConflict
             ? ` (googleSelectedCanonical=${selectedCanonical})`
@@ -1408,8 +1634,28 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
         }
       } else if (isIndexed) {
         technicalDefects.push(`Non-canonical or excluded URL is indexed: ${pageUrl}`);
-      } else if (/\b5\d\d\b|server error/i.test(statusText)) {
-        technicalDefects.push(`Server crawl error on ${pageUrl}: ${statusText}`);
+      } else {
+        if (/\b5\d\d\b|server error/i.test(statusText)) {
+          technicalDefects.push(`Server crawl error on ${pageUrl}: ${statusText}`);
+        }
+        let parsedAlias = null;
+        try {
+          parsedAlias = new URL(pageUrl);
+        } catch {
+          parsedAlias = null;
+        }
+        if (parsedAlias && APPROVED_SITE_HOSTS.has(parsedAlias.hostname.toLowerCase())) {
+          const expectedAliasCanonical = `${CANONICAL_ORIGIN}${parsedAlias.pathname}`;
+          if (
+            expectedSet.has(expectedAliasCanonical) &&
+            !isUnsetSelectedCanonical(selectedCanonical) &&
+            selectedCanonical !== expectedAliasCanonical
+          ) {
+            technicalDefects.push(
+              `Canonical mismatch on alternate host ${pageUrl}: expected '${expectedAliasCanonical}', received '${selectedCanonical}'`
+            );
+          }
+        }
       }
     }
 
