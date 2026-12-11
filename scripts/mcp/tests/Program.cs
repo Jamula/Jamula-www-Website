@@ -2254,12 +2254,14 @@ await RunAsync("AcceptanceGate_VerifiesExactArtifactReceiptLoopbackControlsAndFa
           receipt.LocalLoopbackAccepted &&
           !receipt.PublicHostingAuthorized &&
           receipt.FailureReason is null &&
+          !string.IsNullOrWhiteSpace(receipt.ServerVersion) &&
+          receipt.ServerAssemblySha256.Length == 64 &&
           receipt.ManifestVersion == "2026-12-05.1" &&
           receipt.ManifestSha256 == expectedManifestSha256 &&
           receipt.ApprovedEntryDigests.TryGetValue("evidence-gated-static-delivery", out var noteDigest) &&
           noteDigest == "d163faacc6fb59aa166faaad1c6290926131bd5a285c55629cfdcb2b573fe1da" &&
           receipt.PublicExposureBlockers.Count == 5,
-        "passing acceptance gate receipt must verify manifest, entry digests, loopback acceptance, and public-hosting block");
+        "passing acceptance gate receipt must verify server provenance, manifest, entry digests, loopback acceptance, and public-hosting block");
 
     using var cliPassOutput = new StringWriter();
     var cliPassExit = await McpHost.RunMainAsync(
@@ -2274,7 +2276,9 @@ await RunAsync("AcceptanceGate_VerifiesExactArtifactReceiptLoopbackControlsAndFa
     using (var parsedReceipt = JsonDocument.Parse(cliPassRaw))
     {
         var root = parsedReceipt.RootElement;
-        Check(root.GetProperty("manifestVersion").GetString() == "2026-12-05.1" &&
+        Check(root.GetProperty("serverVersion").GetString() == receipt.ServerVersion &&
+              root.GetProperty("serverAssemblySha256").GetString() == receipt.ServerAssemblySha256 &&
+              root.GetProperty("manifestVersion").GetString() == "2026-12-05.1" &&
               root.GetProperty("manifestSha256").GetString() == expectedManifestSha256 &&
               expectedManifestSha256 == HostingBoundaryProbe.ApprovedM03ManifestSha256 &&
               root.GetProperty("approvedEntryDigests").GetProperty("evidence-gated-static-delivery").GetString() ==
@@ -2380,15 +2384,21 @@ await RunAsync("AcceptanceGate_VerifiesExactArtifactReceiptLoopbackControlsAndFa
           timeoutProbeReceipt.FailureReason.Contains("internal HTTP timeout", StringComparison.Ordinal),
         "internal HTTP timeout without caller cancellation must convert into a fail-closed receipt");
 
-    // Caller cancellation must propagate cleanly without being swallowed as a receipt failure
+    // Caller cancellation inside the self-check phase must propagate cleanly without being swallowed as a receipt failure
     using var canceledCts = new CancellationTokenSource();
-    canceledCts.Cancel();
+    var overrideEntered = false;
     await ThrowsAsync<OperationCanceledException>(
         () => HostingBoundaryProbe.VerifyAcceptanceGateAsync(
             realManifestPath,
-            selfCheckOverride: (_, ct) => Task.FromCanceled(ct),
+            selfCheckOverride: (_, ct) =>
+            {
+                overrideEntered = true;
+                canceledCts.Cancel();
+                return Task.FromCanceled(ct);
+            },
             cancellationToken: canceledCts.Token),
         "");
+    Check(overrideEntered, "cancellation test must enter selfCheckOverride before canceling");
 });
 
 Console.WriteLine($"{passed} deterministic offline MCP checks passed.");

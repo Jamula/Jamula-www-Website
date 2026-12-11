@@ -5,6 +5,8 @@ using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -63,6 +65,8 @@ public sealed record HostingBoundaryProbeReport(
     IReadOnlyList<string> UnmetHardBlockers);
 
 public sealed record AcceptanceGateReceipt(
+    string ServerVersion,
+    string ServerAssemblySha256,
     string ManifestVersion,
     string ManifestSha256,
     IReadOnlyDictionary<string, string> ApprovedEntryDigests,
@@ -97,6 +101,8 @@ public static class HostingBoundaryProbe
     public const string ApprovedM03ManifestSha256 =
         "a72cb59da9c313e5850b70bbfcf3823e2cec55d05e8e5ee9d06262d7bfbf5485";
 
+    private const int RequiredMaxMcpBodyBytes = 1024 * 1024;
+
     private static readonly JsonSerializerOptions ReportJsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true
@@ -129,50 +135,85 @@ public static class HostingBoundaryProbe
     public static string SerializeAcceptanceReceipt(AcceptanceGateReceipt receipt) =>
         JsonSerializer.Serialize(receipt, ReceiptJsonOptions);
 
+    private static (string ServerVersion, string ServerAssemblySha256) GetServerArtifactIdentity()
+    {
+        var assembly = typeof(HostingBoundaryProbe).Assembly;
+        var informationalVersion = assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
+            .InformationalVersion;
+        var assemblySha256 = Convert.ToHexStringLower(
+            SHA256.HashData(File.ReadAllBytes(assembly.Location)));
+        return (informationalVersion, assemblySha256);
+    }
+
     public static async Task<AcceptanceGateReceipt> VerifyAcceptanceGateAsync(
         string manifestPath,
         Func<string, CancellationToken, Task>? selfCheckOverride = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(manifestPath);
+        var (serverVersion, serverAssemblySha256) = GetServerArtifactIdentity();
 
         try
         {
             var fullManifestPath = Path.GetFullPath(manifestPath);
-            var corpus = PublicCorpus.LoadFromManifest(fullManifestPath);
-            EnsureProbeCheck(
-                string.Equals(corpus.OwnerApproval!.Status, "approved", StringComparison.Ordinal),
-                "manifest ownerApproval.status must equal approved");
+            // Enforce symlink/reparse-point and trusted-root bounds on the caller-supplied path first.
+            _ = PublicCorpus.LoadFromManifest(fullManifestPath);
 
-            var manifestRaw = await File.ReadAllTextAsync(fullManifestPath, Encoding.UTF8, cancellationToken);
-            var manifestSha256 = PublicCorpus.ComputeNormalizedSha256(manifestRaw);
-            EnsureProbeCheck(
-                string.Equals(manifestSha256, ApprovedM03ManifestSha256, StringComparison.Ordinal),
-                $"manifest SHA-256 '{manifestSha256}' does not match approved M03 digest '{ApprovedM03ManifestSha256}'");
-
-            var approvedEntryDigests = new SortedDictionary<string, string>(StringComparer.Ordinal);
-            foreach (var note in corpus.ListTechNotes())
+            var snapshotDir = Path.Join(Path.GetTempPath(), "jamula-gate-" + Guid.NewGuid().ToString("N"));
+            var snapshotTechDir = Path.Join(snapshotDir, "tech");
+            Directory.CreateDirectory(snapshotTechDir);
+            try
             {
+                var snapshotManifestPath = Path.Join(snapshotDir, "publication-manifest.json");
+                File.Copy(fullManifestPath, snapshotManifestPath);
+                var sourceTechDir = Path.Join(Path.GetDirectoryName(fullManifestPath)!, "tech");
+                foreach (var mdFile in Directory.EnumerateFiles(sourceTechDir, "*.md"))
+                {
+                    File.Copy(mdFile, Path.Join(snapshotTechDir, Path.GetFileName(mdFile)));
+                }
+
+                var manifestRaw = await File.ReadAllTextAsync(snapshotManifestPath, Encoding.UTF8, cancellationToken);
+                var manifestSha256 = PublicCorpus.ComputeNormalizedSha256(manifestRaw);
                 EnsureProbeCheck(
-                    string.Equals(note.Approval!.Status, "approved", StringComparison.Ordinal),
-                    $"entry '{note.Id}' approval.status must equal approved");
+                    string.Equals(manifestSha256, ApprovedM03ManifestSha256, StringComparison.Ordinal),
+                    $"manifest SHA-256 '{manifestSha256}' does not match approved M03 digest '{ApprovedM03ManifestSha256}'");
+
+                var corpus = PublicCorpus.LoadFromManifest(snapshotManifestPath);
                 EnsureProbeCheck(
-                    note.Sha256!.Length == 64,
-                    $"entry '{note.Id}' sha256 must be 64 lowercase hex characters");
-                approvedEntryDigests[note.Id] = note.Sha256;
+                    string.Equals(corpus.OwnerApproval!.Status, "approved", StringComparison.Ordinal),
+                    "manifest ownerApproval.status must equal approved");
+
+                var approvedEntryDigests = new SortedDictionary<string, string>(StringComparer.Ordinal);
+                foreach (var note in corpus.ListTechNotes())
+                {
+                    EnsureProbeCheck(
+                        string.Equals(note.Approval!.Status, "approved", StringComparison.Ordinal),
+                        $"entry '{note.Id}' approval.status must equal approved");
+                    EnsureProbeCheck(
+                        note.Sha256!.Length == 64,
+                        $"entry '{note.Id}' sha256 must be 64 lowercase hex characters");
+                    approvedEntryDigests[note.Id] = note.Sha256;
+                }
+
+                var checkRunner = selfCheckOverride ?? RunAcceptanceSelfChecksAsync;
+                await checkRunner(snapshotManifestPath, cancellationToken);
+
+                return new AcceptanceGateReceipt(
+                    ServerVersion: serverVersion,
+                    ServerAssemblySha256: serverAssemblySha256,
+                    ManifestVersion: corpus.ManifestVersion,
+                    ManifestSha256: manifestSha256,
+                    ApprovedEntryDigests: approvedEntryDigests,
+                    AllChecksPassed: true,
+                    LocalLoopbackAccepted: true,
+                    PublicHostingAuthorized: false,
+                    PublicExposureBlockers: DefaultPublicExposureBlockers);
             }
-
-            var checkRunner = selfCheckOverride ?? RunAcceptanceSelfChecksAsync;
-            await checkRunner(fullManifestPath, cancellationToken);
-
-            return new AcceptanceGateReceipt(
-                ManifestVersion: corpus.ManifestVersion,
-                ManifestSha256: manifestSha256,
-                ApprovedEntryDigests: approvedEntryDigests,
-                AllChecksPassed: true,
-                LocalLoopbackAccepted: true,
-                PublicHostingAuthorized: false,
-                PublicExposureBlockers: DefaultPublicExposureBlockers);
+            finally
+            {
+                Directory.Delete(snapshotDir, recursive: true);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -181,6 +222,8 @@ public static class HostingBoundaryProbe
         catch (Exception ex)
         {
             return new AcceptanceGateReceipt(
+                ServerVersion: serverVersion,
+                ServerAssemblySha256: serverAssemblySha256,
                 ManifestVersion: "unverified",
                 ManifestSha256: string.Empty,
                 ApprovedEntryDigests: new SortedDictionary<string, string>(StringComparer.Ordinal),
@@ -196,6 +239,7 @@ public static class HostingBoundaryProbe
         string fullManifestPath,
         CancellationToken cancellationToken)
     {
+        long observedSpanCount = 0;
         var capturedSpanTags = new ConcurrentBag<string>();
         var capturedMetricTags = new ConcurrentBag<string>();
         string[] canaries =
@@ -211,6 +255,9 @@ public static class HostingBoundaryProbe
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStopped = activity =>
             {
+                Interlocked.Increment(ref observedSpanCount);
+                EnsureProbeCheck(!activity.Events.Any(), "acceptance gate: spans must not attach raw-content ActivityEvents");
+                capturedSpanTags.Add($"span={activity.OperationName}|{activity.DisplayName}|{activity.StatusDescription}");
                 foreach (var tag in activity.TagObjects)
                 {
                     capturedSpanTags.Add($"{tag.Key}={tag.Value}");
@@ -300,8 +347,11 @@ public static class HostingBoundaryProbe
                 EnsureProbeCheck(!authResp.Headers.ToString().Contains(canaries[0], StringComparison.Ordinal), "acceptance gate: zero auth header echo");
             }
 
+            EnsureProbeCheck(
+                McpHost.MaxMcpRequestBytes == RequiredMaxMcpBodyBytes,
+                "acceptance gate: MaxMcpRequestBytes must equal 1 MiB");
             var oversizedPayload = """{"jsonrpc":"2.0","id":203,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"gate","version":"1.0"},"io.modelcontextprotocol/clientCapabilities":{}}}}"""
-                .PadRight(McpHost.MaxMcpRequestBytes + 32, ' ');
+                .PadRight(RequiredMaxMcpBodyBytes + 32, ' ');
 
             using (var contentLengthOverReq = CreatePrebuiltModernMcpRequest("/mcp", oversizedPayload, "tools/list", null))
             using (var contentLengthOverResp = await http.SendAsync(contentLengthOverReq, cancellationToken))
@@ -387,6 +437,7 @@ public static class HostingBoundaryProbe
         }
 
         // 4. Verify non-empty span and metric telemetry capture separately and zero canary leakage across both.
+        EnsureProbeCheck(Interlocked.Read(ref observedSpanCount) > 0, "acceptance gate: ActivityListener must observe at least one span");
         EnsureProbeCheck(!capturedSpanTags.IsEmpty, "acceptance gate: ActivityListener must observe span tags");
         EnsureProbeCheck(!capturedMetricTags.IsEmpty, "acceptance gate: MeterListener must observe metric tags");
         foreach (var spanTag in capturedSpanTags)
