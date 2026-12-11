@@ -1868,6 +1868,24 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
 
     await writeFile(
       join(badDatesDir, "Dates.csv"),
+      "Date,Clicks,Impressions,CTR,Position\n2026-12-08,0,20,0%,2\n2026-12-08,0,20,0%,2\n"
+    );
+    const duplicateDateReport = await validateSearchConsoleSnapshot(badDatesDir);
+    assert.equal(duplicateDateReport.ok, false);
+    assert.ok(
+      duplicateDateReport.errors.some((msg) => msg.includes("duplicate Date '2026-12-08'"))
+    );
+
+    await writeFile(
+      join(badDatesDir, "Dates.csv"),
+      "Clicks,Impressions,CTR,Position\n0,20,0%,2\n0,20,0%,2\n"
+    );
+    const multiSummaryReport = await validateSearchConsoleSnapshot(badDatesDir);
+    assert.equal(multiSummaryReport.ok, false);
+    assert.ok(multiSummaryReport.errors.some((msg) => msg.includes("exactly one aggregate row")));
+
+    await writeFile(
+      join(badDatesDir, "Dates.csv"),
       "Date,Clicks,Impressions,CTR,Position\nnot-a-date,0,1,0%,2\n"
     );
     assert.equal((await validateSearchConsoleSnapshot(badDatesDir)).ok, false);

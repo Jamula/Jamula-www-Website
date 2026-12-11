@@ -1344,6 +1344,7 @@ function parsePositionValue(rawValue, impressions) {
 function summarizePerformanceCsv(csvText) {
   const records = parseCsvRecords(csvText);
   const dates = [];
+  const seenDates = new Set();
   let totalClicks = 0;
   let totalImpressions = 0;
   let weightedPositionSum = 0;
@@ -1370,7 +1371,15 @@ function summarizePerformanceCsv(csvText) {
       if (!isValidIsoDate(dateVal)) {
         throw new Error(`Performance CSV contains invalid Date '${dateVal}'.`);
       }
+      if (seenDates.has(dateVal)) {
+        throw new Error(`Performance CSV contains duplicate Date '${dateVal}'.`);
+      }
+      seenDates.add(dateVal);
       dates.push(dateVal);
+    } else if (records.length > 1) {
+      throw new Error(
+        "Summary Performance CSV without a Date column must contain exactly one aggregate row."
+      );
     }
 
     const clicks = parseNonNegativeNumber(clicksRaw, "Clicks");
