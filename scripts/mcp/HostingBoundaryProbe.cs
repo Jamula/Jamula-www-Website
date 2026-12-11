@@ -181,7 +181,7 @@ public static class HostingBoundaryProbe
         {
             var fullManifestPath = Path.GetFullPath(manifestPath);
             // Enforce symlink/reparse-point and trusted-root bounds on the caller-supplied path first.
-            _ = PublicCorpus.LoadFromManifest(fullManifestPath);
+            var initialCorpus = PublicCorpus.LoadFromManifest(fullManifestPath);
 
             var snapshotDir = Path.Join(Path.GetTempPath(), "jamula-gate-" + Guid.NewGuid().ToString("N"));
             var snapshotTechDir = Path.Join(snapshotDir, "tech");
@@ -191,10 +191,11 @@ public static class HostingBoundaryProbe
                 var snapshotManifestPath = Path.Join(snapshotDir, "publication-manifest.json");
                 File.Copy(fullManifestPath, snapshotManifestPath);
                 var sourceTechDir = Path.Join(Path.GetDirectoryName(fullManifestPath)!, "tech");
-                foreach (var mdFile in Directory.EnumerateFiles(sourceTechDir, "*.md"))
+                foreach (var publishedNote in initialCorpus.ListTechNotes())
                 {
-                    var destNotePath = Path.Join(snapshotTechDir, Path.GetFileName(mdFile));
-                    File.Copy(mdFile, destNotePath);
+                    var fileName = $"{publishedNote.Id}.md";
+                    var destNotePath = Path.Join(snapshotTechDir, fileName);
+                    File.Copy(Path.Join(sourceTechDir, fileName), destNotePath);
                     _ = StrictUtf8NoBom.GetString(await File.ReadAllBytesAsync(destNotePath, cancellationToken));
                 }
 
@@ -270,6 +271,7 @@ public static class HostingBoundaryProbe
         CancellationToken cancellationToken)
     {
         long observedSpanCount = 0;
+        long observedSpanEventCount = 0;
         var capturedSpanTags = new ConcurrentBag<string>();
         var capturedMetricTags = new ConcurrentBag<string>();
         string[] canaries =
@@ -286,7 +288,7 @@ public static class HostingBoundaryProbe
             ActivityStopped = activity =>
             {
                 Interlocked.Increment(ref observedSpanCount);
-                EnsureProbeCheck(!activity.Events.Any(), "acceptance gate: spans must not attach raw-content ActivityEvents");
+                Interlocked.Add(ref observedSpanEventCount, activity.Events.Count());
                 capturedSpanTags.Add($"span={activity.OperationName}|{activity.DisplayName}|{activity.StatusDescription}");
                 foreach (var tag in activity.TagObjects)
                 {
@@ -474,6 +476,7 @@ public static class HostingBoundaryProbe
 
         // 4. Verify non-empty span and metric telemetry capture separately and zero canary leakage across both.
         EnsureProbeCheck(Interlocked.Read(ref observedSpanCount) > 0, "acceptance gate: ActivityListener must observe at least one span");
+        EnsureProbeCheck(Interlocked.Read(ref observedSpanEventCount) == 0, "acceptance gate: spans must not attach raw-content ActivityEvents");
         EnsureProbeCheck(!capturedSpanTags.IsEmpty, "acceptance gate: ActivityListener must observe span tags");
         EnsureProbeCheck(!capturedMetricTags.IsEmpty, "acceptance gate: MeterListener must observe metric tags");
         foreach (var spanTag in capturedSpanTags)

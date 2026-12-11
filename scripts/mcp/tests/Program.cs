@@ -2394,6 +2394,8 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
     var frozenM03Dir = CreateFrozenM03Fixture();
     try
     {
+        // Unlisted stray file with invalid UTF-8 bytes in tech/ must be ignored rather than copied into the snapshot
+        File.WriteAllBytes(Path.Combine(frozenM03Dir, "tech", "unlisted-stray.md"), [0xFF, 0xFE, 0x00]);
         var frozenManifestPath = Path.Combine(frozenM03Dir, "publication-manifest.json");
         var receipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(frozenManifestPath);
         Check(receipt.AllChecksPassed &&

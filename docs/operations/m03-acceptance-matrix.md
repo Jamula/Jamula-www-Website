@@ -109,15 +109,15 @@ At PR [#223](https://github.com/Jamula/Jamula-www-Website/pull/223) merge (`fcb3
 | `accelerator-rag` | `1,095 / 1,125` | `97.33%` | `566 / 606` | `93.40%` | `PASS` |
 | `accelerator-api` | `436 / 439` | `99.32%` | `148 / 152` | `97.37%` | `PASS` |
 | `accelerator-apphost` | `36 / 37` | `97.30%` | `12 / 12` | `100.00%` | `PASS` |
-| **`mcp-server`** *(7 measured `.cs` sources including `HostingBoundaryProbe.cs` & `--verify-acceptance-gate`)* | **`2,161 / 2,164`** | **`99.86%`** | **`703 / 738`** | **`95.26%`** | **`PASS`** |
-| **Aggregate (summed counts across all 14 components)** | **`10,887 / 10,982`** | **`99.13%`** | **`4,641 / 4,829`** | **`96.11%`** | **`PASS`** |
+| **`mcp-server`** *(7 measured `.cs` sources including `HostingBoundaryProbe.cs` & `--verify-acceptance-gate`)* | **`2,164 / 2,167`** | **`99.86%`** | **`703 / 738`** | **`95.26%`** | **`PASS`** |
+| **Aggregate (summed counts across all 14 components)** | **`10,890 / 10,985`** | **`99.14%`** | **`4,641 / 4,829`** | **`96.11%`** | **`PASS`** |
 
 #### `mcp-server` per-file Cobertura breakdown
 
 | Source file | Lines covered / valid | Line % | Branches covered / valid | Branch % |
 | --- | ---: | ---: | ---: | ---: |
 | `scripts/mcp/GroundedAdvisor.cs` | `134 / 134` | `100.00%` | `43 / 46` | `93.48%` |
-| `scripts/mcp/HostingBoundaryProbe.cs` | `905 / 905` | `100.00%` | `115 / 116` | `99.14%` |
+| `scripts/mcp/HostingBoundaryProbe.cs` | `908 / 908` | `100.00%` | `115 / 116` | `99.14%` |
 | `scripts/mcp/JamulaMcpTools.cs` | `60 / 60` | `100.00%` | `11 / 12` | `91.67%` |
 | `scripts/mcp/McpGuardrails.cs` | `217 / 217` | `100.00%` | `87 / 102` | `85.29%` |
 | `scripts/mcp/McpTelemetry.cs` | `108 / 108` | `100.00%` | `31 / 34` | `91.18%` |
@@ -132,7 +132,7 @@ Running the exact-artifact acceptance gate CLI offline:
 dotnet run --project scripts/mcp/JamulaMcp.csproj --configuration Release -- --verify-acceptance-gate www/src/content/publication-manifest.json
 ```
 
-validates an immutable snapshot of `publication-manifest.json` and its referenced `tech/*.md` notes using strict UTF-8 decoding (`ownerApproval.status == "approved"`, normalized LF SHA-256 digests of all approved entries, and comparison of the manifest file's normalized LF SHA-256 against `HostingBoundaryProbe.ApprovedM03ManifestSha256`), runs the full loopback security and `/mcp` + `/api/mcp` boundary self-checks (`127.0.0.1` binding, `Host`/`Origin`/`Sec-Fetch-Site` `403`, `Authorization` `401` + zero token echo, `X-Forwarded-*` `403`, exact `1 MiB` `200` + `>1 MiB` chunked/`Content-Length` `413`, `429` rate cap, `503` kill switch, and separate non-empty span + metric checks covering span names, status descriptions, events, and tags with `0` telemetry canary leaks), converts internal HTTP timeouts into failed receipts while propagating caller-requested cancellation, and emits an LF-normalized deterministic JSON acceptance receipt (`exit 0` on pass; `exit 1` with a path-free `failureCode` on stdout and diagnostics on `stderr` on any failure):
+copies `publication-manifest.json` and its published `tech/<id>.md` notes into a per-run temporary snapshot directory and decodes them with strict UTF-8 (`ownerApproval.status == "approved"`, normalized LF SHA-256 digests of all approved entries, and comparison of the manifest file's normalized LF SHA-256 against `HostingBoundaryProbe.ApprovedM03ManifestSha256`), runs the full loopback security and `/mcp` + `/api/mcp` boundary self-checks (`127.0.0.1` binding, `Host`/`Origin`/`Sec-Fetch-Site` `403`, `Authorization` `401` + zero token echo, `X-Forwarded-*` `403`, exact `1 MiB` `200` + `>1 MiB` chunked/`Content-Length` `413`, `429` rate cap, `503` kill switch, and separate non-empty span + metric checks covering span names, status descriptions, zero span events, and tags with `0` telemetry canary leaks), converts internal HTTP timeouts into failed receipts while propagating caller-requested cancellation, and emits an LF-normalized deterministic JSON acceptance receipt (`exit 0` on pass; `exit 1` with a path-free `failureCode` on stdout and diagnostics on `stderr` on any failure):
 
 - `serverVersion`: `"1.0.0+<source-commit-sha>"` (assembly `InformationalVersion` stamped with exact Git source revision)
 - `serverAssemblySha256`: 64-character lowercase SHA-256 digest of the executed `JamulaMcp.dll` binary
