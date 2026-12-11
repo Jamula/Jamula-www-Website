@@ -20,6 +20,7 @@ export function initializeAnalytics(win = window, doc = document) {
   const preferences = doc.querySelector("#analytics-preferences");
   const withdraw = doc.querySelector("#analytics-withdraw");
   const releaseVersion = panel.getAttribute("data-release-version");
+  const analyticsDisabled = panel.getAttribute("data-analytics-disabled") === "true";
   const id =
     win.location.protocol === "https:" && !win.location.port
       ? HOSTS.get(win.location.hostname)
@@ -85,6 +86,21 @@ export function initializeAnalytics(win = window, doc = document) {
     script?.remove();
     clearCookies();
     return wasActive;
+  }
+
+  if (analyticsDisabled) {
+    showPanel(false);
+    preferences.hidden = true;
+    withdraw.hidden = true;
+    accept.disabled = true;
+    try {
+      win.localStorage.removeItem(STORAGE_KEY);
+    } catch (error) {
+      win.console.warn("Analytics consent storage could not be cleared.", error);
+    }
+    stop();
+    report("Optional analytics is off.");
+    return;
   }
 
   function permitted() {

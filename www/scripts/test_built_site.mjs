@@ -9,6 +9,15 @@ import postcss from "postcss";
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const BUILD_DIR = path.resolve(scriptDirectory, "..", "dist");
+const MANIFEST_PATH = path.resolve(
+  scriptDirectory,
+  "..",
+  "src",
+  "content",
+  "publication-manifest.json"
+);
+const DEFAULT_MANIFEST = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+const INQUIRY_EMAIL_PATTERN = /^[a-z0-9._%+-]+@jamula\.net$/;
 const SITE_URL = "https://jamula.net";
 const ALLOWED_HOSTS = new Set(["jamula.net", "www.jamula.net", "jamula.com", "www.jamula.com"]);
 
@@ -273,6 +282,52 @@ function validateOrganizationSchema(page, prefix) {
   return errors;
 }
 
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function validateHomepageInquiry(html, manifest, prefix) {
+  const errors = [];
+  if (manifest?.ownerApproval?.status !== "approved") {
+    errors.push(`${prefix}publication manifest ownerApproval.status must be approved`);
+  }
+  const inquiryEmail = manifest?.baseline?.inquiryEmail;
+  if (typeof inquiryEmail !== "string" || !INQUIRY_EMAIL_PATTERN.test(inquiryEmail)) {
+    errors.push(`${prefix}publication manifest inquiryEmail must match @jamula.net syntax`);
+    return errors;
+  }
+  if (!manifest?.baseline?.body?.includes(`Direct inquiry: ${inquiryEmail}.`)) {
+    errors.push(`${prefix}publication manifest baseline.body must match inquiryEmail`);
+  }
+  const escapedEmail = escapeRegex(inquiryEmail);
+  const escapedOperator = escapeRegex(manifest.baseline?.operatorName ?? "");
+  const contactAnchor = new RegExp(
+    `<a\\b(?=[^>]*\\bhref="mailto:${escapedEmail}")(?=[^>]*\\bdata-analytics-contact\\b)[^>]*>` +
+      `\\s*Contact ${escapedOperator}\\s*<\\/a>`
+  );
+  if (!contactAnchor.test(html)) {
+    errors.push(`${prefix}homepage mailto link must match approved manifest inquiryEmail`);
+  }
+  for (const [, mailtoAddress] of html.matchAll(/\bhref=["']mailto:([^"'?#]+)/gi)) {
+    if (/@(?:www\.)?jamula\.(?:net|com)$/i.test(mailtoAddress) && mailtoAddress !== inquiryEmail) {
+      errors.push(`${prefix}unapproved Jamula mailto address: ${mailtoAddress}`);
+    }
+  }
+  const fallbackPattern = new RegExp(
+    `If the email link does not open your mail app, copy this address:\\s+` +
+      `(<span\\b[^>]*class="next__email"[^>]*>)${escapedEmail}<\\/span>`
+  );
+  const fallbackMatch = html.match(fallbackPattern);
+  if (!fallbackMatch) {
+    errors.push(
+      `${prefix}homepage visible fallback email must match approved manifest inquiryEmail`
+    );
+  } else if (/\b(?:hidden\b|aria-hidden=|style=)/i.test(fallbackMatch[1])) {
+    errors.push(`${prefix}homepage fallback email must remain visible`);
+  }
+  return errors;
+}
+
 function validateSitemaps(root, canonicalRoutes) {
   const errors = [];
   const robotsPath = path.join(root, "robots.txt");
@@ -387,7 +442,7 @@ function validateSitemaps(root, canonicalRoutes) {
   return errors;
 }
 
-function validateSite(siteDirectory) {
+function validateSite(siteDirectory, manifest = DEFAULT_MANIFEST) {
   const root = path.resolve(siteDirectory);
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
     return [`built site directory does not exist: ${root}`];
@@ -403,7 +458,8 @@ function validateSite(siteDirectory) {
   collectHtml(root);
   if (htmlFiles.length === 0) return ["built site contains no HTML routes"];
 
-  const pages = new Map(htmlFiles.map((file) => [file, parsePage(fs.readFileSync(file, "utf8"))]));
+  const rawPages = new Map(htmlFiles.map((file) => [file, fs.readFileSync(file, "utf8")]));
+  const pages = new Map([...rawPages].map(([file, html]) => [file, parsePage(html)]));
   const canonicalRoutes = {};
   const errors = [];
 
@@ -489,6 +545,7 @@ function validateSite(siteDirectory) {
     }
     if (file === path.join(root, "index.html")) {
       errors.push(...validateOrganizationSchema(page, prefix));
+      errors.push(...validateHomepageInquiry(rawPages.get(file), manifest, prefix));
     }
 
     const canonical = page.canonicals.length === 1 ? page.canonicals[0] : `${SITE_URL}/${relative}`;
@@ -1049,6 +1106,75 @@ test("Organization schema validation rejects invalid JSON, wrong identity, and e
       assert.match(validateSite(root).join("\n"), mutation.diagnostic);
     });
   }
+});
+
+test("homepage inquiry validation enforces manifest approval, @jamula.net syntax, and cutover parity", async (t) => {
+  const currentEmail = DEFAULT_MANIFEST.baseline.inquiryEmail;
+  const candidateEmail =
+    currentEmail === "hello@jamula.net" ? "inquiries@jamula.net" : "hello@jamula.net";
+  const cloneManifest = (overrides = {}) => ({
+    ...structuredClone(DEFAULT_MANIFEST),
+    ...overrides,
+  });
+
+  await t.test("rejects unapproved manifest status", () => {
+    const manifest = cloneManifest({
+      ownerApproval: { ...DEFAULT_MANIFEST.ownerApproval, status: "pending" },
+    });
+    assert.ok(
+      validateSite(BUILD_DIR, manifest).includes(
+        "index.html: publication manifest ownerApproval.status must be approved"
+      )
+    );
+  });
+
+  await t.test("rejects non-@jamula.net or malformed inquiry addresses", () => {
+    for (const badEmail of ["hello@jamula.com", "invalid-address", "HELLO@jamula.net"]) {
+      const manifest = cloneManifest({
+        baseline: { ...DEFAULT_MANIFEST.baseline, inquiryEmail: badEmail },
+      });
+      assert.deepEqual(validateSite(BUILD_DIR, manifest), [
+        "index.html: publication manifest inquiryEmail must match @jamula.net syntax",
+      ]);
+    }
+  });
+
+  await t.test("detects drift before rebuild and passes atomically on cutover", (subtest) => {
+    const root = copyBuild(subtest);
+    const file = builtPage(root);
+    const cutoverManifest = cloneManifest({
+      baseline: {
+        ...DEFAULT_MANIFEST.baseline,
+        inquiryEmail: candidateEmail,
+        body: DEFAULT_MANIFEST.baseline.body.replaceAll(currentEmail, candidateEmail),
+      },
+    });
+    const driftErrors = validateSite(root, cutoverManifest);
+    assert.ok(
+      driftErrors.includes(
+        "index.html: homepage mailto link must match approved manifest inquiryEmail"
+      )
+    );
+    assert.ok(
+      driftErrors.includes(`index.html: unapproved Jamula mailto address: ${currentEmail}`)
+    );
+    assert.ok(
+      driftErrors.includes(
+        "index.html: homepage visible fallback email must match approved manifest inquiryEmail"
+      )
+    );
+
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll(currentEmail, candidateEmail));
+    assert.deepEqual(validateSite(root, cutoverManifest), []);
+
+    fs.writeFileSync(
+      file,
+      fs.readFileSync(file, "utf8").replace('class="next__email"', 'class="next__email" hidden')
+    );
+    assert.deepEqual(validateSite(root, cutoverManifest), [
+      "index.html: homepage fallback email must remain visible",
+    ]);
+  });
 });
 
 test("external third-party resources are rejected", (t) => {

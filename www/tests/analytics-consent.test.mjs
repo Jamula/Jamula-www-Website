@@ -48,6 +48,7 @@ function harness({
   gpc = false,
   storage: sharedStorage,
   releaseVersion = "0.1.0",
+  analyticsDisabled,
 } = {}) {
   const elements = new Map(
     ["consent", "status", "accept", "reject", "preferences", "withdraw"].map((name) => [
@@ -61,6 +62,14 @@ function harness({
   const timers = new Map();
   if (releaseVersion) {
     elements.get("#analytics-consent").setAttribute("data-release-version", releaseVersion);
+  }
+  if (analyticsDisabled !== undefined) {
+    elements
+      .get("#analytics-consent")
+      .setAttribute(
+        "data-analytics-disabled",
+        analyticsDisabled === true ? "true" : String(analyticsDisabled)
+      );
   }
   const storage = sharedStorage ?? new Map(stored === undefined ? [] : [[KEY, stored]]);
   const win = new EventTarget();
@@ -518,7 +527,111 @@ test("tag load failure disables analytics and reports the failure", () => {
   assert.equal(h.scripts.length, 1);
 });
 
+test("opt-in kill switch hides controls, clears prior grant and owned cookies, and blocks GA4", async (t) => {
+  for (const [label, url, id] of [
+    ["net apex", "https://jamula.net/", "G-7JW27J2XSW"],
+    ["net www", "https://www.jamula.net/", "G-7JW27J2XSW"],
+    ["com apex", "https://jamula.com/", "G-90MTZQ2EXX"],
+    ["com www", "https://www.jamula.com/", "G-90MTZQ2EXX"],
+    ["local unmapped", "http://localhost:4321/", undefined],
+  ]) {
+    await t.test(label, () => {
+      const host = new URL(url).hostname;
+      const h = harness({
+        url,
+        stored: JSON.stringify(receipt({ host })),
+        analyticsDisabled: true,
+      });
+      h.storage.set("unrelated-preference", "preserved");
+      h.elements.get("#analytics-consent").hidden = false;
+      h.elements.get("#analytics-preferences").hidden = false;
+      h.elements.get("#analytics-preferences").setAttribute("aria-expanded", "true");
+      h.elements.get("#analytics-withdraw").hidden = false;
+      h.win.dataLayer = [["existing"]];
+      h.win.gtag = () => {
+        throw new Error("prior gtag must be neutralized");
+      };
+
+      h.init();
+      h.click("preferences");
+      h.click("accept");
+      h.click("reject");
+      h.click("withdraw");
+      h.contactClick();
+      h.storageEvent();
+      h.doc.dispatchEvent(new Event("visibilitychange"));
+      h.win.gtag();
+
+      assert.equal(h.elements.get("#analytics-consent").hidden, true);
+      assert.equal(h.elements.get("#analytics-preferences").hidden, true);
+      assert.equal(h.elements.get("#analytics-preferences").getAttribute("aria-expanded"), "false");
+      assert.equal(h.elements.get("#analytics-withdraw").hidden, true);
+      assert.equal(h.elements.get("#analytics-accept").disabled, true);
+      assert.equal(h.storage.has(KEY), false);
+      assert.equal(h.storage.get("unrelated-preference"), "preserved");
+      assert.deepEqual(h.scripts, []);
+      assert.deepEqual(h.commands(), []);
+      assert.equal(h.win.reloads, 0);
+      assert.equal(h.status(), "Optional analytics is off.");
+
+      if (id) {
+        assert.equal(h.win[`ga-disable-${id}`], true);
+        assert.deepEqual(h.cookies, [
+          "jamula_ga=; Max-Age=0; Path=/; Secure; SameSite=Lax",
+          `jamula_ga_${id.slice(2)}=; Max-Age=0; Path=/; Secure; SameSite=Lax`,
+        ]);
+      } else {
+        assert.deepEqual(h.cookies, []);
+      }
+    });
+  }
+});
+
+test("kill switch still blocks GA4 and clears cookies when localStorage removal throws", () => {
+  const h = harness({
+    stored: JSON.stringify(receipt()),
+    analyticsDisabled: true,
+  });
+  h.win.localStorage.removeItem = () => {
+    throw new Error("storage blocked");
+  };
+  h.init();
+  h.click("accept");
+  h.contactClick();
+  assert.equal(h.elements.get("#analytics-consent").hidden, true);
+  assert.equal(h.elements.get("#analytics-preferences").hidden, true);
+  assert.equal(h.elements.get("#analytics-withdraw").hidden, true);
+  assert.equal(h.win["ga-disable-G-7JW27J2XSW"], true);
+  assert.deepEqual(h.scripts, []);
+  assert.deepEqual(h.cookies, [
+    "jamula_ga=; Max-Age=0; Path=/; Secure; SameSite=Lax",
+    "jamula_ga_7JW27J2XSW=; Max-Age=0; Path=/; Secure; SameSite=Lax",
+  ]);
+  assert.equal(h.warnings.length, 1);
+  assert.equal(h.status(), "Optional analytics is off.");
+});
+
+test("non-true data-analytics-disabled attribute preserves normal consent-gate behavior", () => {
+  const h = harness({ analyticsDisabled: "false" });
+  h.init();
+  assert.equal(h.elements.get("#analytics-consent").hidden, false);
+  assert.equal(h.elements.get("#analytics-preferences").hidden, false);
+  assert.equal(h.elements.get("#analytics-withdraw").hidden, false);
+  h.click("accept");
+  assert.equal(h.scripts.length, 1);
+});
+
 test("built pages expose accessible consent controls without unconditional Google resources", async () => {
+  const componentSource = await readFile(
+    new URL("../src/components/AnalyticsConsent.astro", import.meta.url),
+    "utf8"
+  );
+  assert.match(
+    componentSource,
+    /import\.meta\.env\.PUBLIC_ANALYTICS_DISABLED\s*===\s*"1"\s*\?\s*"true"\s*:\s*undefined/
+  );
+  assert.match(componentSource, /data-analytics-disabled=\{analyticsDisabled\}/);
+
   for (const page of ["index.html", "privacy/index.html", "404.html"]) {
     const html = await readFile(new URL(`../dist/${page}`, import.meta.url), "utf8");
     const nodes = [];
@@ -536,6 +649,7 @@ test("built pages expose accessible consent controls without unconditional Googl
       assert.equal(attrs(button).tabindex, undefined);
     }
     assert.equal(attrs(byId("analytics-consent"))["aria-labelledby"], "analytics-heading");
+    assert.equal(attrs(byId("analytics-consent"))["data-analytics-disabled"], undefined);
     assert.equal(attrs(byId("analytics-preferences"))["aria-controls"], "analytics-consent");
     assert.equal(attrs(byId("analytics-status")).role, "status");
     assert.ok(nodes.some((node) => node.tagName === "noscript"));

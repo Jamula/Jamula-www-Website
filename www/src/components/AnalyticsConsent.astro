@@ -4,6 +4,7 @@ interface Props {
 }
 
 const { releaseVersion } = Astro.props;
+const analyticsDisabled = import.meta.env.PUBLIC_ANALYTICS_DISABLED === "1" ? "true" : undefined;
 ---
 
 <div class="analytics">
@@ -26,6 +27,7 @@ const { releaseVersion } = Astro.props;
     id="analytics-consent"
     aria-labelledby="analytics-heading"
     data-release-version={releaseVersion}
+    data-analytics-disabled={analyticsDisabled}
     hidden
   >
     <h2 id="analytics-heading">Your analytics choice</h2>
