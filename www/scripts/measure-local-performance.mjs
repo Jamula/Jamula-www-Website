@@ -641,9 +641,9 @@ function extractJsModuleRefs(jsText) {
   const withoutComments = jsText.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
   const refs = [];
   for (const match of withoutComments.matchAll(
-    /(?:import|export)\s+(?:[^"';]*?\s+from\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g
+    /\bimport\s*(?:["']([^"']+)["']|\(\s*["']([^"']+)["']\s*\))|\b(?:import|export)(?:[\s*{][^"';]*?from)\s*["']([^"']+)["']/g
   )) {
-    const candidate = (match[1] || match[2] || "").trim();
+    const candidate = (match[1] || match[2] || match[3] || "").trim();
     if (/^(?:\/|\.\.?\/|https?:\/\/)/i.test(candidate)) {
       refs.push(candidate);
     }
@@ -1428,6 +1428,17 @@ function isHealthyPendingDiscoveryStatus(statusText) {
   );
 }
 
+function isHealthyAlternateAliasStatus(statusText, protocol) {
+  if (isHealthyPendingDiscoveryStatus(statusText)) {
+    return true;
+  }
+  const normalized = statusText.trim().replace(/^page is not indexed:\s*/i, "");
+  if (/^alternate page with proper canonical tag$/i.test(normalized)) {
+    return true;
+  }
+  return protocol === "http:" && /^page with redirect$/i.test(normalized);
+}
+
 function isUnsetSelectedCanonical(selectedCanonical) {
   return selectedCanonical === "" || /^(?:n\/a|none|inspected url)$/i.test(selectedCanonical);
 }
@@ -1644,19 +1655,23 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
       } else if (isIndexed) {
         technicalDefects.push(`Non-canonical or excluded URL is indexed: ${pageUrl}`);
       } else {
-        if (/\b5\d\d\b|server error/i.test(statusText)) {
-          technicalDefects.push(`Server crawl error on ${pageUrl}: ${statusText}`);
-        }
         let parsedAlias = null;
         try {
           parsedAlias = new URL(pageUrl);
         } catch {
           parsedAlias = null;
         }
-        if (parsedAlias && APPROVED_SITE_HOSTS.has(parsedAlias.hostname.toLowerCase())) {
-          const expectedAliasCanonical = `${CANONICAL_ORIGIN}${parsedAlias.pathname}`;
+        const expectedAliasCanonical =
+          parsedAlias && APPROVED_SITE_HOSTS.has(parsedAlias.hostname.toLowerCase())
+            ? `${CANONICAL_ORIGIN}${parsedAlias.pathname}`
+            : null;
+        if (expectedAliasCanonical && expectedSet.has(expectedAliasCanonical)) {
+          if (!isHealthyAlternateAliasStatus(statusText, parsedAlias.protocol)) {
+            technicalDefects.push(
+              `Alternate-host route ${pageUrl} failed crawl/indexing check: ${statusText || "missing indexing status"}`
+            );
+          }
           if (
-            expectedSet.has(expectedAliasCanonical) &&
             !isUnsetSelectedCanonical(selectedCanonical) &&
             selectedCanonical !== expectedAliasCanonical
           ) {
@@ -1664,6 +1679,8 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
               `Canonical mismatch on alternate host ${pageUrl}: expected '${expectedAliasCanonical}', received '${selectedCanonical}'`
             );
           }
+        } else if (/\b5\d\d\b|server error/i.test(statusText)) {
+          technicalDefects.push(`Server crawl error on ${pageUrl}: ${statusText}`);
         }
       }
     }

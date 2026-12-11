@@ -1433,6 +1433,26 @@ test("SeoDistAudit_FlagsDirectoryRobotsSitemapAndHtmlDefects", async () => {
     assert.ok(crawlerBlockedAudit.errors.some((msg) => msg.includes("initial fonts")));
     assert.ok(crawlerBlockedAudit.errors.some((msg) => msg.includes("initial imagery size")));
 
+    const compactImportsDist = join(root, "compact-imports");
+    await createMinimalValidDistFixture(compactImportsDist);
+    const halfJsChunk = Math.floor(JS_ROUTE_BUDGET_BYTES / 2) + 64;
+    await writeFile(
+      join(compactImportsDist, "compact-a.mjs"),
+      `export const a="${"a".repeat(halfJsChunk)}";`
+    );
+    await writeFile(
+      join(compactImportsDist, "compact-b.mjs"),
+      `export const b="${"b".repeat(halfJsChunk)}";`
+    );
+    await writeFile(join(compactImportsDist, "compact-c.mjs"), "export const c=1;");
+    await writeFile(
+      join(compactImportsDist, "analytics-consent.js"),
+      'import"./compact-c.mjs";import("./compact-c.mjs");import{a}from"./compact-a.mjs";export*from"./compact-b.mjs";void a;'
+    );
+    const compactImportsAudit = await auditBuiltSeoBaseline(compactImportsDist);
+    assert.equal(compactImportsAudit.ok, false);
+    assert.ok(compactImportsAudit.errors.every((msg) => msg.includes("JavaScript size")));
+
     const malformedXmlDist = join(root, "malformed-xml");
     await createMinimalValidDistFixture(malformedXmlDist);
     await writeFile(
@@ -1598,6 +1618,18 @@ test("SearchConsoleValidator_ClassifiesZeroAndLowImpressionsAsInsufficientEviden
         status: "Alternate page with proper canonical tag",
         googleSelectedCanonical: "https://jamula.net/",
       },
+      {
+        url: "http://jamula.net/privacy/",
+        indexed: false,
+        status: "Page with redirect",
+        googleSelectedCanonical: "N/A",
+      },
+      {
+        url: "https://jamula.com/tech/",
+        indexed: false,
+        status: "Discovered - currently not indexed",
+        googleSelectedCanonical: "N/A",
+      },
     ],
   });
   assert.equal(zeroReport.ok, true, JSON.stringify(zeroReport.errors));
@@ -1751,7 +1783,7 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
       { url: "https://jamula.net/", indexed: true, status: "Indexed" },
       { url: "https://jamula.net/privacy/", indexed: false, status: "" },
       { url: "https://jamula.com/", indexed: true, status: "Indexed" },
-      { url: "https://www.jamula.com/", indexed: false, status: "Server error (5xx)" },
+      { url: "https://www.jamula.com/nonexistent", indexed: false, status: "Server error (5xx)" },
       {
         url: "https://www.jamula.net/privacy/",
         indexed: false,
@@ -1770,6 +1802,38 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
       msg.includes("Canonical mismatch on alternate host https://www.jamula.net/privacy/")
     )
   );
+
+  for (const alternateFailureStatus of [
+    "Blocked by robots.txt",
+    "Excluded by ‘noindex’ tag",
+    "Not found (404)",
+  ]) {
+    const alternateFailureReport = await validateSearchConsoleSnapshot({
+      property: CANONICAL_GSC_PROPERTY,
+      startDate: "2026-12-07",
+      endDate: "2026-12-10",
+      sitemapUrl: CANONICAL_SITEMAP_INDEX_URL,
+      sitemapStatus: "Success",
+      performance: { clicks: 2, impressions: 40, ctr: "5%", position: 3.1 },
+      pages: [
+        ...createHealthyIndexingPages({ allIndexed: true }),
+        {
+          url: "https://www.jamula.net/privacy/",
+          indexed: false,
+          status: alternateFailureStatus,
+          googleSelectedCanonical: "https://jamula.net/privacy/",
+        },
+      ],
+    });
+    assert.equal(alternateFailureReport.ok, false);
+    assert.equal(alternateFailureReport.status, "failed");
+    assert.deepEqual(alternateFailureReport.errors, []);
+    assert.equal(alternateFailureReport.technicalDefects.length, 1);
+    assert.match(
+      alternateFailureReport.technicalDefects[0],
+      /Alternate-host route https:\/\/www\.jamula\.net\/privacy\/ failed crawl\/indexing check/
+    );
+  }
   for (const fragment of [
     "Expected Search Console property",
     "Invalid Search Console date window",
