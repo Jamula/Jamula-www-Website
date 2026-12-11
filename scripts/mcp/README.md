@@ -71,8 +71,29 @@ explicit outcomes, and grounded responses record content-free
 ## Run or verify offline
 
 ```powershell
-dotnet run --project scripts\mcp\JamulaMcp.csproj --configuration Release -- --port 5180
-dotnet run --project scripts\mcp\JamulaMcp.csproj --configuration Release -- --verify-corpus www\src\content\publication-manifest.json
-dotnet run --project scripts\mcp\JamulaMcp.csproj --configuration Release -- --probe-hosting-boundary
-dotnet run --project scripts\mcp\tests\JamulaMcp.Tests.csproj --configuration Release
+dotnet run --project scripts/mcp/JamulaMcp.csproj --configuration Release -- --port 5180
+dotnet run --project scripts/mcp/JamulaMcp.csproj --configuration Release -- --verify-corpus www/src/content/publication-manifest.json
+dotnet run --project scripts/mcp/JamulaMcp.csproj --configuration Release -- --probe-hosting-boundary
+dotnet run --project scripts/mcp/JamulaMcp.csproj --configuration Release -- --verify-acceptance-gate www/src/content/publication-manifest.json
+dotnet run --project scripts/mcp/tests/JamulaMcp.Tests.csproj --configuration Release
 ```
+
+`--verify-acceptance-gate <manifest-path>` copies `publication-manifest.json`
+and its published `tech/<id>.md` notes into a per-run temporary snapshot
+directory, decodes those snapshot files with strict UTF-8 (rejecting invalid
+UTF-8 or UTF-16 byte-order-mark re-encodings), validates
+`ownerApproval.status == "approved"`, normalized LF SHA-256 digests for all
+approved entries, and comparison of the manifest file's normalized LF SHA-256
+against `HostingBoundaryProbe.ApprovedM03ManifestSha256`, runs the loopback
+security and `/mcp` + `/api/mcp` boundary self-checks (`127.0.0.1` binding,
+`Host`/`Origin`/`Sec-Fetch-Site` `403`, `Authorization` `401`, `X-Forwarded-*`
+`403`, exact `1 MiB` `200` and `>1 MiB` chunked/`Content-Length` `413`, `429`
+rate cap, `503` kill switch, and separate non-empty span + metric checks covering
+span names, status descriptions, zero span events, and tags with `0` telemetry
+canary leaks), and prints an LF-normalized deterministic JSON acceptance receipt
+containing `serverVersion`, `serverAssemblySha256`, `manifestVersion`,
+`manifestSha256`, `approvedEntryDigests`, `allChecksPassed`,
+`localLoopbackAccepted: true`, `publicHostingAuthorized: false`, and
+`publicExposureBlockers` (plus a path-free `failureCode` on failure, with
+diagnostics written separately to `stderr`), exiting `0` when all local M03
+acceptance invariants pass and `1` on any failure.

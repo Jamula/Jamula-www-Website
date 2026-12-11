@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -2235,6 +2236,459 @@ await RunAsync("HostingBoundaryProbe_VerifiesTopologiesFailClosedControlsAndCliB
     Check(cliExplicitExit == 0 &&
           cliExplicitOutput.ToString().Contains("\"managed-api-prefix-rewrite\"", StringComparison.Ordinal),
         "CLI --probe-hosting-boundary <manifestPath> must exit 0");
+});
+
+await RunAsync("AcceptanceGate_VerifiesExactArtifactReceiptLoopbackControlsAndFailClosedPaths", async () =>
+{
+    const string FrozenM03ManifestJson = """
+{
+  "schemaVersion": 1,
+  "manifestVersion": "2026-12-05.1",
+  "ownerApproval": {
+    "status": "approved",
+    "approver": "Cyrus Jamula",
+    "approvedDate": "2026-11-26",
+    "scope": "Approved baseline company metadata and published /tech/ notes on jamula.net; does not authorize unapproved claims, contact-address changes, or public MCP hosting."
+  },
+  "baseline": {
+    "id": "overview",
+    "name": "Jamula",
+    "operatorName": "Jamula, Inc.",
+    "founder": "Cyrus Jamula",
+    "title": "Jamula — AI Strategy, Custom Software & Cloud Consulting",
+    "pageTitle": "AI Strategy, Custom Software & Cloud Consulting",
+    "metaDescription": "Jamula works across AI strategy, custom software, and cloud consulting in a single engagement — so what we recommend is also what we build and run.",
+    "canonicalUrl": "https://jamula.net/",
+    "llmsIndexUrl": "https://jamula.net/llms.txt",
+    "llmsFullUrl": "https://jamula.net/llms-full.txt",
+    "inquiryEmail": "spam@jamula.net",
+    "publishedDate": "2026-11-02",
+    "summary": "Jamula, Inc. provides AI strategy, custom software, and cloud consulting in a single engagement.",
+    "overviewSummary": "Jamula, Inc. works across AI strategy, custom software, and cloud consulting in a single engagement.",
+    "body": "Organizations exploring AI often receive advice that stops before it reaches their systems. Jamula works across AI strategy, custom software, and cloud infrastructure in a single engagement, so what we recommend is also what we build and run. Founded by Cyrus Jamula. Direct inquiry: spam@jamula.net.",
+    "offeringLead": "Jamula works across AI strategy, custom software, and cloud consulting in a single engagement, so what we recommend is also what we build and run.",
+    "responsibleAiSummary": "Jamula starts by checking whether incomplete data, unclear objectives, or untested assumptions are the real problem. We do not claim AI is safe by default, and we do not claim any particular AI implementation is safe until we can evaluate it against something measurable.",
+    "disciplines": [
+      {
+        "name": "AI Strategy",
+        "highlights": [
+          "Evaluation of AI fit for a specific business problem",
+          "Identification of the right approach, tools, and level of investment",
+          "Honest characterization of limitations and conditions for success",
+          "A decision frame that survives scrutiny — internally and from customers"
+        ]
+      },
+      {
+        "name": "Custom Software",
+        "highlights": [
+          "Design and development of purpose-built applications and integrations",
+          "Architecture that separates your business logic from the platforms it runs on",
+          "Delivery with clear scope, a testable definition of done, and documented handoffs",
+          "Software built to be operated, maintained, and eventually replaced — not locked in"
+        ]
+      },
+      {
+        "name": "Cloud Consulting",
+        "highlights": [
+          "Infrastructure design and implementation for cloud-hosted software and AI workloads",
+          "Cost, reliability, and operations planning — including the assumptions behind each tradeoff",
+          "Documentation sufficient to run, audit, and transfer the infrastructure",
+          "A path that keeps your options open"
+        ]
+      }
+    ],
+    "corePages": [
+      {
+        "id": "home",
+        "title": "Home",
+        "canonicalUrl": "https://jamula.net/",
+        "summary": "Integrated AI strategy, custom software, and cloud consulting overview."
+      },
+      {
+        "id": "tech",
+        "title": "Technical notes",
+        "canonicalUrl": "https://jamula.net/tech/",
+        "summary": "Architecture and engineering notes from Jamula."
+      },
+      {
+        "id": "privacy",
+        "title": "Website analytics privacy",
+        "canonicalUrl": "https://jamula.net/privacy/",
+        "summary": "Optional consent-gated analytics notice and withdrawal controls."
+      },
+      {
+        "id": "llms-full",
+        "title": "Full text index",
+        "canonicalUrl": "https://jamula.net/llms-full.txt",
+        "summary": "Complete plain-text compilation of approved public pages and technical notes."
+      }
+    ]
+  },
+  "entries": [
+    {
+      "id": "evidence-gated-static-delivery",
+      "kind": "tech-note",
+      "sourcePath": "tech/evidence-gated-static-delivery.md",
+      "canonicalUrl": "https://jamula.net/tech/evidence-gated-static-delivery/",
+      "status": "published",
+      "publishedDate": "2026-11-26",
+      "sha256": "d163faacc6fb59aa166faaad1c6290926131bd5a285c55629cfdcb2b573fe1da",
+      "approval": {
+        "status": "approved",
+        "approver": "Cyrus Jamula",
+        "approvedDate": "2026-11-26",
+        "provenance": "PR #195 / M01.04 static Content Collection baseline"
+      }
+    }
+  ]
+}
+""";
+
+    const string FrozenM03NoteMarkdown = """
+---
+title: "Evidence-gated static delivery and zero-inference-cost MCP"
+description: "How Jamula structures public-site delivery, secretless pull-request artifact verification, and machine-readable discovery without server-side CMS state."
+publishedDate: "2026-11-26"
+summary: "Architectural overview of the repository's static Astro publishing pipeline, .NET 11 archive and governance verification, and caller-brings-model discovery endpoints."
+---
+
+## Why build-time publishing replaces bespoke CMS state
+
+Public technical notes on `jamula.net` are authored as version-controlled Markdown in Astro Content Collections rather than stored in a mutable runtime database. Drafts and reviews follow the same pull-request, governance, and exact-revision approval workflow as application source code, and approved entries compile into static HTML at build time.
+
+Eliminating an administrative database and authenticated runtime editor from the public website removes credential-stuffing, session-fixation, and server-side injection paths from the public origin while keeping hosting within static-site boundaries.
+
+## Secretless pull-request build and trusted preview verification
+
+Pull-request builds compile the static artifact without access to deployment environments or secrets. A separate default-branch `workflow_run` pipeline downloads the SHA-bound build archive, verifies its SHA-256 digest against GitHub metadata, and validates every ZIP central-directory entry, CRC32 checksum, path boundary, and `staticwebapp.config.json` parity through a zero-dependency `.NET 11` validator before uploading to an isolated numbered preview environment.
+
+Production releases never promote a preview environment. Instead, an authorized `workflow_dispatch` run on `main` builds a single immutable artifact, stamps `/release.json`, deploys to the approved `.net` and `.com` Static Web Apps, and verifies live Content Security Policy headers and release metadata before publishing the immutable GitHub Release tag.
+
+## Machine-readable discovery without hosted inference spend
+
+Rather than operating an unauthenticated public chat model on the website origin, Jamula publishes static `/llms.txt` and `/llms-full.txt` indexes alongside a read-only `.NET 11` Model Context Protocol (`MCP`) server built on the official C# MCP SDK and `Microsoft.Extensions.AI` abstractions.
+
+In this caller-brings-model pattern, external MCP clients supply their own language model tokens while the Jamula MCP server performs deterministic, path-confined search and citation lookup over approved repository Markdown with content-suppressed OpenTelemetry metrics.
+""";
+
+    var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+    string CreateFrozenM03Fixture()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "jamula-frozen-m03-" + Guid.NewGuid().ToString("N"));
+        var techDir = Path.Combine(dir, "tech");
+        Directory.CreateDirectory(techDir);
+        var normalizedManifest = FrozenM03ManifestJson.Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
+        var normalizedNote = FrozenM03NoteMarkdown.Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
+        File.WriteAllBytes(Path.Combine(dir, "publication-manifest.json"), utf8NoBom.GetBytes(normalizedManifest));
+        File.WriteAllBytes(Path.Combine(techDir, "evidence-gated-static-delivery.md"), utf8NoBom.GetBytes(normalizedNote));
+        return dir;
+    }
+
+    await ThrowsAsync<ArgumentException>(
+        () => HostingBoundaryProbe.VerifyAcceptanceGateAsync(" "),
+        "manifestPath");
+    Check(await McpHost.RunMainAsync(["--verify-acceptance-gate"]) == 2,
+        "CLI --verify-acceptance-gate without manifest path must exit 2");
+    Check(await McpHost.RunMainAsync(["--verify-acceptance-gate", " "]) == 2,
+        "CLI --verify-acceptance-gate with blank manifest path must exit 2");
+
+    var frozenM03Dir = CreateFrozenM03Fixture();
+    try
+    {
+        // Unlisted stray file with invalid UTF-8 bytes in tech/ must be ignored rather than copied into the snapshot
+        File.WriteAllBytes(Path.Combine(frozenM03Dir, "tech", "unlisted-stray.md"), [0xFF, 0xFE, 0x00]);
+        var frozenManifestPath = Path.Combine(frozenM03Dir, "publication-manifest.json");
+        var receipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(frozenManifestPath);
+        Check(receipt.AllChecksPassed &&
+              receipt.LocalLoopbackAccepted &&
+              !receipt.PublicHostingAuthorized &&
+              receipt.FailureCode is null &&
+              receipt.DiagnosticDetail is null &&
+              !string.IsNullOrWhiteSpace(receipt.ServerVersion) &&
+              receipt.ServerAssemblySha256.Length == 64 &&
+              receipt.ManifestVersion == "2026-12-05.1" &&
+              receipt.ManifestSha256 == HostingBoundaryProbe.ApprovedM03ManifestSha256 &&
+              receipt.ApprovedEntryDigests.TryGetValue("evidence-gated-static-delivery", out var noteDigest) &&
+              noteDigest == "d163faacc6fb59aa166faaad1c6290926131bd5a285c55629cfdcb2b573fe1da" &&
+              receipt.PublicExposureBlockers.Count == 5,
+            "passing acceptance gate receipt must verify server provenance, frozen M03 manifest, entry digests, loopback acceptance, and public-hosting block");
+
+        using var cliPassOutput = new StringWriter();
+        var cliPassExit = await McpHost.RunMainAsync(
+            ["--verify-acceptance-gate", frozenManifestPath],
+            output: cliPassOutput);
+        var cliPassRaw = cliPassOutput.ToString();
+        Check(cliPassExit == 0 &&
+              !cliPassRaw.Contains("\r\n", StringComparison.Ordinal) &&
+              cliPassRaw == HostingBoundaryProbe.SerializeAcceptanceReceipt(receipt) + "\n",
+            "CLI --verify-acceptance-gate must exit 0 and emit LF-normalized byte-identical JSON receipt");
+
+        using (var parsedReceipt = JsonDocument.Parse(cliPassRaw))
+        {
+            var root = parsedReceipt.RootElement;
+            Check(root.GetProperty("serverVersion").GetString() == receipt.ServerVersion &&
+                  root.GetProperty("serverAssemblySha256").GetString() == receipt.ServerAssemblySha256 &&
+                  root.GetProperty("manifestVersion").GetString() == "2026-12-05.1" &&
+                  root.GetProperty("manifestSha256").GetString() == HostingBoundaryProbe.ApprovedM03ManifestSha256 &&
+                  root.GetProperty("approvedEntryDigests").GetProperty("evidence-gated-static-delivery").GetString() ==
+                      "d163faacc6fb59aa166faaad1c6290926131bd5a285c55629cfdcb2b573fe1da" &&
+                  root.GetProperty("allChecksPassed").GetBoolean() &&
+                  root.GetProperty("localLoopbackAccepted").GetBoolean() &&
+                  !root.GetProperty("publicHostingAuthorized").GetBoolean() &&
+                  root.GetProperty("publicExposureBlockers").GetArrayLength() == 5 &&
+                  !root.TryGetProperty("failureCode", out _) &&
+                  !root.TryGetProperty("diagnosticDetail", out _),
+                "serialized acceptance receipt must expose exact required JSON contract");
+        }
+
+        // UTF-16 LE BOM re-encoding of the exact approved M03 manifest -> fail closed with manifest_invalid_utf8
+        var utf16Dir = CreateFrozenM03Fixture();
+        try
+        {
+            var utf16ManifestPath = Path.Combine(utf16Dir, "publication-manifest.json");
+            var exactText = File.ReadAllText(utf16ManifestPath, utf8NoBom);
+            File.WriteAllText(utf16ManifestPath, exactText, Encoding.Unicode);
+            var utf16Receipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(utf16ManifestPath);
+            Check(!utf16Receipt.AllChecksPassed &&
+                  !utf16Receipt.LocalLoopbackAccepted &&
+                  !utf16Receipt.PublicHostingAuthorized &&
+                  utf16Receipt.FailureCode == "manifest_invalid_utf8" &&
+                  !string.IsNullOrWhiteSpace(utf16Receipt.DiagnosticDetail),
+                "UTF-16 BOM manifest re-encoding must fail closed with manifest_invalid_utf8");
+        }
+        finally
+        {
+            Directory.Delete(utf16Dir, recursive: true);
+        }
+
+        // Equivalent missing-manifest failures from different checkout paths must emit byte-identical receipts
+        var missingPathA = Path.Combine(Path.GetTempPath(), "checkout-alpha-" + Guid.NewGuid().ToString("N"), "publication-manifest.json");
+        var missingPathB = Path.Combine(Path.GetTempPath(), "checkout-bravo-" + Guid.NewGuid().ToString("N"), "publication-manifest.json");
+        var missingReceiptA = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(missingPathA);
+        var missingReceiptB = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(missingPathB);
+        Check(!missingReceiptA.AllChecksPassed &&
+              missingReceiptA.FailureCode == "manifest_or_entry_not_found" &&
+              missingReceiptA.DiagnosticDetail!.Contains("checkout-alpha-", StringComparison.Ordinal) &&
+              missingReceiptB.DiagnosticDetail!.Contains("checkout-bravo-", StringComparison.Ordinal) &&
+              HostingBoundaryProbe.SerializeAcceptanceReceipt(missingReceiptA) ==
+                  HostingBoundaryProbe.SerializeAcceptanceReceipt(missingReceiptB),
+            "failure receipts from different checkout paths must remain byte-reproducible with diagnostics kept separate");
+
+        // Tampered manifest-only baseline field (approval status and entry digests kept intact) -> fail closed
+        var baselineTamperedDir = CreateFrozenM03Fixture();
+        try
+        {
+            var baselinePath = Path.Combine(baselineTamperedDir, "publication-manifest.json");
+            var mutatedNode = JsonNode.Parse(File.ReadAllText(baselinePath, utf8NoBom))!.AsObject();
+            mutatedNode["baseline"]!["summary"] = "Tampered unapproved baseline summary.";
+            File.WriteAllBytes(baselinePath, utf8NoBom.GetBytes(mutatedNode.ToJsonString()));
+            var baselineTamperedReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(baselinePath);
+            Check(!baselineTamperedReceipt.AllChecksPassed &&
+                  !baselineTamperedReceipt.LocalLoopbackAccepted &&
+                  !baselineTamperedReceipt.PublicHostingAuthorized &&
+                  baselineTamperedReceipt.FailureCode == "manifest_validation_failed" &&
+                  baselineTamperedReceipt.DiagnosticDetail is not null &&
+                  baselineTamperedReceipt.DiagnosticDetail.Contains("does not match approved M03 digest", StringComparison.Ordinal),
+                "manifest-only tampering must fail closed against ApprovedM03ManifestSha256");
+        }
+        finally
+        {
+            Directory.Delete(baselineTamperedDir, recursive: true);
+        }
+
+        // Tampered ownerApproval.status -> fail closed
+        var unapprovedDir = CreateFrozenM03Fixture();
+        try
+        {
+            var unapprovedPath = Path.Combine(unapprovedDir, "publication-manifest.json");
+            var unapprovedNode = JsonNode.Parse(File.ReadAllText(unapprovedPath, utf8NoBom))!.AsObject();
+            unapprovedNode["ownerApproval"]!["status"] = "pending";
+            File.WriteAllBytes(unapprovedPath, utf8NoBom.GetBytes(unapprovedNode.ToJsonString()));
+            var unapprovedReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(unapprovedPath);
+            Check(!unapprovedReceipt.AllChecksPassed &&
+                  !unapprovedReceipt.LocalLoopbackAccepted &&
+                  !unapprovedReceipt.PublicHostingAuthorized &&
+                  unapprovedReceipt.ApprovedEntryDigests.Count == 0 &&
+                  unapprovedReceipt.FailureCode == "manifest_validation_failed" &&
+                  unapprovedReceipt.DiagnosticDetail is not null &&
+                  unapprovedReceipt.DiagnosticDetail.Contains("owner approval", StringComparison.OrdinalIgnoreCase),
+                "unapproved manifest must fail closed with localLoopbackAccepted=false");
+        }
+        finally
+        {
+            Directory.Delete(unapprovedDir, recursive: true);
+        }
+
+        // Tampered Markdown content -> CLI exits 1 and emits fail-closed receipt without leaking paths into JSON
+        var tamperedDir = CreateFrozenM03Fixture();
+        try
+        {
+            File.AppendAllText(
+                Path.Combine(tamperedDir, "tech", "evidence-gated-static-delivery.md"),
+                "\nTampered unapproved line.\n");
+            using var cliTamperedOutput = new StringWriter();
+            var cliTamperedExit = await McpHost.RunMainAsync(
+                ["--verify-acceptance-gate", Path.Combine(tamperedDir, "publication-manifest.json")],
+                output: cliTamperedOutput);
+            using var tamperedDoc = JsonDocument.Parse(cliTamperedOutput.ToString());
+            var tamperedRoot = tamperedDoc.RootElement;
+            Check(cliTamperedExit == 1 &&
+                  !tamperedRoot.GetProperty("allChecksPassed").GetBoolean() &&
+                  !tamperedRoot.GetProperty("localLoopbackAccepted").GetBoolean() &&
+                  !tamperedRoot.GetProperty("publicHostingAuthorized").GetBoolean() &&
+                  tamperedRoot.GetProperty("failureCode").GetString() == "manifest_validation_failed" &&
+                  !tamperedRoot.TryGetProperty("diagnosticDetail", out _),
+                "CLI --verify-acceptance-gate on tampered entry must exit 1 with deterministic failureCode");
+        }
+        finally
+        {
+            Directory.Delete(tamperedDir, recursive: true);
+        }
+
+        // UTF-8 BOM prepended to an approved Markdown note -> fail closed (PublicCorpus strips BOM, strict UTF-8 retains it)
+        var bomNoteDir = CreateFrozenM03Fixture();
+        try
+        {
+            var bomNotePath = Path.Combine(bomNoteDir, "tech", "evidence-gated-static-delivery.md");
+            var originalNoteBytes = File.ReadAllBytes(bomNotePath);
+            byte[] utf8BomPrefixed = [0xEF, 0xBB, 0xBF, .. originalNoteBytes];
+            File.WriteAllBytes(bomNotePath, utf8BomPrefixed);
+            var bomNoteReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+                Path.Combine(bomNoteDir, "publication-manifest.json"));
+            Check(!bomNoteReceipt.AllChecksPassed &&
+                  !bomNoteReceipt.LocalLoopbackAccepted &&
+                  !bomNoteReceipt.PublicHostingAuthorized &&
+                  bomNoteReceipt.FailureCode == "manifest_validation_failed" &&
+                  bomNoteReceipt.DiagnosticDetail!.Contains("strict UTF-8 SHA-256", StringComparison.Ordinal),
+                "UTF-8 BOM-prefixed approved note must fail closed against strict UTF-8 digest verification");
+        }
+        finally
+        {
+            Directory.Delete(bomNoteDir, recursive: true);
+        }
+
+        // Missing relative manifest path from a nested directory must NOT silently fall back to ../../
+        var savedCwd = Directory.GetCurrentDirectory();
+        try
+        {
+            Directory.SetCurrentDirectory(Path.Combine(repoRoot, "scripts", "mcp"));
+            using var nestedOut = new StringWriter();
+            var nestedExit = await McpHost.RunMainAsync(
+                ["--verify-acceptance-gate", "www/src/content/publication-manifest.json"],
+                output: nestedOut);
+            using var nestedDoc = JsonDocument.Parse(nestedOut.ToString());
+            Check(nestedExit == 1 &&
+                  nestedDoc.RootElement.GetProperty("failureCode").GetString() == "manifest_or_entry_not_found",
+                "CLI --verify-acceptance-gate must resolve relative paths strictly against cwd without ../.. fallback");
+        }
+        finally
+        {
+            Directory.SetCurrentDirectory(savedCwd);
+        }
+
+        // Denied read access on manifest file -> fail closed with manifest_access_denied
+        var deniedDir = CreateFrozenM03Fixture();
+        var deniedManifestPath = Path.Combine(deniedDir, "publication-manifest.json");
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                using var denyProc = Process.Start(new ProcessStartInfo("icacls")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    ArgumentList = { deniedManifestPath, "/deny", "*S-1-1-0:(R)" }
+                })!;
+                await denyProc.WaitForExitAsync();
+                Check(denyProc.ExitCode == 0, "icacls deny setup must succeed");
+            }
+            else
+            {
+                File.SetUnixFileMode(deniedManifestPath, UnixFileMode.None);
+            }
+
+            var deniedReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(deniedManifestPath);
+            Check(!deniedReceipt.AllChecksPassed &&
+                  !deniedReceipt.LocalLoopbackAccepted &&
+                  !deniedReceipt.PublicHostingAuthorized &&
+                  deniedReceipt.FailureCode == "manifest_access_denied" &&
+                  !string.IsNullOrWhiteSpace(deniedReceipt.DiagnosticDetail),
+                "unreadable manifest due to denied permissions must fail closed with manifest_access_denied");
+        }
+        finally
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                using var restoreProc = Process.Start(new ProcessStartInfo("icacls")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    ArgumentList = { deniedManifestPath, "/remove:d", "*S-1-1-0" }
+                })!;
+                await restoreProc.WaitForExitAsync();
+            }
+            else
+            {
+                File.SetUnixFileMode(deniedManifestPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            Directory.Delete(deniedDir, recursive: true);
+        }
+
+        // Simulated loopback self-check failures across InvalidOperationException, HttpRequestException, McpException, and IOException -> boundary_check_failed
+        foreach (var probeEx in new Exception[]
+        {
+            new InvalidOperationException("synthetic loopback boundary failure"),
+            new HttpRequestException("synthetic loopback HTTP failure"),
+            new McpException("synthetic MCP client failure"),
+            new IOException("synthetic loopback socket IO failure")
+        })
+        {
+            var failedProbeReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+                frozenManifestPath,
+                selfCheckOverride: (_, _) => Task.FromException(probeEx));
+            Check(!failedProbeReceipt.AllChecksPassed &&
+                  !failedProbeReceipt.LocalLoopbackAccepted &&
+                  !failedProbeReceipt.PublicHostingAuthorized &&
+                  failedProbeReceipt.FailureCode == "boundary_check_failed" &&
+                  failedProbeReceipt.DiagnosticDetail is not null &&
+                  failedProbeReceipt.DiagnosticDetail.Contains(probeEx.Message, StringComparison.Ordinal),
+                $"failed loopback self-check ({probeEx.GetType().Name}) must fail closed with boundary_check_failed");
+        }
+
+        // Internal HttpClient timeout (TaskCanceledException without caller cancellation) -> fail-closed receipt
+        var timeoutProbeReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+            frozenManifestPath,
+            selfCheckOverride: (_, _) => Task.FromException(new TaskCanceledException("internal HTTP timeout")),
+            cancellationToken: CancellationToken.None);
+        Check(!timeoutProbeReceipt.AllChecksPassed &&
+              !timeoutProbeReceipt.LocalLoopbackAccepted &&
+              !timeoutProbeReceipt.PublicHostingAuthorized &&
+              timeoutProbeReceipt.FailureCode == "boundary_check_timeout" &&
+              timeoutProbeReceipt.DiagnosticDetail is not null &&
+              timeoutProbeReceipt.DiagnosticDetail.Contains("internal HTTP timeout", StringComparison.Ordinal),
+            "internal HTTP timeout without caller cancellation must convert into boundary_check_timeout");
+
+        // Caller cancellation inside the self-check phase must propagate cleanly without being swallowed as a receipt failure
+        using var canceledCts = new CancellationTokenSource();
+        var overrideEntered = false;
+        await ThrowsAsync<OperationCanceledException>(
+            () => HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+                frozenManifestPath,
+                selfCheckOverride: (_, ct) =>
+                {
+                    overrideEntered = true;
+                    canceledCts.Cancel();
+                    return Task.FromCanceled(ct);
+                },
+                cancellationToken: canceledCts.Token),
+            "");
+        Check(overrideEntered, "cancellation test must enter selfCheckOverride before canceling");
+    }
+    finally
+    {
+        Directory.Delete(frozenM03Dir, recursive: true);
+    }
 });
 
 Console.WriteLine($"{passed} deterministic offline MCP checks passed.");
