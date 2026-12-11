@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { parse } from "parse5";
 import { initializeAnalytics } from "../public/analytics-consent.js";
@@ -719,6 +723,40 @@ test("built pages expose accessible consent controls without unconditional Googl
     assert.ok(
       nodes.some((node) => node.tagName === "script" && attrs(node).src === "/analytics-consent.js")
     );
+  }
+});
+
+test("PUBLIC_ANALYTICS_DISABLED=1 Astro build emits data-analytics-disabled=true across generated pages", async () => {
+  const wwwRoot = fileURLToPath(new URL("../", import.meta.url));
+  const astroCli = fileURLToPath(new URL("../node_modules/astro/bin/astro.mjs", import.meta.url));
+  const disabledOutDir = await mkdtemp(path.join(tmpdir(), "jamula-analytics-disabled-dist-"));
+  try {
+    const build = spawnSync(process.execPath, [astroCli, "build", "--outDir", disabledOutDir], {
+      cwd: wwwRoot,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        NODE_V8_COVERAGE: "",
+        PUBLIC_ANALYTICS_DISABLED: "1",
+      },
+    });
+    assert.equal(build.status, 0, build.stderr || build.stdout);
+
+    for (const page of ["index.html", "privacy/index.html", "404.html"]) {
+      const html = await readFile(path.join(disabledOutDir, page), "utf8");
+      const nodes = [];
+      function walk(node) {
+        nodes.push(node);
+        for (const child of node.childNodes ?? []) walk(child);
+      }
+      walk(parse(html));
+      const attrs = (node) => Object.fromEntries((node.attrs ?? []).map((a) => [a.name, a.value]));
+      const consent = nodes.find((node) => attrs(node).id === "analytics-consent");
+      assert.ok(consent, `expected #analytics-consent on ${page}`);
+      assert.equal(attrs(consent)["data-analytics-disabled"], "true");
+    }
+  } finally {
+    await rm(disabledOutDir, { recursive: true, force: true });
   }
 });
 
