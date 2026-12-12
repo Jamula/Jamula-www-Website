@@ -4,10 +4,16 @@
 **Verified repository & live release baseline:** Inaugural production release [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0) (`e753976bed605d3a59a1d971a57ff6f678e43a37`, workflow run [#47732869212](https://github.com/Jamula/Jamula-www-Website/actions/runs/47732869212), `2026-12-07 UTC`), post-`v0.1.0` four-origin Playwright consent verification (`2026-12-07`, expanded `2026-12-12`, and strengthened `2026-12-13 UTC`), and read-only Microsoft 365 Graph & DNS audit (`2026-12-10`).
 **Official-source & live-audit verification dates:** `2026-12-06` (`America/Los_Angeles` / `2026-12-07 UTC`) and `2026-12-10` (M365 Graph & DNS read-only audit).
 **Authority and professional-gate boundary:** This packet records repository-side verification, legal/privacy issue spotting, and Responsible AI framing reviews. It is **not** legal advice, a trademark clearance opinion, proof of live cloud/mailbox/GA4 account state, Cyrus claims-register approval, analytics activation authority, or production `workflow_dispatch` authorization. `spam@jamula.net` remains the active inquiry address in [`www/src/content/publication-manifest.json`](../../www/src/content/publication-manifest.json) and [`www/src/pages/index.astro`](../../www/src/pages/index.astro), [`docs/content/founder-profile-draft.md`](../content/founder-profile-draft.md) remains frozen at its `RAI-01` placeholder (canonical Git blob OID `a537ec2dabe45e600a8a314faa2d61205bf04440`), and `#43-H-006`, `#43-H-007`, and `#43-F-002` remain **blocked** (`Cyrus approval: No`) and absent from `www/`.
+**Current status pointer:** The packet below remains supporting evidence; use the focused [M01.99 release-gate status matrix](m01-release-gate-status.md) for current pass, partial, blocked, and not-recorded outcomes. Its presence does not approve a release or exact head.
 
 ---
 
-## 1. `#180` (`M01.99`) Checkpoint A vs. Checkpoint B Gate Matrix
+## 1. `#180` (`M01.99`) Historical Preflight Evidence Matrix
+
+This section is a historical pre-release evidence inventory, not the current
+authorization record. Do not treat an older "remaining" entry here as current
+after the linked issue or release evidence has moved; the focused matrix linked
+above supersedes this section for current gate status.
 
 Per [#180](https://github.com/Jamula/Jamula-www-Website/issues/180), `M01` release governance is split into **Checkpoint A (pre-release preflight and owner authorization)** and **Checkpoint B (post-release live verification and 24-hour observation)**. Passing CI or repository-side reviews never substitute for Checkpoint A owner sign-off or Checkpoint B live evidence.
 

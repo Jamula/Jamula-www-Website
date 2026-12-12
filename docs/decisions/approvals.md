@@ -8,6 +8,26 @@ lifecycle steps remain a snapshot; PR #10 has since merged. The current
 implementation and follow-up issues are summarized in the
 [documentation index](../README.md).
 
+## Current M01.99 release-gate snapshot (2026-12-12 UTC)
+
+[#180](https://github.com/Jamula/Jamula-www-Website/issues/180) remains open.
+The published `v0.1.0` release at `e753976bed605d3a59a1d971a57ff6f678e43a37`
+and its successful four-origin deployment are lifecycle and live-service
+evidence, not Cyrus's exact-SHA approval or production release authorization.
+No exact-SHA approval or separate release authorization is recorded in this
+section.
+
+| Gate                                                    | Required approver                                      | Recorded outcome                   | Remaining requirement                                                                                                                                                           |
+| ------------------------------------------------------- | ------------------------------------------------------ | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `M01.99` final candidate head                           | Cyrus Jamula                                           | **Pending; not approved here**     | Required checks, independent review, the in-scope `M01` PR-head inventory, and an explicit full-SHA approval after the candidate is stable                                      |
+| Production `workflow_dispatch` authorization            | Cyrus Jamula                                           | **Pending; not approved here**     | Separate explicit authorization for the exact final `main` release candidate after all applicable gates are satisfied                                                           |
+| `#94`, `#95`, `#181`, and `#209` owner/account evidence | Named issue owner / administrator / qualified reviewer | **Open; not recorded as complete** | Dated Search Console, GA4, mailbox/DMARC/delivery, claims, and counsel evidence identified in the [M01.99 release-gate status matrix](../operations/m01-release-gate-status.md) |
+
+Any material commit invalidates an exact-SHA approval. Recording a future approval
+must identify the full commit SHA, the approving owner, the decision scope
+(merge, release, analytics activation, or other), the UTC date, and the evidence
+reviewed; one scope must not be inferred from another.
+
 ## Canonical identifier rule
 
 After commit, an artifact approval must record:

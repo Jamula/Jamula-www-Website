@@ -113,7 +113,8 @@ flowchart LR
   live `v0.1.0` hosting, publication-manifest, dual-SWA release/exact-rollback,
   and client-owned M05 `.NET 11` Aspire trust-boundary diagrams
 - [Two Static Web Apps: domain and deployment boundary](architecture/two-free-static-apps.md)
-- [M01 preflight, buyer-trust packet, and GA4 worksheet](operations/m01-preflight-and-buyer-trust.md),
+- [M01.99 release-gate status matrix](operations/m01-release-gate-status.md),
+  [M01 preflight, buyer-trust packet, and GA4 worksheet](operations/m01-preflight-and-buyer-trust.md),
   [dual-site release recovery and exact-artifact rollback](operations/dual-site-release-recovery.md),
   [SWA preview isolation and cleanup](operations/swa-preview-isolation-and-cleanup.md),
   and [production readiness evidence](operations/production-readiness.md) —
