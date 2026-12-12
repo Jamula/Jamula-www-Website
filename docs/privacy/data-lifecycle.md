@@ -222,16 +222,25 @@ records. A later opt-in after stopping requires a clean document reload.
   conclusions requiring qualified advice. Mark each item accepted, not
   applicable with rationale, or blocked. Do not make a blanket compliance
   claim.
-- After a separately authorized deployment, use an authorized clean browser on
-  **all four HTTPS origins**. Inspect Network/storage before any choice, after
-  Reject, on saved rejection, after Accept and after withdrawal/reload. Require
-  no Google requests before choice/reject; the correct sole ID after acceptance;
-  no destination email/query/referrer/fragment in collected parameters; no new
-  analytics traffic after withdrawal (already in-flight requests excepted);
-  only owned GA cookies removed. Test GPC, keyboard focus, 200% zoom/reflow,
-  screen-reader status, blocked storage/tag loading, another-tab withdrawal,
-  browser back/forward and revisit. Confirm no unexpected enhanced/advertising
-  traffic and no duplicate pageviews; record actual results, not assumptions.
+- On `2026-12-12 UTC`, the opt-in live verifier in
+  [`www/tests/live-analytics.browser.mjs`](../../www/tests/live-analytics.browser.mjs)
+  passed against the deployed `v0.1.0` artifact on **all four HTTPS origins**.
+  It verified zero Google request attempts before choice/reject and under GPC;
+  the correct sole Measurement ID after Accept; host-scoped rejection receipts;
+  one pageview/contact command without destination email, query, fragment,
+  referrer or `user_id`; owned-cookie cleanup without unrelated-cookie deletion;
+  withdrawal/cross-tab revocation, saved-choice revisit, browser back/forward,
+  blocked storage and blocked tag loading; keyboard focus, status semantics and
+  a 683-CSS-pixel 200%-equivalent reflow viewport. Google tag and collection
+  requests were intercepted locally, so this is not evidence of Google reception,
+  account-side configuration or vendor-script behavior.
+- Before treating the live verification gate as complete for accessibility or
+  activation, complete a manual NVDA/VoiceOver/JAWS journey. If Cyrus separately
+  authorizes analytics activation, an authorized property administrator must
+  observe actual GA4 reception with the production account and record the date,
+  property, event names and minimized fields. Automated interception cannot
+  substitute for either human assistive-technology observation or account
+  evidence.
 
 The footer links the public scoped notice at `/privacy/`; this is not a general
 portal/contact/legal notice. Automated checks: build with `cd www && npm run build`,
@@ -239,7 +248,11 @@ then from the repository root run
 `node --test www/tests/analytics-consent.test.mjs` and
 `node www/scripts/test_built_site.mjs`. Tests intercept script insertion and
 commands; they do not contact Google, assert its implementation, or configure an
-account. Keep independent review and Cyrus's exact-head approval before any
+account. The opt-in production matrix is
+`JAMULA_LIVE_ANALYTICS_ACK=1 npm --prefix www run verify:live-analytics` in
+POSIX shells, or the PowerShell command recorded in
+[`m01-preflight-and-buyer-trust.md`](../operations/m01-preflight-and-buyer-trust.md#311-post-v010-live-four-origin-consent-storage-gpc-and-withdrawal-verification-2026-12-07-and-2026-12-12-utc).
+Keep independent review and Cyrus's exact-head approval before any
 future merge; deployment and analytics activation remain separate authorization
 and verification gates.
 
