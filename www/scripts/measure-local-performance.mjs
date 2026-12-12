@@ -1302,6 +1302,14 @@ function parseNonNegativeNumber(rawValue, label) {
   return Number(cleaned);
 }
 
+function parseNonNegativeInteger(rawValue, label) {
+  const number = parseNonNegativeNumber(rawValue, label);
+  if (!Number.isInteger(number)) {
+    throw new Error(`${label} must be a non-negative integer, received '${rawValue}'.`);
+  }
+  return number;
+}
+
 function parseCtrPercent(rawValue, impressions) {
   if (rawValue === undefined || rawValue === null || rawValue === "") {
     return 0;
@@ -1415,6 +1423,35 @@ function summarizePerformanceCsv(csvText) {
   };
 }
 
+function summarizePerformanceCoverageCsv(csvText, labels, label) {
+  const records = parseCsvRecords(csvText);
+  for (const record of records) {
+    const dimension = labels
+      .map((fieldName) => getCaseInsensitiveField(record, fieldName))
+      .find((value) => value !== undefined);
+    const clicks = getCaseInsensitiveField(record, "Clicks");
+    const impressions = getCaseInsensitiveField(record, "Impressions");
+    const ctr = getCaseInsensitiveField(record, "CTR");
+    const position = getCaseInsensitiveField(record, "Position");
+    if (
+      dimension === undefined ||
+      clicks === undefined ||
+      impressions === undefined ||
+      ctr === undefined ||
+      position === undefined
+    ) {
+      throw new Error(
+        `${label} CSV must contain ${labels.join(" or ")}, Clicks, Impressions, CTR, and Position columns.`
+      );
+    }
+    const parsedImpressions = parseNonNegativeNumber(impressions, "Impressions");
+    parseNonNegativeNumber(clicks, "Clicks");
+    parseCtrPercent(ctr, parsedImpressions);
+    parsePositionValue(position, parsedImpressions);
+  }
+  return { rowCount: records.length };
+}
+
 function isHealthyIndexedStatus(statusText) {
   return /^(?:submitted and indexed|indexed|page is indexed|url is on google)$/i.test(
     statusText.trim()
@@ -1506,17 +1543,25 @@ async function loadRawSearchConsoleSnapshot(input, metadataOverride) {
     }
     const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
     const perfCsvPath = findFile(["Dates.csv", "Performance.csv"]);
-    if (!perfCsvPath) {
-      throw new Error("Search Console export directory must contain Dates.csv or Performance.csv.");
+    if (!perfCsvPath && !metadata.performance) {
+      throw new Error(
+        "Search Console export directory must contain Dates.csv, Performance.csv, or metadata.performance."
+      );
     }
-    const perfCsvText = await readFile(perfCsvPath, "utf8");
+    const perfCsvText = perfCsvPath ? await readFile(perfCsvPath, "utf8") : undefined;
+    const queryCsvPath = findFile(["Queries.csv"]);
+    const pageCsvPath = findFile(["Pages.csv"]);
+    const queryCsvText = queryCsvPath ? await readFile(queryCsvPath, "utf8") : undefined;
+    const pageCsvText = pageCsvPath ? await readFile(pageCsvPath, "utf8") : undefined;
     const indexingCsvPath = findFile(["Indexing.csv"]);
     const pages = indexingCsvPath
       ? parseIndexingCsvPages(await readFile(indexingCsvPath, "utf8"))
       : metadata.pages;
     return {
       ...metadata,
-      performanceCsv: perfCsvText,
+      ...(perfCsvText !== undefined ? { performanceCsv: perfCsvText } : {}),
+      ...(queryCsvText !== undefined ? { queryPerformanceCsv: queryCsvText } : {}),
+      ...(pageCsvText !== undefined ? { pagePerformanceCsv: pageCsvText } : {}),
       pages,
     };
   }
@@ -1547,9 +1592,12 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
       ok: false,
       status: "failed",
       property: null,
+      capturedOn: null,
+      searchType: null,
       dateWindow: null,
       sitemap: null,
       performance: null,
+      performanceCoverage: null,
       indexing: null,
       technicalDefects: [],
       rankingClaimPermitted: false,
@@ -1562,6 +1610,18 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
   if (property !== CANONICAL_GSC_PROPERTY) {
     errors.push(
       `Expected Search Console property '${CANONICAL_GSC_PROPERTY}', received '${property || "<missing>"}'.`
+    );
+  }
+
+  const capturedOn = typeof snapshot.capturedOn === "string" ? snapshot.capturedOn.trim() : "";
+  if (!isValidIsoDate(capturedOn)) {
+    errors.push(`Invalid Search Console capture date: capturedOn='${capturedOn}'.`);
+  }
+
+  const searchType = typeof snapshot.searchType === "string" ? snapshot.searchType.trim() : "";
+  if (searchType.toLowerCase() !== "web") {
+    errors.push(
+      `Expected Search Console searchType 'Web', received '${searchType || "<missing>"}'.`
     );
   }
 
@@ -1607,6 +1667,20 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
   const sitemapUrl = typeof snapshot.sitemapUrl === "string" ? snapshot.sitemapUrl.trim() : "";
   const sitemapStatus =
     typeof snapshot.sitemapStatus === "string" ? snapshot.sitemapStatus.trim() : "";
+  let sitemapDiscoveredPages = null;
+  try {
+    sitemapDiscoveredPages = parseNonNegativeInteger(
+      snapshot.sitemapDiscoveredPages,
+      "Sitemap discovered pages"
+    );
+    if (sitemapDiscoveredPages !== expectedSitemapUrls.length) {
+      errors.push(
+        `Expected sitemapDiscoveredPages '${expectedSitemapUrls.length}', received '${sitemapDiscoveredPages}'.`
+      );
+    }
+  } catch (error) {
+    errors.push(error.message);
+  }
   if (sitemapUrl !== CANONICAL_SITEMAP_INDEX_URL) {
     errors.push(
       `Expected sitemapUrl '${CANONICAL_SITEMAP_INDEX_URL}', received '${sitemapUrl || "<missing>"}'.`
@@ -1614,6 +1688,59 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
   }
   if (sitemapStatus.toLowerCase() !== "success") {
     errors.push(`Expected sitemapStatus 'Success', received '${sitemapStatus || "<missing>"}'.`);
+  }
+
+  const metadataCoverage = snapshot.performanceCoverage;
+  const performanceCoverage = {};
+  for (const [key, label, csvField, labels, metadataField] of [
+    [
+      "queries",
+      "Queries",
+      "queryPerformanceCsv",
+      ["Top queries", "Query", "Queries"],
+      "queryRowCount",
+    ],
+    ["pages", "Pages", "pagePerformanceCsv", ["Top pages", "Page", "Pages"], "pageRowCount"],
+  ]) {
+    let csvRowCount = null;
+    if (typeof snapshot[csvField] === "string") {
+      try {
+        csvRowCount = summarizePerformanceCoverageCsv(snapshot[csvField], labels, label).rowCount;
+      } catch (error) {
+        errors.push(error.message);
+      }
+    }
+
+    let metadataRowCount = null;
+    if (
+      metadataCoverage &&
+      typeof metadataCoverage === "object" &&
+      metadataCoverage[metadataField] !== undefined
+    ) {
+      try {
+        metadataRowCount = parseNonNegativeInteger(
+          metadataCoverage[metadataField],
+          `${label} row count`
+        );
+      } catch (error) {
+        errors.push(error.message);
+      }
+    }
+
+    if (csvRowCount !== null && metadataRowCount !== null && csvRowCount !== metadataRowCount) {
+      errors.push(
+        `${label} row count mismatch: ${csvField} has '${csvRowCount}', metadata has '${metadataRowCount}'.`
+      );
+    }
+    const rowCount = csvRowCount ?? metadataRowCount;
+    if (rowCount === null) {
+      errors.push(`Snapshot must include ${label}.csv or performanceCoverage.${metadataField}.`);
+    } else {
+      performanceCoverage[key] = {
+        rowCount,
+        source: csvRowCount !== null ? `${label}.csv` : "metadata",
+      };
+    }
   }
 
   const indexedUrls = [];
@@ -1719,6 +1846,9 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
     );
   }
   limitations.push(
+    "Query and page row counts describe captured export-table coverage, not the complete Search Console query/page universe."
+  );
+  limitations.push(
     "Search Console metrics are diagnostic search-visibility telemetry, not a public ranking claim or CrUX field Core Web Vitals measurement."
   );
 
@@ -1726,13 +1856,17 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
     ok: !hasFailures,
     status,
     property: property || null,
+    capturedOn: capturedOn || null,
+    searchType: searchType || null,
     dateWindow: { startDate: startDate || null, endDate: endDate || null },
     sitemap: {
       url: sitemapUrl || null,
       status: sitemapStatus || null,
+      discoveredPages: sitemapDiscoveredPages,
       expectedCanonicalCount: expectedSitemapUrls.length,
     },
     performance: metrics,
+    performanceCoverage,
     indexing: {
       indexedCanonicalCount: indexedUrls.length,
       unindexedCanonicalCount: unindexedUrls.length,
