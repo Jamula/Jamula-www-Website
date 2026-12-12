@@ -87,7 +87,8 @@ approved entries, and comparison of the manifest file's normalized LF SHA-256
 against `HostingBoundaryProbe.ApprovedM03ManifestSha256`, runs the loopback
 security and `/mcp` + `/api/mcp` boundary self-checks (`127.0.0.1` binding,
 `Host`/`Origin`/`Sec-Fetch-Site` `403`, `Authorization` `401`, `X-Forwarded-*`
-`403`, exact `1 MiB` `200` and `>1 MiB` chunked/`Content-Length` `413`, `429`
+`403`, exact `1 MiB` `200` and exact `1 MiB + 1 byte`
+chunked/`Content-Length` `413`, `429`
 rate cap, `503` kill switch, and separate non-empty span + metric checks covering
 span names, status descriptions, zero span events, and tags with `0` telemetry
 canary leaks), and prints an LF-normalized deterministic JSON acceptance receipt
@@ -97,3 +98,13 @@ containing `serverVersion`, `serverAssemblySha256`, `manifestVersion`,
 `publicExposureBlockers` (plus a path-free `failureCode` on failure, with
 diagnostics written separately to `stderr`), exiting `0` when all local M03
 acceptance invariants pass and `1` on any failure.
+
+The documented root-relative command works when `dotnet run --project` changes
+the process directory to `scripts/mcp`: that fallback is resolved only against
+the current compiled assembly's repository root, never an arbitrary caller
+`../..` path. A missing or non-numeric `schemaVersion`, Kestrel socket failure,
+MCP/HTTP operation failure, or internal timeout produces the same fail-closed
+receipt and exit code; caller cancellation still propagates. The public gate API
+always executes the checks; the self-check delegate used by deterministic tests
+is internal. Temporary snapshot cleanup clears copied read-only attributes and
+is best-effort so cleanup failure cannot replace the gate result.

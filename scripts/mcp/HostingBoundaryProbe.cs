@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -170,9 +171,17 @@ public static class HostingBoundaryProbe
             FailureCode: failureCode,
             DiagnosticDetail: diagnosticDetail);
 
-    public static async Task<AcceptanceGateReceipt> VerifyAcceptanceGateAsync(
+    public static Task<AcceptanceGateReceipt> VerifyAcceptanceGateAsync(
         string manifestPath,
-        Func<string, CancellationToken, Task>? selfCheckOverride = null,
+        CancellationToken cancellationToken = default) =>
+        VerifyAcceptanceGateAsync(
+            manifestPath,
+            RunAcceptanceSelfChecksAsync,
+            cancellationToken);
+
+    internal static async Task<AcceptanceGateReceipt> VerifyAcceptanceGateAsync(
+        string manifestPath,
+        Func<string, CancellationToken, Task> selfCheckOverride,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(manifestPath);
@@ -235,10 +244,9 @@ public static class HostingBoundaryProbe
                     approvedEntryDigests[note.Id] = note.Sha256;
                 }
 
-                var checkRunner = selfCheckOverride ?? RunAcceptanceSelfChecksAsync;
                 try
                 {
-                    await checkRunner(snapshotManifestPath, cancellationToken);
+                    await selfCheckOverride(snapshotManifestPath, cancellationToken);
                 }
                 catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
                 {
@@ -249,6 +257,10 @@ public static class HostingBoundaryProbe
                     return CreateFailedReceipt(serverVersion, serverAssemblySha256, "boundary_check_failed", ex.Message);
                 }
                 catch (McpException ex)
+                {
+                    return CreateFailedReceipt(serverVersion, serverAssemblySha256, "boundary_check_failed", ex.Message);
+                }
+                catch (SocketException ex)
                 {
                     return CreateFailedReceipt(serverVersion, serverAssemblySha256, "boundary_check_failed", ex.Message);
                 }
@@ -274,7 +286,7 @@ public static class HostingBoundaryProbe
             }
             finally
             {
-                Directory.Delete(snapshotDir, recursive: true);
+                DeleteSnapshotBestEffort(snapshotDir);
             }
         }
         catch (DecoderFallbackException ex)
@@ -408,9 +420,13 @@ public static class HostingBoundaryProbe
                 EnsureProbeCheck(!authResp.Headers.ToString().Contains(canaries[0], StringComparison.Ordinal), "acceptance gate: zero auth header echo");
             }
 
+            EnsureProbeCheck(
+                McpHost.MaxMcpRequestBytes == RequiredMaxMcpBodyBytes,
+                "acceptance gate: McpHost request limit must remain exactly 1 MiB");
+
             var baseBodyJson = """{"jsonrpc":"2.0","id":203,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"gate","version":"1.0"},"io.modelcontextprotocol/clientCapabilities":{}}}}""";
             var exactOneMibPayload = baseBodyJson.PadRight(RequiredMaxMcpBodyBytes, ' ');
-            var oversizedPayload = exactOneMibPayload + "                                ";
+            var oversizedPayload = exactOneMibPayload + " ";
 
             using (var exactLimitReq = CreatePrebuiltModernMcpRequest("/mcp", exactOneMibPayload, "tools/list", null))
             using (var exactLimitResp = await http.SendAsync(exactLimitReq, cancellationToken))
@@ -534,6 +550,39 @@ public static class HostingBoundaryProbe
         if (!condition)
         {
             throw new InvalidOperationException($"HostingBoundaryProbe check failed: {message}");
+        }
+    }
+
+    private static void DeleteSnapshotBestEffort(string snapshotDirectory)
+    {
+        try
+        {
+            if (!Directory.Exists(snapshotDirectory))
+            {
+                return;
+            }
+
+            foreach (var path in Directory.EnumerateFileSystemEntries(
+                         snapshotDirectory,
+                         "*",
+                         SearchOption.AllDirectories))
+            {
+                var attributes = File.GetAttributes(path);
+                if ((attributes & FileAttributes.ReadOnly) != 0)
+                {
+                    File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+                }
+            }
+
+            Directory.Delete(snapshotDirectory, recursive: true);
+        }
+        catch (IOException ex)
+        {
+            Trace.TraceWarning("Acceptance-gate snapshot cleanup failed: {0}", ex.Message);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            Trace.TraceWarning("Acceptance-gate snapshot cleanup failed: {0}", ex.Message);
         }
     }
 

@@ -167,6 +167,7 @@ public sealed class PublicCorpus
         {
             var root = RequireObject(document.RootElement, "manifest");
             if (!root.TryGetProperty("schemaVersion", out var schemaProp) ||
+                schemaProp.ValueKind != JsonValueKind.Number ||
                 !schemaProp.TryGetInt32(out var schemaVersion) ||
                 schemaVersion != 1)
             {

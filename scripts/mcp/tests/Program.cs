@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net;
+using System.Net.Sockets;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -342,6 +343,8 @@ Run("PublicCorpus_EnforcesManifestApprovalDigestsDraftExclusionAndFailClosedVali
         ("oversized entry file", (_, techDir, _) => File.WriteAllBytes(Path.Combine(techDir, "evidence-gated-static-delivery.md"), new byte[PublicCorpus.MaxFileBytes + 1]), typeof(InvalidDataException), "invalid byte length"),
         ("empty entry file", (_, techDir, _) => File.WriteAllText(Path.Combine(techDir, "evidence-gated-static-delivery.md"), ""), typeof(InvalidDataException), "invalid byte length"),
         ("bad schemaVersion", (_, _, m) => m["schemaVersion"] = 2, typeof(InvalidDataException), "schemaVersion"),
+        ("string schemaVersion", (_, _, m) => m["schemaVersion"] = "1", typeof(InvalidDataException), "schemaVersion"),
+        ("null schemaVersion", (_, _, m) => m["schemaVersion"] = null, typeof(InvalidDataException), "schemaVersion"),
         ("bad baseline canonicalUrl", (_, _, m) => m["baseline"]!["canonicalUrl"] = "https://jamula.net/sub/", typeof(InvalidDataException), "canonicalUrl must equal"),
         ("non-canonical url", (_, _, m) => m["baseline"]!["llmsIndexUrl"] = "https://evil.example/llms.txt", typeof(InvalidDataException), "canonical origin"),
         ("empty disciplines", (_, _, m) => m["baseline"]!["disciplines"] = new JsonArray(), typeof(InvalidDataException), "disciplines must be"),
@@ -2567,7 +2570,8 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
             Directory.Delete(bomNoteDir, recursive: true);
         }
 
-        // Missing relative manifest path from a nested directory must NOT silently fall back to ../../
+        // dotnet run executes from scripts/mcp; resolve the documented manifest argument from
+        // the compiled assembly's checkout, not from arbitrary ../.. caller paths.
         var savedCwd = Directory.GetCurrentDirectory();
         try
         {
@@ -2577,9 +2581,18 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
                 ["--verify-acceptance-gate", "www/src/content/publication-manifest.json"],
                 output: nestedOut);
             using var nestedDoc = JsonDocument.Parse(nestedOut.ToString());
-            Check(nestedExit == 1 &&
-                  nestedDoc.RootElement.GetProperty("failureCode").GetString() == "manifest_or_entry_not_found",
-                "CLI --verify-acceptance-gate must resolve relative paths strictly against cwd without ../.. fallback");
+            Check(nestedExit == 0 &&
+                  nestedDoc.RootElement.GetProperty("allChecksPassed").GetBoolean(),
+                "CLI --verify-acceptance-gate must resolve the documented root-relative path from dotnet run's project directory");
+
+            using var missingOut = new StringWriter();
+            var missingExit = await McpHost.RunMainAsync(
+                ["--verify-acceptance-gate", "missing/publication-manifest.json"],
+                output: missingOut);
+            using var missingDoc = JsonDocument.Parse(missingOut.ToString());
+            Check(missingExit == 1 &&
+                  missingDoc.RootElement.GetProperty("failureCode").GetString() == "manifest_or_entry_not_found",
+                "CLI --verify-acceptance-gate must not resolve arbitrary missing paths outside the exact assembly-bound manifest");
         }
         finally
         {
@@ -2641,7 +2654,8 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
             new InvalidOperationException("synthetic loopback boundary failure"),
             new HttpRequestException("synthetic loopback HTTP failure"),
             new McpException("synthetic MCP client failure"),
-            new IOException("synthetic loopback socket IO failure")
+            new IOException("synthetic loopback socket IO failure"),
+            new SocketException((int)SocketError.AddressNotAvailable)
         })
         {
             var failedProbeReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
@@ -2654,6 +2668,31 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
                   failedProbeReceipt.DiagnosticDetail is not null &&
                   failedProbeReceipt.DiagnosticDetail.Contains(probeEx.Message, StringComparison.Ordinal),
                 $"failed loopback self-check ({probeEx.GetType().Name}) must fail closed with boundary_check_failed");
+        }
+
+        foreach (var invalidSchema in new JsonNode?[] { "1", null })
+        {
+            var invalidSchemaDir = CreateFrozenM03Fixture();
+            try
+            {
+                var invalidSchemaPath = Path.Combine(invalidSchemaDir, "publication-manifest.json");
+                var invalidSchemaManifest = JsonNode.Parse(File.ReadAllText(invalidSchemaPath, utf8NoBom))!.AsObject();
+                invalidSchemaManifest["schemaVersion"] = invalidSchema;
+                File.WriteAllText(
+                    invalidSchemaPath,
+                    invalidSchemaManifest.ToJsonString(),
+                    utf8NoBom);
+                var invalidSchemaReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(invalidSchemaPath);
+                Check(!invalidSchemaReceipt.AllChecksPassed &&
+                      !invalidSchemaReceipt.LocalLoopbackAccepted &&
+                      !invalidSchemaReceipt.PublicHostingAuthorized &&
+                      invalidSchemaReceipt.FailureCode == "manifest_validation_failed",
+                    $"non-numeric schemaVersion {invalidSchema?.ToJsonString() ?? "null"} must produce a manifest validation receipt");
+            }
+            finally
+            {
+                Directory.Delete(invalidSchemaDir, recursive: true);
+            }
         }
 
         // Internal HttpClient timeout (TaskCanceledException without caller cancellation) -> fail-closed receipt
