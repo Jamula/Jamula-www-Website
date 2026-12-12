@@ -49,6 +49,7 @@ function collectRenderedElements(documentHtml) {
 }
 
 const renderedElements = collectRenderedElements(html);
+const normalizedPageText = renderedText(parse(html)).replace(/\s+/g, " ").trim();
 
 test("publication manifest approves a strict @jamula.net inquiry address bound to ownerApproval", () => {
   assert.equal(manifest.ownerApproval?.status, "approved");
@@ -119,4 +120,36 @@ test("homepage provides a visible copyable address when no mail app opens", () =
     renderedText(span.parent?.node).replace(/\s+/g, " ").trim(),
     `If the email link does not open your mail app, copy this address: ${inquiryEmail}`
   );
+});
+
+test("homepage keeps unapproved buyer-trust claims outside the rendered page", () => {
+  assert.doesNotMatch(
+    normalizedPageText,
+    /Jamula brings deep Microsoft and Azure expertise to client work\./i
+  );
+  assert.doesNotMatch(normalizedPageText, /where we['’]re deepest/i);
+
+  const aboutSection = renderedElements.find(
+    (entry) => entry.tag === "section" && entry.attrs.id === "about"
+  );
+  assert.ok(aboutSection, "homepage must retain the founder-identification section");
+  const aboutBody = renderedElements.find(
+    (entry) =>
+      entry.tag === "div" &&
+      (entry.attrs.class ?? "").split(/\s+/).includes("passage__body") &&
+      entry.ancestors.some((ancestor) => ancestor === aboutSection)
+  );
+  assert.ok(aboutBody);
+  assert.equal(
+    renderedText(aboutBody.node).replace(/\s+/g, " ").trim(),
+    `${manifest.baseline.founder} founded ${manifest.baseline.name}.`
+  );
+
+  const aboutProfileLinks = renderedElements.filter(
+    (entry) =>
+      entry.tag === "a" &&
+      entry.ancestors.some((ancestor) => ancestor === aboutSection) &&
+      /(?:github|linkedin)\.com/i.test(entry.attrs.href ?? "")
+  );
+  assert.deepEqual(aboutProfileLinks, []);
 });
