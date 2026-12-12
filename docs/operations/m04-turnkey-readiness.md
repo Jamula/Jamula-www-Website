@@ -31,6 +31,10 @@ accounting, tax, insurance, or PCI advice.
   is added to `www/`.
 - **Source verification window:** Official vendor pages cited below were read on
   **2026-11-28 UTC** and rechecked/expanded on **2026-12-06 UTC**; read-only
+  Stripe Hosted Invoicing, Payment Links, Customer Portal, payout, DPA, ACH,
+  pricing, and QuickBooks Connector sources were additionally rechecked on
+  **2026-12-12 UTC** for the issue-specific
+  [Stripe runbook](../payments/stripe-hosted-billing-runbook.md); read-only
   Microsoft Graph `/subscribedSkus` entitlement checks on tenant
   `b450a534-30bd-45d2-a735-906ca10dd88c` were executed on **2026-12-07 UTC**
   and reconfirmed on **2026-12-10 UTC**, alongside read-only Exchange Online
@@ -293,6 +297,14 @@ sign-off, Phase 4 billing MUST use a **full-page provider-hosted HTTPS
 redirect** — never custom checkout forms, embedded Stripe Elements/iframes on a
 Jamula domain, raw PAN/CVC/bank-credential handling, or premature `PaymentFacade`
 microservices.
+
+The issue-specific
+[Stripe hosted billing qualification and activation runbook](../payments/stripe-hosted-billing-runbook.md)
+defines the proposed no-code Dashboard configuration, provider-to-accounting
+connector boundary, restricted synthetic rehearsal, direct payout/accounting/
+bank mapping, current official-source evidence, and exact `M04-G04`–`M04-G09`
+blockers. It does not select Stripe, open an account, install a connector,
+approve terms, or authorize live funds.
 
 ### 2.1 Symmetric 8-gate hosted invoicing qualification matrix
 

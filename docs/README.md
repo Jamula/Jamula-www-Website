@@ -147,6 +147,10 @@ flowchart LR
 - [M04 turnkey operations readiness](operations/m04-turnkey-readiness.md) —
   dated vendor evidence and proposed CRM, scheduling, deletion, and reconciliation
   runbooks; not a provider selection or production approval
+- [Stripe hosted billing qualification and activation runbook](payments/stripe-hosted-billing-runbook.md) —
+  issue #187's no-code Stripe-hosted configuration baseline, direct QuickBooks
+  Connector transport boundary, disposable rehearsal, and zero-PAN reconciliation
+  evidence gates; no live account or payment is authorized
 - [Public claims register](content/public-claims-register.md) —
   distinguishes baseline factual, inquiry, and scoped privacy copy in `main`
   source from candidate claims still awaiting formal register verification and
