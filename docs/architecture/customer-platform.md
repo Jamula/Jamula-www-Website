@@ -15,8 +15,8 @@ Non-goals: production implementation, public AI, custom password storage, autono
 
 ```text
 Public browser
-  ├─> Public site ──> Contact ingress ──> CRM adapter ──> CRM (lead SoR)
-  └─> Booking link ──> Bookings/Teams or Zoom (calendar/booking SoR)
+  ├─> Public site ──> Approved mailto ──> Staff entry in CRM vendor UI (lead SoR)
+  └─> Approved provider link ──> Bookings/Teams or qualifying scheduler
 
 Customer browser
   ──> WAF / portal edge
@@ -35,14 +35,18 @@ Workforce administrator
   ──phishing-resistant MFA + conditional access + step-up─> Admin API
 ```
 
-All arrows crossing a line above are authenticated, authorized, encrypted, rate-limited, audited and failure-designed. No connector or payment webhook enters a customer request path without independent validation and a fresh authoritative read.
+The public browser arrows above terminate at Jamula's approved `mailto:` route or
+an external provider page and do not enter a Jamula API. Authenticated customer
+and workforce arrows are authorized, encrypted, rate-limited, audited and
+failure-designed. No connector or payment webhook enters a customer request
+path without independent validation and a fresh authoritative read.
 
 ## Systems of record
 
 | Domain | System of record | Portal copy |
 |---|---|---|
 | Lead/contact/company/pipeline and communication preferences | Selected CRM | Stable CRM reference and minimal display cache only |
-| Workforce calendar and booking | Exchange/Bookings or approved Zoom account | Booking/provider IDs and status only |
+| Workforce calendar and booking | Selected Microsoft Bookings or other approved hosted scheduler | Booking/provider IDs and status only |
 | Authentication identity | `SelectedExternalIdP` external-customer identity plane (none selected) | Provider issuer/subject mapping; no password |
 | Customer tenant, membership and application role | Jamula tenant/policy database | Authoritative |
 | Source file and provider ACL | OneDrive/SharePoint, Google Drive, or Box | Provenance, ACL fingerprint and revocable derivatives |
@@ -97,26 +101,42 @@ Use non-meaningful UUID tenant IDs. Do not derive authorization from email domai
 
 Require recent phishing-resistant step-up for tenant export, invite/role/domain/recovery changes, connector authorization/revocation, payment session creation, support/break-glass and security settings. Do not accept SMS as privileged phishing-resistant MFA. Sessions use secure, HttpOnly, SameSite cookies; rotate at authentication/privilege change; enforce idle/absolute limits and CSRF protection.
 
-## Phase 2 adapters
+## Phase 2 turnkey boundary
+
+Phase 2 is intentionally a **no-middleware** path for
+[`M04.01`](../operations/m04-turnkey-readiness.md): the static website publishes
+only an approved `mailto:` inquiry route and, after every human/professional
+gate passes, a direct provider-hosted scheduling link. It does not add a public
+form, API, worker, queue, webhook, CRM/scheduler adapter, third-party script,
+`<iframe>`, or credential store to `www/`. Staff use the selected CRM's vendor
+console for manual lead entry and the selected scheduler's vendor UI for meeting
+administration.
 
 ### CRM ingress
 
-The public form validates/minimizes fields, rate-limits and scans for abuse before creating a signed internal event. A worker idempotently upserts through a `CrmPort`; failure queues encrypted minimal data with expiry and alerts an owner. CRM identifiers never become portal tenant IDs.
+The accessible email path requests only the Phase 2 minimum fields and links to
+the current privacy notice. A staffed operator manually creates or updates the
+lead in the approved CRM, records source, purpose and notice/consent version,
+and keeps marketing, enrichment, telephony and AI features off unless a later
+separate purpose passes review. CRM identifiers never become portal tenant IDs.
 
-```text
-CrmPort
-  upsertLead(sourceEvent, contact, company, purposeReceipt)
-  appendActivity(crmRef, redactedActivity)
-  setPreference(crmRef, channel, state, receiptVersion)
-  exportSubject(crmRef)
-  deleteOrSuppress(crmRef, policy)
-```
-
-The adapter maintains field mapping/export documentation so HubSpot, Zoho or Dynamics can be replaced. It does not sync passwords, connector grants, file content, prompts or card data.
+The hypothetical `CrmPort`/worker design from the broader Phase 3+ architecture
+is not implemented or authorized by Phase 2. Any future automated ingestion
+requires a new issue, threat model, DPA/region review, credential/custody design,
+rate-limit and abuse controls, exact-version owner approval, and verification of
+the static-site separation. It must not sync passwords, connector grants, file
+content, prompts or card data.
 
 ### Scheduling
 
-Public booking redirects to provider-hosted scheduling. Collect only minimal business fields. Provider webhooks/polling may update CRM status, but meeting notes, recordings, transcripts and AI summaries are disabled by default and require a separate approved purpose. Calendar availability is never exposed as raw event data. Equalize/rate-limit availability searches and protect cancellation/reschedule links.
+Public booking redirects to provider-hosted scheduling. Collect only minimal
+business fields. Phase 2 performs no provider webhook or polling integration;
+staff reconcile required CRM status manually through the vendor UI. Meeting
+notes, recordings, transcripts and AI summaries are disabled by default and
+require a separate approved purpose. Calendar availability is never exposed as
+raw event data. The selected provider flow must protect cancellation/reschedule
+links and pass the equal-service email fallback, calendar-conflict, and
+accessibility gates in `M04.01`.
 
 ## Connector broker
 

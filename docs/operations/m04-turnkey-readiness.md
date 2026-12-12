@@ -34,11 +34,12 @@ accounting, tax, insurance, or PCI advice.
   credential store, or third-party booking/CRM/payment `<script>` or `<iframe>`
   is added to `www/`.
 - **Source verification window:** Official vendor pages cited below were read on
-  **2026-11-28 UTC** and rechecked/expanded on **2026-12-06 UTC**; read-only
+  **2026-11-28 UTC**, rechecked/expanded on **2026-12-06 UTC**, and the
+  `#186` CRM/scheduling shortlist was reverified on **2026-12-12 UTC**.
   Stripe Hosted Invoicing, Payment Links, Customer Portal, payout, DPA, ACH,
-  pricing, and QuickBooks Connector sources were additionally rechecked on
+  pricing, and QuickBooks Connector sources were also rechecked on
   **2026-12-12 UTC** for the issue-specific
-  [Stripe runbook](../payments/stripe-hosted-billing-runbook.md); read-only
+  [Stripe runbook](../payments/stripe-hosted-billing-runbook.md). Read-only
   Microsoft Graph `/subscribedSkus` entitlement checks on tenant
   `b450a534-30bd-45d2-a735-906ca10dd88c` were executed on **2026-12-07 UTC**
   and reconfirmed on **2026-12-10 UTC**, alongside read-only Exchange Online
@@ -136,6 +137,29 @@ Rate-limiting, calendar-enumeration defense, conflict protection across primary
 calendars, and prohibited-data rules (never store OAuth connector tokens,
 customer files, AI prompts, or PAN/CVC in CRM or booking notes) remain mandatory
 hard gates for every candidate.
+
+### 1.1.1 `2026-12-12` official-source refresh and qualification outcome
+
+The refresh below supplements the symmetric matrix rather than treating a
+vendor marketing page or legal publication as live product evidence. Dynamic
+pricing, quotas and plan pages expire on **2027-01-11 UTC**; legal, DPA and
+security pages expire on **2027-03-12 UTC**, or earlier on a vendor, plan,
+product, region or terms change.
+
+| Candidate | Verified current official-source facts (`2026-12-12 UTC`) | Qualification consequence |
+| --- | --- | --- |
+| HubSpot Free | The [Free CRM product page](https://www.hubspot.com/products/crm) states `$0`, up to 2 users and 1,000 contacts; the [Free Tools catalog](https://legal.hubspot.com/hubspot-product-and-services-catalog/free-tools) limits CRM export to 300/day and 30/day through the API. The [September 2026 terms](https://legal.hubspot.com/terms-of-service) allow termination of Free Services for any reason or inactivity, and the [product-specific terms](https://legal.hubspot.com/product-specific-terms) state that Smart CRM/Free Service customer data is not accessible after termination. [Regional hosting](https://knowledge.hubspot.com/account-security/hubspot-cloud-infrastructure-and-data-hosting-frequently-asked-questions) is selected by sign-up geography and cannot be changed for Free without upgrading. | **Blocked.** Fits only R0. Requires pre-termination export proof, DPA/controller-carve-out and transfer review, complete export/re-import and subject-purge testing, least-privilege/passkey evidence, and a hands-on WCAG test. |
+| Zoho CRM Free | Zoho's [Free Edition guide](https://www.zoho.com/crm/what-is-zoho-crm-free-edition.html) states 3 forever-free users, 5 active workflows, 150 emails/day and 5,000 contact records; [pricing](https://www.zoho.com/crm/zohocrm-pricing.html) states 5,000 API calls/day and export "up to 10 times" for Free. The [general terms](https://www.zoho.com/terms.html) permit internal business use, allow charging or migration later, and permit deletion of unpaid accounts inactive for 120 continuous days after notice. The [GDPR page](https://www.zoho.com/gdpr.html) requires an administrator to request the DPA for the named data center. | **Blocked.** Export quota, DPA availability for Free, US-region assignment at sign-up, complete notes/activities/consent/suppression export, deletion/backup purge, MFA/roles and WCAG effectiveness still require counsel and disposable-account evidence. |
+| Attio Free | The [pricing page](https://attio.com/pricing) and [plan guide](https://attio.com/help/reference/workspace-settings-billing/attio-plans-and-features) state `$0`, 3 seats, 50,000 records, 3 objects, automatic enrichment, API access on all plans and workspace-wide visibility/editability. The [workspace export guide](https://attio.com/help/reference/imports-exports/back-up-your-workspace-data) includes CRM objects, notes, tasks and activity metadata in CSV, but excludes synced emails; meetings and call recordings need separate API export. The [November 2026 Services Agreement](https://attio.com/legal/services-agreement) permits internal business use and provides a 30-day post-termination export window. The [September 2026 DPA](https://attio.com/legal/attio-data-processing-addendum) requires processor-data deletion on request within 30 days, while excluding account/operational data under Attio's controller role; [SSO](https://attio.com/help/reference/workspace-settings-billing/security/single-sign-on) is absent from Free (Pro + Governance or higher), and the [call recorder](https://attio.com/help/reference/productivity-collaborating/call-intelligence/set-up-and-manage-call-recording) is Pro-plan or higher. The [Trust Center FAQ](https://trust.attio.com/faq) states EU GCP hosting and no other residency option; backups may be in another geographic region. | **Blocked.** Free's everyone-can-view/edit model fails the R0 two-operator least-privilege gate; automatic enrichment and AI credits require explicit disable/avoidance evidence. Complete email/meeting/API export, backup purge, controller-data terms, phishing-resistant MFA, and an ACR/hands-on WCAG test remain unresolved. |
+| Microsoft 365 Bookings + Teams | The [Bookings app prerequisites](https://learn.microsoft.com/en-us/microsoftteams/bookings-app-admin) require Exchange Online, Bookings enabled for the organization, and a meeting-capable Teams license for every Bookings app user and booked staff member. The [Bookings FAQ](https://learn.microsoft.com/en-us/microsoft-365/bookings/bookings-faq) states data is held in Exchange shared mailboxes and the UI can export four-month windows. The [recording/transcription overview](https://learn.microsoft.com/en-us/microsoftteams/recording-transcription-overview) places control in Teams policies: recording/transcription are available by default in Global policy, while per-meeting auto-record is off; Bookings has no separate recording-off control. SMS is on by default when licensed. Microsoft DPA scope for Bookings, tenant data region, and inherited policy behavior still require tenant/counsel proof. | **Blocked by owner entitlement and live evidence.** The existing tenant has zero commercial Business Basic/Standard seats; no academic/nonprofit SKU commercial-use conclusion is granted by repository research. Selection requires approved commercial licensing (or written Microsoft confirmation), M365/Teams policy capture, DPA/region disposition, complete export, mailbox-safe subject deletion, calendar-conflict/FIFO and WCAG tests. |
+| Cal.com Individuals | The [pricing page](https://cal.com/pricing) states `$0` for one user and unlimited links/meetings. The [Terms](https://cal.com/terms) allow internal business use; the [November 2026 DPA](https://cal.com/dpa) applies to all plans, provides at least 30 days to export after termination and normally deletes processor data within 90 days. The [Privacy Policy](https://cal.com/privacy) identifies US processing, with EU residency by request. The [API v2 bookings documentation](https://cal.com/docs/llms.txt) exposes scoped `GET bookings` export; no self-service CSV export or account-deletion procedure was verified. Cal Video auto-recording is Team-plan gated, not a Free capability. | **Blocked, not selected.** The `$0` scheduler fee does not include the commercially licensed mailbox required for the equal-service fallback. Before use, counsel must disposition the 90-day purge/controller carve-outs; a disposable account must prove API completeness, deletion, 2FA/passkey posture, calendar-token scope, conflict/FIFO behavior and WCAG 2.2 AA. |
+
+No candidate passes every `#186` gate as of **2026-12-12 UTC**. The
+repository-side M04.01 deliverable is therefore a qualified, testable
+configuration/readiness packet—not vendor selection or production activation.
+Any candidate requires `M04-G01` owner approval, `M04-G02` professional
+disposition and `M04-G03` hands-on evidence before Cyrus can select it; the
+static website continues to use the existing approved `mailto:` only.
 
 ### 1.2 WCAG 2.2 AA pre-share acceptance checks and accessible direct-email fallback contract
 
@@ -236,7 +260,60 @@ without coupling `www/` to third-party scripts:
      requests share unified `FIFO` confirmation). Emailing to book never implies
      marketing opt-in.
 
-### 1.3 Proposed CRM and scheduling operating, export, deletion, and exit runbook
+### 1.3 Safe turnkey configuration blueprint (`#186`)
+
+This is a preparatory, no-secret configuration baseline. It does not select a
+vendor, approve a contract or license, or authorize production use. After
+`M04-G01` and `M04-G02` are recorded, the designated operator may use this
+baseline only in an owner-authorized, synthetic disposable account to execute
+`M04-G03`; production configuration remains blocked until `M04-G09`.
+
+| Control plane | CRM turnkey baseline | Scheduler turnkey baseline | Required evidence before publication |
+| --- | --- | --- | --- |
+| Jamula website boundary | No form submission endpoint, connector, adapter, worker, API webhook, vendor script, `<iframe>`, SDK key, token, or credential store in `www/`; direct accessible `mailto:` only | Same static-only boundary; use only a direct link to the approved provider-hosted page and the equal-service email fallback | Static Astro build; no external script/frame in `test_built_site.mjs`; no credential or runtime backend under `www/` |
+| Identity and operator access | Named data owner; individual accounts; phishing-resistant MFA; least-privilege administrator, operator, and export roles; no shared login | Named scheduler owner; individual licensed staff identities; separate approval/admin role where the vendor supports it; no shared mailbox login for routine administration | Disposable-account evidence plus production configuration capture without secrets |
+| Data minimization | Collect only name, business email, company, time zone, source, purpose category, notice/consent version, owner, and minimal follow-up note; never credentials, customer files, card/bank data, connector tokens, AI prompts, or sensitive case detail | Collect only name, business email, company, time zone, purpose category, optional short note, notice version, event/attendee identifiers, and attendance/cancel/reschedule state | Field inventory, screenshot or exported schema, and representative synthetic test record |
+| Default-off features | Marketing email/SMS, call recording, transcription, meeting/AI summaries, automatic enrichment, audience sync, and behavioral/intent-data sharing off by default; marketing consent is distinct from contact-purpose processing | Recording, transcription, auto-record, Copilot/AI recap, SMS, automatic enrichment, meeting analytics export beyond the approved purpose, and unsupported notifications off at organization and appointment-type scope | Product admin/policy capture showing both capability-level and per-object defaults |
+| Portability and lifecycle | Reproducible contacts, companies, relationships, deals/pipeline, activities, notes, purpose/notice/consent/suppression receipts, and audit evidence; documented correction, subject purge, account closure, and final export | Reproducible appointments, attendees, custom-question values, organizer/staff, service, location, status and cancellation/reschedule history; documented subject purge and account closure | Synthetic structured export, isolated re-import, deletion and final-exit rehearsal with row reconciliation |
+| Calendar and fallback behavior | Manual CRM reconciliation only; no webhook or scheduler-to-CRM automation in Phase 2 | Conflict checks against every staffed primary calendar; at least 24-hour regular lead time; one verified FIFO or reserve-calendar control; direct email fallback available before the provider interaction | End-to-end booking/cancel/reschedule plus simultaneous web/email priority tests |
+
+When Microsoft Bookings is the owner-selected scheduler, the preparatory
+configuration order is:
+
+1. Use a commercially permitted Microsoft 365 tenant/seat for each relevant
+   administrator and booked staff member; establish the governing agreement
+   and tenant data-location evidence. Existing academic/nonprofit SKU authority
+   does not satisfy this gate.
+2. Confirm each Bookings mailbox is in Exchange Online; enable Bookings only for
+   the approved operators and staff, require staff approval, and assign the
+   narrowest vendor-supported administrative role.
+3. In the Microsoft 365 admin center, clear **Allow Microsoft to send SMS text
+   message notifications** for the organization and verify every appointment
+   type and appointment has SMS disabled.
+4. Assign a dedicated Teams meeting/events/calling policy to Bookings staff
+   that disables meeting and 1:1-call recording, transcription, automatic
+   recording/transcription, Copilot/intelligent recap, and any other
+   transcript-dependent AI feature. Keep live captions available as an
+   accessibility aid; verify the policy applies to meetings, events, and calls
+   rather than assuming one setting covers every policy plane.
+5. Use organization/business-approved domains, verify DKIM/DMARC and live
+   inbound/outbound delivery, and protect the booking URL from publication
+   until calendar conflict, 24-hour lead-time, FIFO/reserve-calendar, privacy,
+   cancellation/reschedule, export/deletion, and accessibility tests pass.
+6. Before sharing a link, run the Section 1.2 assistive-technology matrix on
+   the actual public Shared Bookings page and Teams/browser join path. Publish
+   the equal-service email fallback alongside it and remove the booking link if
+   either path fails.
+
+When Cal.com Individuals is the owner-selected scheduler, require a
+commercial-use terms capture for the exact plan, one accountable organizer,
+calendar-token scope minimization, default-off recording/transcription/SMS,
+vendor-native calendar conflict protection, a complete export/re-import and
+subject-deletion rehearsal, and the same Section 1.2 publication test. No
+Cal.com script or `<iframe>` is permitted in `www/`; a direct hosted link is the
+only website handoff.
+
+### 1.4 Proposed CRM and scheduling operating, export, deletion, and exit runbook
 
 Steps 1–2 govern pre-production synthetic qualification (`M04-G01`–`M04-G03`)
 before `#193` closes; Steps 3–4 govern live customer operations, DSAR
