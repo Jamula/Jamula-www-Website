@@ -7,12 +7,7 @@ const INQUIRY_EMAIL_PATTERN = /^[a-z0-9._%+-]+@jamula\.net$/;
 const PRE_CUTOVER_INQUIRY_EMAIL = "spam@jamula.net";
 const APPROVED_FOUNDER_IDENTIFICATION = "Cyrus Jamula founded Jamula.";
 const NON_RENDERED_TAGS = new Set(["head", "title", "script", "style", "noscript", "template"]);
-const FOUNDER_PROFILE_HOSTS = new Set([
-  "github.com",
-  "www.github.com",
-  "linkedin.com",
-  "www.linkedin.com",
-]);
+const FOUNDER_PROFILE_DOMAINS = ["github.com", "linkedin.com"];
 
 const [html, rawManifest] = await Promise.all([
   readFile(new URL("../dist/index.html", import.meta.url), "utf8"),
@@ -22,6 +17,12 @@ const manifest = JSON.parse(rawManifest);
 
 function attrsOf(node) {
   return Object.fromEntries((node.attrs ?? []).map(({ name, value }) => [name, value]));
+}
+
+function isFounderProfileHost(hostname) {
+  return FOUNDER_PROFILE_DOMAINS.some(
+    (domain) => hostname === domain || hostname.endsWith(`.${domain}`)
+  );
 }
 
 function hasHiddenOrStyleAttr(attrs) {
@@ -159,9 +160,18 @@ test("homepage keeps unapproved buyer-trust claims outside the rendered page", (
     (entry) =>
       entry.tag === "a" &&
       entry.ancestors.some((ancestor) => ancestor === aboutSection) &&
-      FOUNDER_PROFILE_HOSTS.has(
+      isFounderProfileHost(
         new URL(entry.attrs.href ?? "", "https://jamula.net").hostname.toLowerCase()
       )
   );
   assert.deepEqual(aboutProfileLinks, []);
+});
+
+test("founder profile host detection includes approved subdomains but excludes lookalikes", () => {
+  for (const hostname of ["github.com", "gist.github.com", "linkedin.com", "uk.linkedin.com"]) {
+    assert.equal(isFounderProfileHost(hostname), true, `${hostname} must be detected`);
+  }
+  for (const hostname of ["github.com.evil.example", "notlinkedin.com", "linkedin.com.example"]) {
+    assert.equal(isFounderProfileHost(hostname), false, `${hostname} must not be detected`);
+  }
 });
