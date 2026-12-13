@@ -64,13 +64,14 @@ async function startAllowlistProxy() {
     };
     clientSocket.once("close", close);
     upstream.once("close", close);
+    clientSocket.once("error", () => upstream.destroy());
+    upstream.once("error", () => clientSocket.destroy());
     upstream.once("connect", () => {
       clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       if (head.length > 0) upstream.write(head);
       clientSocket.pipe(upstream);
       upstream.pipe(clientSocket);
     });
-    upstream.once("error", () => clientSocket.destroy());
   });
 
   await new Promise((resolve, reject) => {
