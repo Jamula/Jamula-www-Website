@@ -1209,7 +1209,7 @@ export async function auditBuiltSeoBaseline(distDir) {
   };
 }
 
-export function parseCsvRecords(csvText) {
+function parseCsvTable(csvText, { allowEmptyDataRows = false } = {}) {
   const normalized = String(csvText)
     .replace(/^\uFEFF/, "")
     .replace(/\r\n/g, "\n")
@@ -1258,11 +1258,14 @@ export function parseCsvRecords(csvText) {
   rows.push(currentRow);
 
   const [headers, ...dataRows] = rows;
-  if (headers.some((header) => !header) || dataRows.length === 0) {
-    throw new Error("CSV must include non-empty headers and at least one data row.");
+  if (headers.some((header) => !header)) {
+    throw new Error("CSV must include non-empty headers.");
+  }
+  if (!allowEmptyDataRows && dataRows.length === 0) {
+    throw new Error("CSV must include at least one data row.");
   }
 
-  return dataRows.map((cells, rowIndex) => {
+  const records = dataRows.map((cells, rowIndex) => {
     if (cells.length !== headers.length) {
       throw new Error(
         `CSV row ${rowIndex + 2} has ${cells.length} columns; expected ${headers.length}.`
@@ -1270,6 +1273,11 @@ export function parseCsvRecords(csvText) {
     }
     return Object.fromEntries(headers.map((header, idx) => [header, cells[idx]]));
   });
+  return { headers, records };
+}
+
+export function parseCsvRecords(csvText, options) {
+  return parseCsvTable(csvText, options).records;
 }
 
 function isValidIsoDate(value) {
@@ -1424,7 +1432,18 @@ function summarizePerformanceCsv(csvText) {
 }
 
 function summarizePerformanceCoverageCsv(csvText, labels, label) {
-  const records = parseCsvRecords(csvText);
+  const { headers, records } = parseCsvTable(csvText, { allowEmptyDataRows: true });
+  if (
+    !labels.some((header) => headers.some((value) => value.toLowerCase() === header.toLowerCase()))
+  ) {
+    throw new Error(`${label} CSV must contain a ${labels.join(" or ")} column.`);
+  }
+  for (const requiredHeader of ["Clicks", "Impressions", "CTR", "Position"]) {
+    if (!headers.some((value) => value.toLowerCase() === requiredHeader.toLowerCase())) {
+      throw new Error(`${label} CSV must contain a ${requiredHeader} column.`);
+    }
+  }
+
   for (const record of records) {
     const dimension = labels
       .map((fieldName) => getCaseInsensitiveField(record, fieldName))
@@ -1658,10 +1677,17 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
     errors.push(
       `Invalid Search Console date window: startDate='${startDate}', endDate='${endDate}'.`
     );
-  } else if (derivedStartDate && (derivedStartDate < startDate || derivedEndDate > endDate)) {
-    errors.push(
-      `Performance CSV dates (${derivedStartDate}..${derivedEndDate}) fall outside declared window (${startDate}..${endDate}).`
-    );
+  } else {
+    if (derivedStartDate && (derivedStartDate < startDate || derivedEndDate > endDate)) {
+      errors.push(
+        `Performance CSV dates (${derivedStartDate}..${derivedEndDate}) fall outside declared window (${startDate}..${endDate}).`
+      );
+    }
+    if (isValidIsoDate(capturedOn) && endDate > capturedOn) {
+      errors.push(
+        `Search Console date window ends after capture date: endDate='${endDate}', capturedOn='${capturedOn}'.`
+      );
+    }
   }
 
   const sitemapUrl = typeof snapshot.sitemapUrl === "string" ? snapshot.sitemapUrl.trim() : "";

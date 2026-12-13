@@ -1719,6 +1719,24 @@ test("SearchConsoleValidator_ClassifiesZeroAndLowImpressionsAsInsufficientEviden
       queries: { rowCount: 1, source: "Queries.csv" },
       pages: { rowCount: 1, source: "Pages.csv" },
     });
+
+    await writeFile(
+      join(root, "Dates.csv"),
+      "Date,Clicks,Impressions,CTR,Position\n2026-12-10,0,0,0,0\n"
+    );
+    await writeFile(join(root, "Queries.csv"), "Top queries,Clicks,Impressions,CTR,Position\n");
+    await writeFile(join(root, "Pages.csv"), "Top pages,Clicks,Impressions,CTR,Position\n");
+    const headerOnlyCoverageReport = await validateSearchConsoleSnapshot(root);
+    assert.equal(
+      headerOnlyCoverageReport.ok,
+      true,
+      JSON.stringify(headerOnlyCoverageReport.errors)
+    );
+    assert.equal(headerOnlyCoverageReport.status, "insufficient-evidence");
+    assert.deepEqual(headerOnlyCoverageReport.performanceCoverage, {
+      queries: { rowCount: 0, source: "Queries.csv" },
+      pages: { rowCount: 0, source: "Pages.csv" },
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -1798,6 +1816,12 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
   assert.throws(() => parseCsvRecords("Clicks,Impressions"), /at least one data row/);
   assert.throws(() => parseCsvRecords("Clicks,\n1,2"), /non-empty headers/);
   assert.throws(() => parseCsvRecords("Clicks,Impressions\n1"), /expected 2/);
+  assert.deepEqual(
+    parseCsvRecords("Queries,Clicks,Impressions,CTR,Position", {
+      allowEmptyDataRows: true,
+    }),
+    []
+  );
   const escapedRecords = parseCsvRecords('Reason,Note\n"Duplicate, ""canonical""","ok"');
   assert.deepEqual(escapedRecords, [{ Reason: 'Duplicate, "canonical"', Note: "ok" }]);
 
@@ -1994,6 +2018,28 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
   );
   assert.equal(mismatchedCoverage.ok, false);
   assert.ok(mismatchedCoverage.errors.some((msg) => msg.includes("Queries row count mismatch")));
+
+  const futureDeclaredWindow = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({
+      capturedOn: "2026-12-08",
+      endDate: "2026-12-10",
+    })
+  );
+  assert.equal(futureDeclaredWindow.ok, false);
+  assert.ok(futureDeclaredWindow.errors.some((msg) => msg.includes("ends after capture date")));
+
+  const futureCsvWindow = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({
+      capturedOn: "2026-12-08",
+      startDate: undefined,
+      endDate: undefined,
+      performance: undefined,
+      performanceCsv:
+        "Date,Clicks,Impressions,CTR,Position\n2026-12-09,0,0,0%,0\n2026-12-10,0,0,0%,0\n",
+    })
+  );
+  assert.equal(futureCsvWindow.ok, false);
+  assert.ok(futureCsvWindow.errors.some((msg) => msg.includes("ends after capture date")));
 
   const root = await mkdtemp(join(tmpdir(), "jamula-gsc-errors-"));
   try {
