@@ -91,22 +91,35 @@ public static class McpHost
         return 0;
     }
 
-    internal static string ResolveAcceptanceGateManifestPath(string argument)
+    internal static string ResolveAcceptanceGateManifestPath(string argument) =>
+        ResolveAcceptanceGateManifestPath(
+            argument,
+            Directory.GetCurrentDirectory(),
+            FindAssemblyBoundRepositoryRoot(),
+            OperatingSystem.IsWindows());
+
+    internal static string ResolveAcceptanceGateManifestPath(
+        string argument,
+        string workingDirectory,
+        string? repositoryRoot,
+        bool isWindows)
     {
-        var directPath = Path.GetFullPath(argument);
+        var directPath = Path.GetFullPath(argument, workingDirectory);
         var currentDirectory = Path.TrimEndingDirectorySeparator(
-            Path.GetFullPath(Directory.GetCurrentDirectory()));
-        var repositoryRoot = FindAssemblyBoundRepositoryRoot();
-        var comparison = OperatingSystem.IsWindows()
+            Path.GetFullPath(workingDirectory));
+        var comparison = isWindows
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
+        var normalizedArgument = isWindows
+            ? argument.Replace('\\', '/')
+            : argument;
         if (repositoryRoot is null ||
             !string.Equals(
                 currentDirectory,
                 Path.Join(repositoryRoot, "scripts", "mcp"),
                 comparison) ||
             !string.Equals(
-                argument.Replace('\\', '/'),
+                normalizedArgument,
                 "www/src/content/publication-manifest.json",
                 comparison))
         {

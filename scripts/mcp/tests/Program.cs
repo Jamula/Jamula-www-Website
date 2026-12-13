@@ -2572,44 +2572,59 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
 
         // dotnet run executes from scripts/mcp; only the exact documented manifest argument
         // resolves to the compiled assembly's checkout, ignoring cwd shadow copies.
-        var savedCwd = Directory.GetCurrentDirectory();
-        var shadowRoot = Path.Combine(repoRoot, "scripts", "mcp", "www");
-        Check(!Directory.Exists(shadowRoot), "acceptance resolver test requires a fresh shadow root");
+        var resolverRoot = Path.Combine(
+            Path.GetTempPath(),
+            "jamula-resolver-checkout-" + Guid.NewGuid().ToString("N"));
+        var projectDirectory = Path.Combine(resolverRoot, "scripts", "mcp");
+        var repositoryManifest = Path.Combine(
+            resolverRoot,
+            "www",
+            "src",
+            "content",
+            "publication-manifest.json");
+        var shadowManifest = Path.Combine(
+            projectDirectory,
+            "www",
+            "src",
+            "content",
+            "publication-manifest.json");
         try
         {
-            Directory.SetCurrentDirectory(Path.Combine(repoRoot, "scripts", "mcp"));
-            var documentedArgument = "www/src/content/publication-manifest.json";
-            var shadowManifest = Path.Combine(
-                shadowRoot,
-                "src",
-                "content",
-                "publication-manifest.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(repositoryManifest)!);
             Directory.CreateDirectory(Path.GetDirectoryName(shadowManifest)!);
+            File.Copy(frozenManifestPath, repositoryManifest);
             File.Copy(frozenManifestPath, shadowManifest);
 
-            var expectedRepositoryManifest = Path.Combine(
-                repoRoot,
-                "www",
-                "src",
-                "content",
-                "publication-manifest.json");
+            var documentedArgument = "www/src/content/publication-manifest.json";
             Check(string.Equals(
-                    McpHost.ResolveAcceptanceGateManifestPath(documentedArgument),
-                    expectedRepositoryManifest,
+                    McpHost.ResolveAcceptanceGateManifestPath(
+                        documentedArgument,
+                        projectDirectory,
+                        resolverRoot,
+                        OperatingSystem.IsWindows()),
+                    repositoryManifest,
                     StringComparison.Ordinal),
                 "documented manifest argument must ignore a cwd shadow and resolve to the assembly-bound checkout manifest");
 
             var arbitraryArgument = "missing/publication-manifest.json";
             Check(string.Equals(
-                    McpHost.ResolveAcceptanceGateManifestPath(arbitraryArgument),
-                    Path.GetFullPath(arbitraryArgument),
+                    McpHost.ResolveAcceptanceGateManifestPath(
+                        arbitraryArgument,
+                        projectDirectory,
+                        resolverRoot,
+                        OperatingSystem.IsWindows()),
+                    Path.GetFullPath(arbitraryArgument, projectDirectory),
                     StringComparison.Ordinal),
                 "arbitrary missing relative path must remain cwd-relative");
 
             var escapingArgument = Path.Combine("..", "outside", "publication-manifest.json");
             Check(string.Equals(
-                    McpHost.ResolveAcceptanceGateManifestPath(escapingArgument),
-                    Path.GetFullPath(escapingArgument),
+                    McpHost.ResolveAcceptanceGateManifestPath(
+                        escapingArgument,
+                        projectDirectory,
+                        resolverRoot,
+                        OperatingSystem.IsWindows()),
+                    Path.GetFullPath(escapingArgument, projectDirectory),
                     StringComparison.Ordinal),
                 "escaping relative path must remain bound to the requested candidate");
 
@@ -2618,7 +2633,11 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
                 "jamula-missing-gate-" + Guid.NewGuid().ToString("N"),
                 "publication-manifest.json");
             Check(string.Equals(
-                    McpHost.ResolveAcceptanceGateManifestPath(missingAbsoluteArgument),
+                    McpHost.ResolveAcceptanceGateManifestPath(
+                        missingAbsoluteArgument,
+                        projectDirectory,
+                        resolverRoot,
+                        OperatingSystem.IsWindows()),
                     missingAbsoluteArgument,
                     StringComparison.Ordinal),
                 "fully qualified missing path must not be substituted");
@@ -2626,24 +2645,52 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
             var outsideManifest = Path.Combine(frozenM03Dir, "outside-manifest.json");
             File.Copy(frozenManifestPath, outsideManifest);
             Check(string.Equals(
-                    McpHost.ResolveAcceptanceGateManifestPath(outsideManifest),
+                    McpHost.ResolveAcceptanceGateManifestPath(
+                        outsideManifest,
+                        projectDirectory,
+                        resolverRoot,
+                        OperatingSystem.IsWindows()),
                     outsideManifest,
                     StringComparison.Ordinal),
                 "existing fully qualified path outside the repository must remain the requested candidate");
 
-            Directory.SetCurrentDirectory(frozenM03Dir);
+            var differentWorkingDirectory = Path.Combine(resolverRoot, "other-working-directory");
+            Directory.CreateDirectory(differentWorkingDirectory);
             Check(string.Equals(
-                    McpHost.ResolveAcceptanceGateManifestPath(documentedArgument),
-                    Path.GetFullPath(documentedArgument),
+                    McpHost.ResolveAcceptanceGateManifestPath(
+                        documentedArgument,
+                        differentWorkingDirectory,
+                        resolverRoot,
+                        OperatingSystem.IsWindows()),
+                    Path.GetFullPath(documentedArgument, differentWorkingDirectory),
                     StringComparison.Ordinal),
                 "different working directory must not trigger assembly-bound fallback");
+
+            var backslashArgument = @"www\src\content\publication-manifest.json";
+            Check(string.Equals(
+                    McpHost.ResolveAcceptanceGateManifestPath(
+                        backslashArgument,
+                        projectDirectory,
+                        resolverRoot,
+                        isWindows: false),
+                    Path.GetFullPath(backslashArgument, projectDirectory),
+                    StringComparison.Ordinal),
+                "Unix must preserve backslashes as part of the requested manifest path");
+            Check(string.Equals(
+                    McpHost.ResolveAcceptanceGateManifestPath(
+                        backslashArgument,
+                        projectDirectory,
+                        resolverRoot,
+                        isWindows: true),
+                    repositoryManifest,
+                    StringComparison.Ordinal),
+                "Windows must normalize backslash separators for the exact documented manifest path");
         }
         finally
         {
-            Directory.SetCurrentDirectory(savedCwd);
-            if (Directory.Exists(shadowRoot))
+            if (Directory.Exists(resolverRoot))
             {
-                Directory.Delete(shadowRoot, recursive: true);
+                Directory.Delete(resolverRoot, recursive: true);
             }
         }
 
