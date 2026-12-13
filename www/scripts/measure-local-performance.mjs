@@ -1261,6 +1261,13 @@ function parseCsvTable(csvText, { allowEmptyDataRows = false } = {}) {
   if (headers.some((header) => !header)) {
     throw new Error("CSV must include non-empty headers.");
   }
+  const normalizedHeaders = headers.map((header) => header.toLowerCase());
+  const duplicateHeader = normalizedHeaders.find(
+    (header, index) => normalizedHeaders.indexOf(header) !== index
+  );
+  if (duplicateHeader) {
+    throw new Error(`CSV contains duplicate header '${duplicateHeader}'.`);
+  }
   if (!allowEmptyDataRows && dataRows.length === 0) {
     throw new Error("CSV must include at least one data row.");
   }

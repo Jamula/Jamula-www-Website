@@ -1815,6 +1815,10 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
   assert.throws(() => parseCsvRecords('Header\n"unterminated'), /unterminated quoted field/);
   assert.throws(() => parseCsvRecords("Clicks,Impressions"), /at least one data row/);
   assert.throws(() => parseCsvRecords("Clicks,\n1,2"), /non-empty headers/);
+  assert.throws(
+    () => parseCsvRecords("Clicks,cLiCkS,Impressions\n1,0,1"),
+    /duplicate header 'clicks'/
+  );
   assert.throws(() => parseCsvRecords("Clicks,Impressions\n1"), /expected 2/);
   assert.deepEqual(
     parseCsvRecords("Queries,Clicks,Impressions,CTR,Position", {
@@ -2039,6 +2043,28 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
     );
     assert.equal(emptyDimensionReport.ok, false);
     assert.ok(emptyDimensionReport.errors.some((msg) => msg.includes("empty")));
+  }
+
+  for (const [csvField, metadataField, csvText] of [
+    [
+      "queryPerformanceCsv",
+      "queryRowCount",
+      "Top queries,Clicks,cLiCkS,Impressions,Impressions,CTR,Position\njamula,1,0,1,0,100%,2\n",
+    ],
+    [
+      "pagePerformanceCsv",
+      "pageRowCount",
+      "Top pages,Clicks,cLiCkS,Impressions,Impressions,CTR,Position\nhttps://jamula.net/,1,0,1,0,100%,2\n",
+    ],
+  ]) {
+    const duplicateHeaderReport = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        [csvField]: csvText,
+        performanceCoverage: { queryRowCount: 0, pageRowCount: 0, [metadataField]: 1 },
+      })
+    );
+    assert.equal(duplicateHeaderReport.ok, false);
+    assert.ok(duplicateHeaderReport.errors.some((msg) => msg.includes("duplicate header")));
   }
 
   for (const [csvField, metadataField, csvText, label] of [
