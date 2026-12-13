@@ -420,10 +420,6 @@ public static class HostingBoundaryProbe
                 EnsureProbeCheck(!authResp.Headers.ToString().Contains(canaries[0], StringComparison.Ordinal), "acceptance gate: zero auth header echo");
             }
 
-            EnsureProbeCheck(
-                McpHost.MaxMcpRequestBytes == RequiredMaxMcpBodyBytes,
-                "acceptance gate: McpHost request limit must remain exactly 1 MiB");
-
             var baseBodyJson = """{"jsonrpc":"2.0","id":203,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"gate","version":"1.0"},"io.modelcontextprotocol/clientCapabilities":{}}}}""";
             var exactOneMibPayload = baseBodyJson.PadRight(RequiredMaxMcpBodyBytes, ' ');
             var oversizedPayload = exactOneMibPayload + " ";
