@@ -48,6 +48,7 @@ async function startAllowlistProxy() {
     response.writeHead(403, { connection: "close" }).end("Direct HTTP is blocked.");
   });
   server.on("connect", (request, clientSocket, head) => {
+    clientSocket.once("error", () => clientSocket.destroy());
     const [hostname, port] = request.url.split(":");
     if (!APPROVED_HOSTS.has(hostname) || port !== "443") {
       blockedAuthorities.push(request.url);
@@ -59,13 +60,15 @@ async function startAllowlistProxy() {
     sockets.add(clientSocket);
     sockets.add(upstream);
     const close = () => {
+      if (!clientSocket.destroyed) clientSocket.destroy();
+      if (!upstream.destroyed) upstream.destroy();
       sockets.delete(clientSocket);
       sockets.delete(upstream);
     };
     clientSocket.once("close", close);
     upstream.once("close", close);
-    clientSocket.once("error", () => upstream.destroy());
-    upstream.once("error", () => clientSocket.destroy());
+    clientSocket.once("error", close);
+    upstream.once("error", close);
     upstream.once("connect", () => {
       clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       if (head.length > 0) upstream.write(head);
@@ -119,6 +122,7 @@ async function verifyProxyRejectsNonAllowlistedHost(proxy) {
 async function verifyReleaseIdentity(origin) {
   const response = await fetch(`${origin}/release.json`, {
     headers: { accept: "application/json" },
+    redirect: "error",
     signal: AbortSignal.timeout(15000),
   });
   assert.equal(response.status, 200, `${origin}/release.json returned ${response.status}.`);
@@ -154,43 +158,75 @@ function collectionSummary(request) {
   };
 }
 
-function assertMinimizedConfig(snapshot, origin, measurementId, safePath, pageTitle) {
-  assert.deepEqual(
-    snapshot.commands.find(([command]) => command === "consent"),
-    [
-      "consent",
-      "default",
-      {
-        analytics_storage: "granted",
-        ad_storage: "denied",
-        ad_user_data: "denied",
-        ad_personalization: "denied",
-      },
-    ]
-  );
-  assert.deepEqual(
-    snapshot.commands.find(([command]) => command === "config"),
-    [
-      "config",
-      measurementId,
-      {
-        send_page_view: false,
-        allow_google_signals: false,
-        allow_ad_personalization_signals: false,
-        page_location: `${origin}${safePath}`,
-        page_title: pageTitle,
-        page_referrer: "",
-        ignore_referrer: true,
-        cookie_prefix: "jamula",
-        cookie_domain: "none",
-        cookie_path: "/",
-        cookie_expires: 0,
-        cookie_update: false,
-        cookie_flags: "Secure;SameSite=Lax",
-        linker: { domains: [], accept_incoming: false, decorate_forms: false },
-      },
-    ]
-  );
+function assertMinimizedQueue(
+  snapshot,
+  origin,
+  measurementId,
+  safePath,
+  pageTitle,
+  { contact = "forbidden" } = {}
+) {
+  const [consent, init, config, ...events] = snapshot.commands;
+  assert.deepEqual(consent, [
+    "consent",
+    "default",
+    {
+      analytics_storage: "granted",
+      ad_storage: "denied",
+      ad_user_data: "denied",
+      ad_personalization: "denied",
+    },
+  ]);
+  assert.deepEqual(config, [
+    "config",
+    measurementId,
+    {
+      send_page_view: false,
+      allow_google_signals: false,
+      allow_ad_personalization_signals: false,
+      page_location: `${origin}${safePath}`,
+      page_title: pageTitle,
+      page_referrer: "",
+      ignore_referrer: true,
+      cookie_prefix: "jamula",
+      cookie_domain: "none",
+      cookie_path: "/",
+      cookie_expires: 0,
+      cookie_update: false,
+      cookie_flags: "Secure;SameSite=Lax",
+      linker: { domains: [], accept_incoming: false, decorate_forms: false },
+    },
+  ]);
+  assert.equal(init?.[0], "js");
+  assert.equal(init?.length, 2);
+  assert.ok(!Number.isNaN(Date.parse(init?.[1])));
+
+  const pageView = [
+    "event",
+    "page_view",
+    { send_to: measurementId, release_version: EXPECTED_RELEASE },
+  ];
+  const contactClick = [
+    "event",
+    "contact_click",
+    {
+      send_to: measurementId,
+      release_version: EXPECTED_RELEASE,
+      contact_method: "email",
+    },
+  ];
+  const expectedEvents =
+    contact === "required" ? [pageView, contactClick] : contact === "optional" ? null : [pageView];
+  if (expectedEvents) {
+    assert.deepEqual(events, expectedEvents);
+  } else if (
+    events.length === 2 &&
+    JSON.stringify(events) === JSON.stringify([pageView, contactClick])
+  ) {
+    assert.deepEqual(events, [pageView, contactClick]);
+  } else {
+    assert.deepEqual(events, [pageView]);
+  }
 }
 
 function assertNoUnexpectedTraffic(traffic) {
@@ -199,7 +235,7 @@ function assertNoUnexpectedTraffic(traffic) {
 
 async function createScenario(
   origin,
-  { gpc = false, blockedStorage = false, blockTag = false } = {}
+  { gpc = false, blockedStorage = false, blockTag = false, unmodifiableWithdrawal = false } = {}
 ) {
   assert.equal(
     process.env[ACKNOWLEDGEMENT],
@@ -241,6 +277,35 @@ async function createScenario(
         },
       });
     });
+  }
+  if (unmodifiableWithdrawal) {
+    await context.addInitScript(
+      ({ key, host }) => {
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            version: 1,
+            purpose: "pageviews-contact-intent",
+            host,
+            granted: true,
+            time: Date.now(),
+          })
+        );
+        Object.defineProperty(Storage.prototype, "setItem", {
+          configurable: true,
+          value() {
+            throw new DOMException("Blocked for verification", "SecurityError");
+          },
+        });
+        Object.defineProperty(Storage.prototype, "removeItem", {
+          configurable: true,
+          value() {
+            throw new DOMException("Blocked for verification", "SecurityError");
+          },
+        });
+      },
+      { key: CONSENT_KEY, host: new URL(origin).hostname }
+    );
   }
 
   const traffic = {
@@ -453,25 +518,13 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
         .filter((src) => src.includes(measurementId)).length,
       1
     );
-    assertMinimizedConfig(active, origin, measurementId, "/", "Jamula home");
+    assertMinimizedQueue(active, origin, measurementId, "/", "Jamula home");
 
     await clickContact(page);
     const optedIn = await state(page, measurementId);
-    assert.deepEqual(
-      optedIn.commands.filter(([command]) => command === "event"),
-      [
-        ["event", "page_view", { send_to: measurementId, release_version: EXPECTED_RELEASE }],
-        [
-          "event",
-          "contact_click",
-          {
-            send_to: measurementId,
-            release_version: EXPECTED_RELEASE,
-            contact_method: "email",
-          },
-        ],
-      ]
-    );
+    assertMinimizedQueue(optedIn, origin, measurementId, "/", "Jamula home", {
+      contact: "required",
+    });
     assert.doesNotMatch(
       JSON.stringify(optedIn.commands),
       /jamula-test|example\.invalid|jamula-fragment-secret|mailto:|spam@|user_id/
@@ -485,30 +538,47 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
       await page.evaluate(() => document.referrer),
       /private=jamula-test%40example\.invalid/
     );
-    assertMinimizedConfig(
+    assertMinimizedQueue(
       historyState,
       origin,
       measurementId,
       "/privacy/",
       "Website analytics privacy"
-    );
-    assert.deepEqual(
-      historyState.commands.filter(([command]) => command === "event"),
-      [["event", "page_view", { send_to: measurementId, release_version: EXPECTED_RELEASE }]]
     );
 
     await page.goBack({ waitUntil: "domcontentloaded" });
     historyState = await state(page, measurementId);
-    assertMinimizedConfig(historyState, origin, measurementId, "/", "Jamula home");
+    assertMinimizedQueue(historyState, origin, measurementId, "/", "Jamula home", {
+      contact: "optional",
+    });
 
     await page.goForward({ waitUntil: "domcontentloaded" });
     historyState = await state(page, measurementId);
-    assertMinimizedConfig(
+    assertMinimizedQueue(
       historyState,
       origin,
       measurementId,
       "/privacy/",
       "Website analytics privacy"
+    );
+
+    let requestsBeforeNavigation = traffic.tagRequests.length;
+    await navigateSameOrigin(page, "/tech/evidence-gated-static-delivery/");
+    await waitForTagRequests(traffic, requestsBeforeNavigation + 1);
+    historyState = await state(page, measurementId);
+    assertMinimizedQueue(historyState, origin, measurementId, "/tech/", "Technical note");
+
+    requestsBeforeNavigation = traffic.tagRequests.length;
+    await navigateSameOrigin(
+      page,
+      `/private-jamula-test@example.invalid?${SENSITIVE_QUERY}#${SENSITIVE_FRAGMENT}`
+    );
+    await waitForTagRequests(traffic, requestsBeforeNavigation + 1);
+    historyState = await state(page, measurementId);
+    assertMinimizedQueue(historyState, origin, measurementId, "/404", "Page not found");
+    assert.doesNotMatch(
+      JSON.stringify(historyState.commands),
+      /private-jamula-test|example\.invalid|jamula-fragment-secret/
     );
 
     await page.close();
@@ -518,11 +588,7 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
     const revisitState = await state(revisited, measurementId);
     assert.equal(revisitState.panelHidden, true);
     assert.equal(revisitState.receipt.granted, true);
-    assertMinimizedConfig(revisitState, origin, measurementId, "/", "Jamula home");
-    assert.deepEqual(
-      revisitState.commands.filter(([command]) => command === "event"),
-      [["event", "page_view", { send_to: measurementId, release_version: EXPECTED_RELEASE }]]
-    );
+    assertMinimizedQueue(revisitState, origin, measurementId, "/", "Jamula home");
 
     await revisited.evaluate(
       ({ id }) => {
@@ -535,7 +601,9 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
     assert.deepEqual(traffic.collections, []);
     assertNoUnexpectedTraffic(traffic);
     const requestsBeforeWithdrawal = traffic.tagRequests.length + traffic.collections.length;
-    await revisited.locator("#analytics-withdraw").focus();
+    await revisited.locator("#analytics-preferences").focus();
+    await revisited.keyboard.press("Tab");
+    assert.equal((await state(revisited, measurementId)).activeElement, "analytics-withdraw");
     await Promise.all([
       revisited.waitForNavigation({ waitUntil: "domcontentloaded" }),
       revisited.keyboard.press("Enter"),
@@ -598,6 +666,34 @@ async function verifyGpcAndFailureModes(origin, measurementId) {
         /Your choice could not be saved; clear site data before returning\./
       );
       assert.deepEqual(traffic.tagRequests, []);
+      assert.deepEqual(traffic.collections, []);
+      assertNoUnexpectedTraffic(traffic);
+    } finally {
+      context.close().catch(() => {});
+    }
+  }
+
+  {
+    const { context, traffic } = await createScenario(origin, {
+      unmodifiableWithdrawal: true,
+    });
+    try {
+      const page = await openPage(context, origin);
+      await waitForTagRequests(traffic, 1);
+      await page.locator("#analytics-withdraw").click();
+      const blocked = await state(page, measurementId);
+      assert.equal(blocked.receipt.granted, true);
+      assert.equal(blocked.gaDisabled, true);
+      assert.equal(blocked.panelHidden, false);
+      assert.deepEqual(blocked.commands, []);
+      assert.equal(
+        blocked.status,
+        "Analytics is off on this page only. Your withdrawal could not be saved, so analytics may resume on a later page load. Clear site data in your browser before reloading or returning."
+      );
+      assert.deepEqual(
+        blocked.tagSources.filter((src) => new URL(src).hostname === GOOGLE_TAG_HOST),
+        []
+      );
       assert.deepEqual(traffic.collections, []);
       assertNoUnexpectedTraffic(traffic);
     } finally {
