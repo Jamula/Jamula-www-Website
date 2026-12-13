@@ -357,9 +357,9 @@ async function openPage(context, origin, path = `/?${SENSITIVE_QUERY}#${SENSITIV
 async function state(page, measurementId, includeStorage = true) {
   return page.evaluate(
     ({ key, id, readStorage }) => {
-      const commands = (window.dataLayer ?? [])
-        .filter((entry) => typeof entry?.[Symbol.iterator] === "function")
-        .map((entry) => [...entry]);
+      const commands = (window.dataLayer ?? []).map((entry) =>
+        typeof entry?.[Symbol.iterator] === "function" ? [...entry] : entry
+      );
       const consent = document.querySelector("#analytics-consent");
       const status = document.querySelector("#analytics-status");
       let receipt = null;
