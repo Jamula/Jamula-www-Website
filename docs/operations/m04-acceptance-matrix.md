@@ -77,8 +77,11 @@ Until every gate above is recorded:
 
 - keep `www/` static and free of CRM, booking, and payment scripts, iframes,
   hosted-payment forms, custom middleware, or credential stores;
-- do not create or configure production CRM, scheduling, accounting, or payment
-  accounts under this issue;
+- before `M04-G00` through `M04-G08` are recorded, do not create or configure
+  production CRM, scheduling, accounting, or payment accounts under this issue;
+  after those gates are recorded, the separately Cyrus-authorized `M04-G09`
+  configuration and readiness check may use only synthetic, non-customer data
+  and must keep real customer data and live client payments disabled;
 - do not publish a booking or payment URL, accept live client payment, or ingest
   real client data;
 - do not describe the DPA, privacy, export/deletion, or reconciliation runbooks
