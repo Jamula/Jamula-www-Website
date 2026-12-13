@@ -5,7 +5,8 @@
 Stripe is not selected, no external account is opened or connected, and no
 invoice, payment link, customer portal, webhook, payment, refund, dispute, or
 ledger entry is created or authorized by this document.
-**Official-source verification date:** 2026-12-12 UTC.
+**Official-source verification date:** 2026-12-12 UTC; shutdown controls
+rechecked 2026-12-13 UTC.
 
 This runbook applies the existing
 [Phase 4 payments evaluation](phase-4-evaluation.md) to Stripe Hosted Invoicing,
@@ -235,6 +236,10 @@ non-personal data:
       deactivation, and payment-return state are verified.
 - [ ] Supported test payment, pending ACH, refund, dispute, ACH return, and
       payout scenarios are created without production bank or customer data.
+- [ ] A synthetic emergency shutdown proves previously sent open hosted
+      invoices become non-payable, affected subscriptions stop generating and
+      retrying invoices, and inactive Payment Links cannot start a new
+      payment while the void/cancellation/accounting audit trail is retained.
 - [ ] Stripe Connector by QuickBooks imports each synthetic transaction
   exactly once; QuickBooks categorization, credit-memo pairing, retained-fee
   treatment, and bank-feed match are reviewed by the CPA.
@@ -287,14 +292,42 @@ At first sign of credential compromise, unexpected account/mode use,
 reconciliation break, connector drift, unsupported access scope, privacy/legal
 change, or unstaffed incident coverage:
 
-1. Disable affected Payment Links and portal access; stop new invoice sends
-   and subscription creation.
-2. Preserve restricted Stripe, accounting, and bank evidence using approved
-   retention; do not copy raw payment credentials.
-3. Quarantine open transactions, payouts, refunds, disputes, and sync failures;
-   assign a reconciler and independent reviewer.
-4. Suspend the connector rather than creating a replacement custom service.
-5. Obtain counsel/CPA/acquirer disposition and Cyrus restart authorization.
+1. Start the incident record and suspend new billing: disable affected Payment
+   Links and customer self-service actions, stop new invoice sends, and prevent
+   creation of new subscriptions or replacement hosted links.
+2. Under the pre-approved incident authority and CPA/counsel disposition,
+   make previously sent unpaid hosted invoices non-payable in the Stripe
+   Dashboard. Void affected `open` or `uncollectible` invoices rather than
+   deleting their audit records; delete a never-finalized `draft` only when
+   the approved procedure permits it. The hosted page then remains reachable
+   but identifies a voided invoice and cannot collect payment. Never void a
+   settled or paid invoice: use the approved accounting credit-memo and refund
+   procedure for a completed payment.
+3. Cancel every affected non-cancelled subscription immediately in the Stripe
+   Dashboard with the CPA/counsel-approved proration and final-invoice choice.
+   Cancellation stops future subscription invoice generation, but Stripe can
+   still expose previously created unpaid invoices for manual collection.
+   Therefore, cancel first, then void every remaining affected open/unpaid
+   invoice. Pausing subscription payment collection alone is insufficient:
+   invoices created before the pause can continue to be retried unless they
+   are voided.
+4. Independently verify in the Dashboard and exports that every affected
+   subscription is `canceled` with no next invoice or retry scheduled, every
+   affected unpaid hosted invoice is voided/deleted under the approved policy,
+   every Payment Link is inactive, and no portal action can recreate a charge
+   or subscription. A previous hosted URL, invoice number, subscription ID,
+   or Dashboard screenshot is evidence only after the underlying payable state
+   is checked.
+5. Reconcile and preserve the restricted Stripe, accounting, and bank
+   evidence. Record the void/cancellation IDs, operator, UTC time, reason,
+   approver, customer notice, and Stripe-to-QBO disposition; update the
+   authoritative accounting ledger under CPA instruction without deleting
+   the original invoice/receipt audit trail. Do not copy raw payment
+   credentials.
+6. Quarantine open transactions, payouts, refunds, disputes, and sync
+   failures; assign a reconciler and independent reviewer.
+7. Suspend the connector rather than creating a replacement custom service.
+8. Obtain counsel/CPA/acquirer disposition and Cyrus restart authorization.
 
 For exit, export and reconcile all required records, complete outstanding
 payouts/refunds/disputes, provide a supported customer payment-method re-entry
@@ -309,7 +342,7 @@ Dynamic Stripe commercial observations expire after 30 days. Legal/security
 terms expire after 90 days or immediately on a vendor, plan, region, product,
 or account change.
 
-| ID | Official source | Verified 2026-12-12 claim and limitation |
+| ID | Official source | Verified claim and limitation (date in row where later) |
 | --- | --- | --- |
 | `STR-01` | [Stripe Invoicing](https://docs.stripe.com/invoicing) and [hosted invoice page](https://docs.stripe.com/invoicing/hosted-invoice-page) | Stripe can create and send a unique Stripe-hosted invoice URL without custom implementation. The URL is sensitive, expiring, and not an authenticated Jamula session. This does not prove accessibility, accounting, or approval. |
 | `STR-02` | [Create a Payment Link](https://docs.stripe.com/payment-links/create) | A Payment Link can be created in the Dashboard and shared; opening it redirects to a Stripe-hosted payment page. This supports ordinary-link use only; an embed/Buy Button is outside this baseline. |
@@ -319,6 +352,9 @@ or account change.
 | `STR-06` | [Stripe Data Processing Agreement](https://stripe.com/legal/dpa) | The 2026-09-28-dated DPA describes Stripe processing and independent-controller purposes, including fraud, security, legal/KYC, and product improvement uses, plus transfer/subprocessor obligations. Counsel must determine applicability and acceptability. |
 | `STR-07` | [ACH Direct Debit payments](https://docs.stripe.com/payments/ach-direct-debit) | ACH disputes are final and generally can be raised for up to 60 calendar days on personal accounts or 2 business days on business accounts. Pending/returned ACH remains a reconciliation and accounting gate, not proof of final cash. |
 | `STR-08` | [QuickBooks Online Stripe app](https://marketplace.stripe.com/apps/quickbooks-online) | The Stripe Connector by QuickBooks advertises automatic import of Stripe sales, refunds, payouts, and adjustments and links individual sales/refunds to payout information. App availability, requested permissions, region/account fit, sync completeness, and accounting correctness remain unverified until sandbox execution. |
+| `STR-09` | [How invoicing works](https://docs.stripe.com/invoicing/overview) | Rechecked 2026-12-13. A finalized open or uncollectible invoice can be voided instead of deleted; a void is terminal, remains available as an audit record, is treated as zero-value, and is not payable. The hosted page remains accessible and displays the voided state. |
+| `STR-10` | [Cancel subscriptions](https://docs.stripe.com/billing/subscriptions/cancel) | Rechecked 2026-12-13. Dashboard cancellation takes effect immediately by default and stops new subscription invoices; cancellation sets existing open and draft subscription invoices to no automatic advance, but manual collection remains possible, so unpaid invoices require separate disposition. |
+| `STR-11` | [Pause payment collection](https://docs.stripe.com/billing/subscriptions/pause-payment) | Rechecked 2026-12-13. Pausing collection is not a shutdown control: Stripe states that invoices created before the pause continue to be retried unless they are voided. |
 
 See [M04 source and cost evidence](../operations/m04-turnkey-readiness.md) for
 the existing detailed rate worksheet, professional requirements, exception
