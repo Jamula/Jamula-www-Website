@@ -5,6 +5,7 @@ import { parse } from "parse5";
 
 const INQUIRY_EMAIL_PATTERN = /^[a-z0-9._%+-]+@jamula\.net$/;
 const PRE_CUTOVER_INQUIRY_EMAIL = "spam@jamula.net";
+const APPROVED_FOUNDER_IDENTIFICATION = "Cyrus Jamula founded Jamula.";
 const NON_RENDERED_TAGS = new Set(["head", "title", "script", "style", "noscript", "template"]);
 const FOUNDER_PROFILE_HOSTS = new Set([
   "github.com",
@@ -141,16 +142,17 @@ test("homepage keeps unapproved buyer-trust claims outside the rendered page", (
     (entry) => entry.tag === "section" && entry.attrs.id === "about"
   );
   assert.ok(aboutSection, "homepage must retain the founder-identification section");
-  const aboutBody = renderedElements.find(
+  const aboutBodies = renderedElements.filter(
     (entry) =>
       entry.tag === "div" &&
       (entry.attrs.class ?? "").split(/\s+/).includes("passage__body") &&
       entry.ancestors.some((ancestor) => ancestor === aboutSection)
   );
-  assert.ok(aboutBody);
+  assert.equal(aboutBodies.length, 1);
+  const [aboutBody] = aboutBodies;
   assert.equal(
     renderedText(aboutBody.node).replace(/\s+/g, " ").trim(),
-    `${manifest.baseline.founder} founded ${manifest.baseline.name}.`
+    APPROVED_FOUNDER_IDENTIFICATION
   );
 
   const aboutProfileLinks = renderedElements.filter(
