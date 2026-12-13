@@ -177,12 +177,34 @@ public static class HostingBoundaryProbe
         VerifyAcceptanceGateAsync(
             manifestPath,
             RunAcceptanceSelfChecksAsync,
+            DeleteSnapshotBestEffort,
+            cancellationToken);
+
+    internal static Task<AcceptanceGateReceipt> VerifyAcceptanceGateAsync(
+        string manifestPath,
+        Func<string, CancellationToken, Task> selfCheckOverride,
+        CancellationToken cancellationToken = default) =>
+        VerifyAcceptanceGateAsync(
+            manifestPath,
+            selfCheckOverride,
+            DeleteSnapshotBestEffort,
+            cancellationToken);
+
+    internal static Task<AcceptanceGateReceipt> VerifyAcceptanceGateAsync(
+        string manifestPath,
+        Action<string> cleanupOverride,
+        CancellationToken cancellationToken = default) =>
+        VerifyAcceptanceGateAsync(
+            manifestPath,
+            RunAcceptanceSelfChecksAsync,
+            cleanupOverride,
             cancellationToken);
 
     internal static async Task<AcceptanceGateReceipt> VerifyAcceptanceGateAsync(
         string manifestPath,
         Func<string, CancellationToken, Task> selfCheckOverride,
-        CancellationToken cancellationToken = default)
+        Action<string> cleanupOverride,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(manifestPath);
         var (serverVersion, serverAssemblySha256) = GetServerArtifactIdentity();
@@ -286,7 +308,7 @@ public static class HostingBoundaryProbe
             }
             finally
             {
-                DeleteSnapshotBestEffort(snapshotDir);
+                RunSnapshotCleanupBestEffort(snapshotDir, cleanupOverride);
             }
         }
         catch (DecoderFallbackException ex)
@@ -549,7 +571,25 @@ public static class HostingBoundaryProbe
         }
     }
 
-    private static void DeleteSnapshotBestEffort(string snapshotDirectory)
+    private static void RunSnapshotCleanupBestEffort(
+        string snapshotDirectory,
+        Action<string> cleanup)
+    {
+        try
+        {
+            cleanup(snapshotDirectory);
+        }
+        catch (IOException ex)
+        {
+            Trace.TraceWarning("Acceptance-gate snapshot cleanup failed: {0}", ex.Message);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            Trace.TraceWarning("Acceptance-gate snapshot cleanup failed: {0}", ex.Message);
+        }
+    }
+
+    internal static void DeleteSnapshotBestEffort(string snapshotDirectory)
     {
         try
         {

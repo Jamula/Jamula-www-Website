@@ -2570,33 +2570,81 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
             Directory.Delete(bomNoteDir, recursive: true);
         }
 
-        // dotnet run executes from scripts/mcp; resolve the documented manifest argument from
-        // the compiled assembly's checkout, not from arbitrary ../.. caller paths.
+        // dotnet run executes from scripts/mcp; only the exact documented manifest argument
+        // resolves to the compiled assembly's checkout, ignoring cwd shadow copies.
         var savedCwd = Directory.GetCurrentDirectory();
+        var shadowRoot = Path.Combine(repoRoot, "scripts", "mcp", "www");
+        Check(!Directory.Exists(shadowRoot), "acceptance resolver test requires a fresh shadow root");
         try
         {
             Directory.SetCurrentDirectory(Path.Combine(repoRoot, "scripts", "mcp"));
-            using var nestedOut = new StringWriter();
-            var nestedExit = await McpHost.RunMainAsync(
-                ["--verify-acceptance-gate", "www/src/content/publication-manifest.json"],
-                output: nestedOut);
-            using var nestedDoc = JsonDocument.Parse(nestedOut.ToString());
-            Check(nestedExit == 0 &&
-                  nestedDoc.RootElement.GetProperty("allChecksPassed").GetBoolean(),
-                "CLI --verify-acceptance-gate must resolve the documented root-relative path from dotnet run's project directory");
+            var documentedArgument = "www/src/content/publication-manifest.json";
+            var shadowManifest = Path.Combine(
+                shadowRoot,
+                "src",
+                "content",
+                "publication-manifest.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(shadowManifest)!);
+            File.Copy(frozenManifestPath, shadowManifest);
 
-            using var missingOut = new StringWriter();
-            var missingExit = await McpHost.RunMainAsync(
-                ["--verify-acceptance-gate", "missing/publication-manifest.json"],
-                output: missingOut);
-            using var missingDoc = JsonDocument.Parse(missingOut.ToString());
-            Check(missingExit == 1 &&
-                  missingDoc.RootElement.GetProperty("failureCode").GetString() == "manifest_or_entry_not_found",
-                "CLI --verify-acceptance-gate must not resolve arbitrary missing paths outside the exact assembly-bound manifest");
+            var expectedRepositoryManifest = Path.Combine(
+                repoRoot,
+                "www",
+                "src",
+                "content",
+                "publication-manifest.json");
+            Check(string.Equals(
+                    McpHost.ResolveAcceptanceGateManifestPath(documentedArgument),
+                    expectedRepositoryManifest,
+                    StringComparison.Ordinal),
+                "documented manifest argument must ignore a cwd shadow and resolve to the assembly-bound checkout manifest");
+
+            var arbitraryArgument = "missing/publication-manifest.json";
+            Check(string.Equals(
+                    McpHost.ResolveAcceptanceGateManifestPath(arbitraryArgument),
+                    Path.GetFullPath(arbitraryArgument),
+                    StringComparison.Ordinal),
+                "arbitrary missing relative path must remain cwd-relative");
+
+            var escapingArgument = Path.Combine("..", "outside", "publication-manifest.json");
+            Check(string.Equals(
+                    McpHost.ResolveAcceptanceGateManifestPath(escapingArgument),
+                    Path.GetFullPath(escapingArgument),
+                    StringComparison.Ordinal),
+                "escaping relative path must remain bound to the requested candidate");
+
+            var missingAbsoluteArgument = Path.Combine(
+                Path.GetTempPath(),
+                "jamula-missing-gate-" + Guid.NewGuid().ToString("N"),
+                "publication-manifest.json");
+            Check(string.Equals(
+                    McpHost.ResolveAcceptanceGateManifestPath(missingAbsoluteArgument),
+                    missingAbsoluteArgument,
+                    StringComparison.Ordinal),
+                "fully qualified missing path must not be substituted");
+
+            var outsideManifest = Path.Combine(frozenM03Dir, "outside-manifest.json");
+            File.Copy(frozenManifestPath, outsideManifest);
+            Check(string.Equals(
+                    McpHost.ResolveAcceptanceGateManifestPath(outsideManifest),
+                    outsideManifest,
+                    StringComparison.Ordinal),
+                "existing fully qualified path outside the repository must remain the requested candidate");
+
+            Directory.SetCurrentDirectory(frozenM03Dir);
+            Check(string.Equals(
+                    McpHost.ResolveAcceptanceGateManifestPath(documentedArgument),
+                    Path.GetFullPath(documentedArgument),
+                    StringComparison.Ordinal),
+                "different working directory must not trigger assembly-bound fallback");
         }
         finally
         {
             Directory.SetCurrentDirectory(savedCwd);
+            if (Directory.Exists(shadowRoot))
+            {
+                Directory.Delete(shadowRoot, recursive: true);
+            }
         }
 
         // Denied read access on manifest file -> fail closed with manifest_access_denied
@@ -2695,6 +2743,86 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
             }
         }
 
+        var readOnlyFixture = CreateFrozenM03Fixture();
+        string? readOnlySnapshot = null;
+        var readOnlyManifest = Path.Combine(readOnlyFixture, "publication-manifest.json");
+        var readOnlyNote = Path.Combine(readOnlyFixture, "tech", "evidence-gated-static-delivery.md");
+        try
+        {
+            File.SetAttributes(readOnlyManifest, File.GetAttributes(readOnlyManifest) | FileAttributes.ReadOnly);
+            File.SetAttributes(readOnlyNote, File.GetAttributes(readOnlyNote) | FileAttributes.ReadOnly);
+            var readOnlyReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+                readOnlyManifest,
+                cleanupOverride: snapshotDirectory =>
+                {
+                    readOnlySnapshot = snapshotDirectory;
+                    HostingBoundaryProbe.DeleteSnapshotBestEffort(snapshotDirectory);
+                });
+            Check(readOnlyReceipt.AllChecksPassed &&
+                  readOnlyReceipt.LocalLoopbackAccepted &&
+                  readOnlySnapshot is not null &&
+                  !Directory.Exists(readOnlySnapshot),
+                "read-only snapshot files must be removed after acceptance");
+        }
+        finally
+        {
+            File.SetAttributes(readOnlyManifest, File.GetAttributes(readOnlyManifest) & ~FileAttributes.ReadOnly);
+            File.SetAttributes(readOnlyNote, File.GetAttributes(readOnlyNote) & ~FileAttributes.ReadOnly);
+            Directory.Delete(readOnlyFixture, recursive: true);
+        }
+
+        string? passingCleanupSnapshot = null;
+        try
+        {
+            var cleanupFailurePass = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+                frozenManifestPath,
+                selfCheckOverride: (_, _) => Task.CompletedTask,
+                cleanupOverride: snapshotDirectory =>
+                {
+                    passingCleanupSnapshot = snapshotDirectory;
+                    throw new IOException("synthetic cleanup failure");
+                },
+                cancellationToken: CancellationToken.None);
+            Check(cleanupFailurePass.AllChecksPassed &&
+                  cleanupFailurePass.LocalLoopbackAccepted,
+                "cleanup failure must not replace a passing gate receipt");
+
+            string? failedCleanupSnapshot = null;
+            try
+            {
+                var cleanupFailureExisting = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+                    frozenManifestPath,
+                    selfCheckOverride: (_, _) => Task.FromException(
+                        new InvalidOperationException("synthetic pre-cleanup gate failure")),
+                    cleanupOverride: snapshotDirectory =>
+                    {
+                        failedCleanupSnapshot = snapshotDirectory;
+                        throw new IOException("synthetic cleanup failure");
+                    },
+                    cancellationToken: CancellationToken.None);
+                Check(!cleanupFailureExisting.AllChecksPassed &&
+                      cleanupFailureExisting.FailureCode == "boundary_check_failed" &&
+                      cleanupFailureExisting.DiagnosticDetail!.Contains(
+                          "synthetic pre-cleanup gate failure",
+                          StringComparison.Ordinal),
+                    "cleanup failure must not replace an existing gate failure");
+            }
+            finally
+            {
+                if (failedCleanupSnapshot is not null)
+                {
+                    HostingBoundaryProbe.DeleteSnapshotBestEffort(failedCleanupSnapshot);
+                }
+            }
+        }
+        finally
+        {
+            if (passingCleanupSnapshot is not null)
+            {
+                HostingBoundaryProbe.DeleteSnapshotBestEffort(passingCleanupSnapshot);
+            }
+        }
+
         // Internal HttpClient timeout (TaskCanceledException without caller cancellation) -> fail-closed receipt
         var timeoutProbeReceipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
             frozenManifestPath,
@@ -2711,18 +2839,34 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
         // Caller cancellation inside the self-check phase must propagate cleanly without being swallowed as a receipt failure
         using var canceledCts = new CancellationTokenSource();
         var overrideEntered = false;
-        await ThrowsAsync<OperationCanceledException>(
-            () => HostingBoundaryProbe.VerifyAcceptanceGateAsync(
-                frozenManifestPath,
-                selfCheckOverride: (_, ct) =>
-                {
-                    overrideEntered = true;
-                    canceledCts.Cancel();
-                    return Task.FromCanceled(ct);
-                },
-                cancellationToken: canceledCts.Token),
-            "");
-        Check(overrideEntered, "cancellation test must enter selfCheckOverride before canceling");
+        string? canceledCleanupSnapshot = null;
+        try
+        {
+            await ThrowsAsync<OperationCanceledException>(
+                () => HostingBoundaryProbe.VerifyAcceptanceGateAsync(
+                    frozenManifestPath,
+                    selfCheckOverride: (_, ct) =>
+                    {
+                        overrideEntered = true;
+                        canceledCts.Cancel();
+                        return Task.FromCanceled(ct);
+                    },
+                    cleanupOverride: snapshotDirectory =>
+                    {
+                        canceledCleanupSnapshot = snapshotDirectory;
+                        throw new IOException("synthetic cleanup failure after cancellation");
+                    },
+                    cancellationToken: canceledCts.Token),
+                "");
+            Check(overrideEntered, "cancellation test must enter selfCheckOverride before canceling");
+        }
+        finally
+        {
+            if (canceledCleanupSnapshot is not null)
+            {
+                HostingBoundaryProbe.DeleteSnapshotBestEffort(canceledCleanupSnapshot);
+            }
+        }
     }
     finally
     {

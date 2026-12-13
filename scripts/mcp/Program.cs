@@ -94,11 +94,6 @@ public static class McpHost
     internal static string ResolveAcceptanceGateManifestPath(string argument)
     {
         var directPath = Path.GetFullPath(argument);
-        if (File.Exists(directPath) || Path.IsPathFullyQualified(argument))
-        {
-            return directPath;
-        }
-
         var currentDirectory = Path.TrimEndingDirectorySeparator(
             Path.GetFullPath(Directory.GetCurrentDirectory()));
         var repositoryRoot = FindAssemblyBoundRepositoryRoot();
@@ -109,21 +104,21 @@ public static class McpHost
             !string.Equals(
                 currentDirectory,
                 Path.Join(repositoryRoot, "scripts", "mcp"),
+                comparison) ||
+            !string.Equals(
+                argument.Replace('\\', '/'),
+                "www/src/content/publication-manifest.json",
                 comparison))
         {
             return directPath;
         }
 
-        var assemblyBoundPath = Path.GetFullPath(Path.Join(repositoryRoot, argument));
-        var relative = Path.GetRelativePath(repositoryRoot, assemblyBoundPath);
-        var isWithinRepository =
-            relative != ".." &&
-            !relative.StartsWith($"..{Path.DirectorySeparatorChar}", comparison) &&
-            !relative.StartsWith($"..{Path.AltDirectorySeparatorChar}", comparison) &&
-            !Path.IsPathRooted(relative);
-        return isWithinRepository && File.Exists(assemblyBoundPath)
-            ? assemblyBoundPath
-            : directPath;
+        return Path.GetFullPath(Path.Join(
+            repositoryRoot,
+            "www",
+            "src",
+            "content",
+            "publication-manifest.json"));
     }
 
     private static string? FindAssemblyBoundRepositoryRoot()

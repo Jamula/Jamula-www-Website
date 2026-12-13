@@ -100,9 +100,11 @@ diagnostics written separately to `stderr`), exiting `0` when all local M03
 acceptance invariants pass and `1` on any failure.
 
 The documented root-relative command works when `dotnet run --project` changes
-the process directory to `scripts/mcp`: that fallback is resolved only against
-the current compiled assembly's repository root, never an arbitrary caller
-`../..` path. A missing or non-numeric `schemaVersion`, Kestrel socket failure,
+the process directory to `scripts/mcp`: only the exact documented
+`www/src/content/publication-manifest.json` argument is resolved against the
+current compiled assembly's repository root. Every other relative, absolute,
+escaping, inaccessible, or missing argument remains bound to the caller's
+requested path. A missing or non-numeric `schemaVersion`, Kestrel socket failure,
 MCP/HTTP operation failure, or internal timeout produces the same fail-closed
 receipt and exit code; caller cancellation still propagates. The public gate API
 always executes the checks; the self-check delegate used by deterministic tests
