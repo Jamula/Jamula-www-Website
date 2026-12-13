@@ -2,10 +2,11 @@
 
 ## Scope and freshness
 
-This register records the August 2026 platform-evaluation work package, not all
-later website or domain decisions. Its pending entries and lifecycle steps are a
-historical snapshot; PR #10 has since merged. The current implementation and
-follow-up issues are summarized in the [documentation index](../README.md).
+This register records the August 2026 platform-evaluation work package plus
+current gate entries explicitly added below. Historical pending entries and
+lifecycle steps remain a snapshot; PR #10 has since merged. The current
+implementation and follow-up issues are summarized in the
+[documentation index](../README.md).
 
 ## Canonical identifier rule
 
@@ -26,6 +27,15 @@ plan value
 was calculated from a **CRLF byte representation**. The current LF checkout has a
 different raw SHA-256. The CRLF value is retained only as a legacy audit note; it
 is not portable artifact proof and must not approve this evaluation work package.
+
+## Current M04.99 gate entry
+
+The [M04 acceptance matrix](../operations/m04-acceptance-matrix.md) records the
+repository preparation state for `#193`; it does not approve or close the gate.
+
+| Gate | Required approver(s) | Exact artifact / provenance | Current outcome | Blocking condition and required record | Checked |
+| --- | --- | --- | --- | --- | --- |
+| `M04.99` turnkey business-operations readiness (`#193`) | Cyrus Jamula, after the separately required qualified counsel, CPA, acquirer/QSA, broker, operator, and independent reviewer gates | Full final PR head SHA and affected Git blob OIDs **pending**; governing artifact set is identified in the M04 acceptance matrix | **BLOCKED - no approval recorded** | `#186` and `#187` remain open. Record the selected vendors/accounts, completed DPA and privacy-notice review, approved export/deletion and reconciliation runbooks, live/prerequisite evidence, operator roster, conditions, expiry/re-review trigger, and explicit activation scope only after `M04-G00` through `M04-G08` are complete. A repository merge or passing test is not approval. | `2026-12-12 UTC` |
 
 ## Historical approval snapshot
 
