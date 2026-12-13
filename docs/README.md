@@ -144,9 +144,11 @@ flowchart LR
   measured existing test/coverage evidence and unmeasured release gates
 - [Side-quest operations review](operations/side-quest-operations-review.md) —
   monthly evidence review using the existing MBR, with data-quality and privacy rules
-- [M04 turnkey operations readiness](operations/m04-turnkey-readiness.md) —
-  dated vendor evidence and proposed CRM, scheduling, deletion, and reconciliation
-  runbooks; not a provider selection or production approval
+- [M04 exact-issue acceptance matrix](operations/m04-acceptance-matrix.md) and
+  [turnkey operations readiness](operations/m04-turnkey-readiness.md) —
+  repository preparation evidence, the `#193` human/professional blocker
+  register, and dated vendor/runbook detail; not a provider selection,
+  operational approval, or authority to activate live flows
 - [Public claims register](content/public-claims-register.md) —
   distinguishes baseline factual, inquiry, and scoped privacy copy in `main`
   source from candidate claims still awaiting formal register verification and

@@ -5,6 +5,10 @@ worksheet, and proposed operational runbooks for
 [#186](https://github.com/Jamula/Jamula-www-Website/issues/186) (`M04.01`),
 [#187](https://github.com/Jamula/Jamula-www-Website/issues/187) (`M04.02`), and
 [#193](https://github.com/Jamula/Jamula-www-Website/issues/193) (`M04.99`).
+The focused [`2026-12-12` issue acceptance matrix](m04-acceptance-matrix.md)
+reconciles `#193`: repository preparation is verified, both prerequisites and
+all live/professional/owner gates remain blocked, and no activation or runbook
+approval is claimed.
 Read-only Microsoft Graph `/subscribedSkus` entitlement checks (`2026-12-07 UTC`
 and `2026-12-10 UTC`), Exchange Online / public DNS DMARC prerequisite checks
 (`2026-12-10 UTC`), and an offline zero-PAN 3-way reconciliation verifier CLI
@@ -536,7 +540,9 @@ business flows before **M01 public website operational readiness**
 row below requires a named human or licensed professional record bound to an
 exact commit SHA, artifact digest, date, conditions, expiry, and re-review
 trigger in [`docs/decisions/approvals.md`](../decisions/approvals.md) and
-[`docs/legal/professional-review-register.md`](../legal/professional-review-register.md):
+[`docs/legal/professional-review-register.md`](../legal/professional-review-register.md).
+The checkpointed acceptance status and actionable remaining blockers are in the
+[M04 acceptance matrix](m04-acceptance-matrix.md):
 
 | Gate ID     | Issue scope                                    | Sign-off authority & required qualification                                                   | Exact deliverable & verification evidence required                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Expiry & mandatory re-review trigger                                                                                                                 | Current status                                                    |
 | ----------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
