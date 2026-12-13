@@ -23,7 +23,7 @@ section.
 | Production `workflow_dispatch` authorization            | Cyrus Jamula                                           | **Pending; not approved here**     | Separate explicit authorization for the exact final `main` release candidate after all applicable gates are satisfied                                                           |
 | `#94`, `#95`, `#181`, and `#209` owner/account evidence | Named issue owner / administrator / qualified reviewer | **Open; not recorded as complete** | Dated Search Console, GA4, mailbox/DMARC/delivery, claims, and counsel evidence identified in the [M01.99 release-gate status matrix](../operations/m01-release-gate-status.md) |
 
-Any material commit invalidates an exact-SHA approval. Recording a future approval
+Any new commit invalidates an exact-SHA approval. Recording a future approval
 must identify the full commit SHA, the approving owner, the decision scope
 (merge, release, analytics activation, or other), the UTC date, and the evidence
 reviewed; one scope must not be inferred from another.
@@ -37,7 +37,7 @@ After commit, an artifact approval must record:
 2. the full PR head commit SHA.
 
 Git's configured repository object format controls OID length. A changed artifact
-has a new blob OID; any material commit creates a new PR head and invalidates an
+has a new blob OID; any new commit creates a new PR head and invalidates an
 approval tied to the prior head.
 
 Raw filesystem SHA-256 is not canonical because Git checkout conversion can
