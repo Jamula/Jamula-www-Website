@@ -149,6 +149,10 @@ flowchart LR
   repository preparation evidence, the `#193` human/professional blocker
   register, and dated vendor/runbook detail; not a provider selection,
   operational approval, or authority to activate live flows
+- [Stripe hosted billing qualification and activation runbook](payments/stripe-hosted-billing-runbook.md) —
+  issue #187's no-code Stripe-hosted configuration baseline, direct QuickBooks
+  Connector transport boundary, disposable rehearsal, and zero-PAN reconciliation
+  evidence gates; no live account or payment is authorized
 - [Public claims register](content/public-claims-register.md) —
   distinguishes baseline factual, inquiry, and scoped privacy copy in `main`
   source from candidate claims still awaiting formal register verification and
