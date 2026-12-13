@@ -222,18 +222,22 @@ records. A later opt-in after stopping requires a clean document reload.
   conclusions requiring qualified advice. Mark each item accepted, not
   applicable with rationale, or blocked. Do not make a blanket compliance
   claim.
-- On `2026-12-12 UTC`, the opt-in live verifier in
+- On `2026-12-13 UTC`, the strengthened opt-in live verifier in
   [`www/tests/live-analytics.browser.mjs`](../../www/tests/live-analytics.browser.mjs)
   passed against the deployed `v0.1.0` artifact on **all four HTTPS origins**.
+  The runner verifies `/release.json` identity before each origin and launches
+  Chromium behind a probed loopback CONNECT allowlist containing only those four
+  HTTPS hostnames.
   It verified zero Google request attempts before choice/reject and under GPC;
   the correct sole Measurement ID after Accept; host-scoped rejection receipts;
-  one pageview/contact command without destination email, query, fragment,
-  referrer or `user_id`; owned-cookie cleanup without unrelated-cookie deletion;
+  complete pageview/contact commands without destination email, query, fragment,
+  referrer or `user_id`; denied advertising consent, disabled automatic
+  pageviews, owned host-only root-path cookie configuration and cleanup; and
   withdrawal/cross-tab revocation, saved-choice revisit, browser back/forward,
-  blocked storage and blocked tag loading; keyboard focus, status semantics and
-  a 683-CSS-pixel 200%-equivalent reflow viewport. Google tag and collection
-  requests were intercepted locally, so this is not evidence of Google reception,
-  account-side configuration or vendor-script behavior.
+  blocked storage and blocked tag loading. It also checks keyboard focus,
+  status semantics and a 683-CSS-pixel 200%-equivalent reflow viewport. Google
+  tag and collection requests were intercepted locally, so this is not evidence
+  of Google reception, account-side configuration or vendor-script behavior.
 - Before treating the live verification gate as complete for accessibility or
   activation, complete a manual NVDA/VoiceOver/JAWS journey. If Cyrus separately
   authorizes analytics activation, an authorized property administrator must
@@ -251,7 +255,7 @@ commands; they do not contact Google, assert its implementation, or configure an
 account. The opt-in production matrix is
 `JAMULA_LIVE_ANALYTICS_ACK=1 npm --prefix www run verify:live-analytics` in
 POSIX shells, or the PowerShell command recorded in
-[`m01-preflight-and-buyer-trust.md`](../operations/m01-preflight-and-buyer-trust.md#311-post-v010-live-four-origin-consent-storage-gpc-and-withdrawal-verification-2026-12-07-and-2026-12-12-utc).
+[`m01-preflight-and-buyer-trust.md`](../operations/m01-preflight-and-buyer-trust.md#311-post-v010-live-four-origin-consent-storage-gpc-and-withdrawal-verification-2026-12-072026-12-13-utc).
 Keep independent review and Cyrus's exact-head approval before any
 future merge; deployment and analytics activation remain separate authorization
 and verification gates.

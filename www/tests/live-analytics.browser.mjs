@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { createServer } from "node:http";
+import { connect as connectSocket } from "node:net";
 import { chromium } from "playwright";
 
 const ACKNOWLEDGEMENT = "JAMULA_LIVE_ANALYTICS_ACK";
@@ -18,8 +20,14 @@ const ORIGINS = new Map([
 const SENSITIVE_QUERY = "private=jamula-test%40example.invalid";
 const SENSITIVE_FRAGMENT = "jamula-fragment-secret";
 const EXPECTED_RELEASE = "0.1.0";
+const EXPECTED_REVISION = "e753976bed605d3a59a1d971a57ff6f678e43a37";
+const EXPECTED_RUN = "47732869212";
+const EXPECTED_ATTEMPT = "1";
+const APPROVED_HOSTS = new Set([...ORIGINS.keys()].map((origin) => new URL(origin).hostname));
+const PROXY_PROBE_AUTHORITY = "jamula-live-probe.invalid:443";
 
 let browser;
+let allowlistProxy;
 
 function executablePath() {
   if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
@@ -30,6 +38,97 @@ function executablePath() {
   if (process.platform !== "win32") return undefined;
   const edge = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
   return existsSync(edge) ? edge : undefined;
+}
+
+async function startAllowlistProxy() {
+  const blockedAuthorities = [];
+  const sockets = new Set();
+  const server = createServer((request, response) => {
+    blockedAuthorities.push(request.url);
+    response.writeHead(403, { connection: "close" }).end("Direct HTTP is blocked.");
+  });
+  server.on("connect", (request, clientSocket, head) => {
+    const [hostname, port] = request.url.split(":");
+    if (!APPROVED_HOSTS.has(hostname) || port !== "443") {
+      blockedAuthorities.push(request.url);
+      clientSocket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      return;
+    }
+
+    const upstream = connectSocket({ host: hostname, port: Number(port) });
+    sockets.add(clientSocket);
+    sockets.add(upstream);
+    const close = () => {
+      sockets.delete(clientSocket);
+      sockets.delete(upstream);
+    };
+    clientSocket.once("close", close);
+    upstream.once("close", close);
+    upstream.once("connect", () => {
+      clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length > 0) upstream.write(head);
+      clientSocket.pipe(upstream);
+      upstream.pipe(clientSocket);
+    });
+    upstream.once("error", () => clientSocket.destroy());
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+
+  return {
+    blockedAuthorities,
+    origin: `http://127.0.0.1:${server.address().port}`,
+    async close() {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+async function verifyProxyRejectsNonAllowlistedHost(proxy) {
+  const authority = PROXY_PROBE_AUTHORITY;
+  const response = await new Promise((resolve, reject) => {
+    const socket = connectSocket(new URL(proxy.origin).port, "127.0.0.1");
+    let data = "";
+    socket.setTimeout(5000, () => {
+      socket.destroy();
+      reject(new Error("Outbound allowlist proxy probe timed out."));
+    });
+    socket.once("error", reject);
+    socket.on("data", (chunk) => {
+      data += chunk.toString("utf8");
+      if (data.includes("\r\n\r\n")) {
+        socket.destroy();
+        resolve(data);
+      }
+    });
+    socket.once("connect", () => {
+      socket.write(
+        `CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\nProxy-Connection: close\r\n\r\n`
+      );
+    });
+  });
+  assert.match(response, /^HTTP\/1\.1 403 Forbidden/);
+  assert.deepEqual(proxy.blockedAuthorities, [authority]);
+}
+
+async function verifyReleaseIdentity(origin) {
+  const response = await fetch(`${origin}/release.json`, {
+    headers: { accept: "application/json" },
+    signal: AbortSignal.timeout(15000),
+  });
+  assert.equal(response.status, 200, `${origin}/release.json returned ${response.status}.`);
+  const identity = await response.json();
+  assert.deepEqual(identity, {
+    version: EXPECTED_RELEASE,
+    revision: EXPECTED_REVISION,
+    run: EXPECTED_RUN,
+    attempt: EXPECTED_ATTEMPT,
+  });
+  return identity;
 }
 
 function collectionSummary(request) {
@@ -52,6 +151,49 @@ function collectionSummary(request) {
     sensitiveMarkerPresent:
       /jamula-test|example\.invalid|jamula-fragment-secret|mailto:|spam@/i.test(values),
   };
+}
+
+function assertMinimizedConfig(snapshot, origin, measurementId, safePath, pageTitle) {
+  assert.deepEqual(
+    snapshot.commands.find(([command]) => command === "consent"),
+    [
+      "consent",
+      "default",
+      {
+        analytics_storage: "granted",
+        ad_storage: "denied",
+        ad_user_data: "denied",
+        ad_personalization: "denied",
+      },
+    ]
+  );
+  assert.deepEqual(
+    snapshot.commands.find(([command]) => command === "config"),
+    [
+      "config",
+      measurementId,
+      {
+        send_page_view: false,
+        allow_google_signals: false,
+        allow_ad_personalization_signals: false,
+        page_location: `${origin}${safePath}`,
+        page_title: pageTitle,
+        page_referrer: "",
+        ignore_referrer: true,
+        cookie_prefix: "jamula",
+        cookie_domain: "none",
+        cookie_path: "/",
+        cookie_expires: 0,
+        cookie_update: false,
+        cookie_flags: "Secure;SameSite=Lax",
+        linker: { domains: [], accept_incoming: false, decorate_forms: false },
+      },
+    ]
+  );
+}
+
+function assertNoUnexpectedTraffic(traffic) {
+  assert.deepEqual(traffic.unexpectedExternal, []);
 }
 
 async function createScenario(
@@ -201,6 +343,18 @@ async function clickContact(page) {
   });
 }
 
+async function navigateSameOrigin(page, path) {
+  await Promise.all([
+    page.waitForNavigation({ waitUntil: "domcontentloaded" }),
+    page.evaluate((target) => {
+      const anchor = document.createElement("a");
+      anchor.href = target;
+      document.body.append(anchor);
+      anchor.click();
+    }, path),
+  ]);
+}
+
 async function waitForTagRequests(traffic, count) {
   const deadline = Date.now() + 5000;
   while (traffic.tagRequests.length < count && Date.now() < deadline) {
@@ -269,7 +423,7 @@ async function verifyDefaultOffAndControls(origin, measurementId) {
       `200%-equivalent layout overflowed at ${origin}: ${JSON.stringify(narrow.viewport)}`
     );
     assert.equal(narrow.activeElement, "analytics-accept");
-    assert.deepEqual(traffic.unexpectedExternal, []);
+    assertNoUnexpectedTraffic(traffic);
   } finally {
     context.close().catch(() => {});
   }
@@ -298,30 +452,24 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
         .filter((src) => src.includes(measurementId)).length,
       1
     );
-    const config = active.commands.find(([command]) => command === "config");
-    assert.equal(config?.[1], measurementId);
-    assert.deepEqual(config?.[2]?.linker, {
-      domains: [],
-      accept_incoming: false,
-      decorate_forms: false,
-    });
-    assert.equal(config?.[2]?.page_location, `${origin}/`);
-    assert.equal(config?.[2]?.page_referrer, "");
-    assert.equal(config?.[2]?.ignore_referrer, true);
-    assert.equal(config?.[2]?.allow_google_signals, false);
-    assert.equal(config?.[2]?.allow_ad_personalization_signals, false);
+    assertMinimizedConfig(active, origin, measurementId, "/", "Jamula home");
 
     await clickContact(page);
     const optedIn = await state(page, measurementId);
-    assert.equal(
-      optedIn.commands.filter(([command, name]) => command === "event" && name === "page_view")
-        .length,
-      1
-    );
-    assert.equal(
-      optedIn.commands.filter(([command, name]) => command === "event" && name === "contact_click")
-        .length,
-      1
+    assert.deepEqual(
+      optedIn.commands.filter(([command]) => command === "event"),
+      [
+        ["event", "page_view", { send_to: measurementId, release_version: EXPECTED_RELEASE }],
+        [
+          "event",
+          "contact_click",
+          {
+            send_to: measurementId,
+            release_version: EXPECTED_RELEASE,
+            contact_method: "email",
+          },
+        ],
+      ]
     );
     assert.doesNotMatch(
       JSON.stringify(optedIn.commands),
@@ -329,43 +477,37 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
     );
     assert.deepEqual(traffic.collections, []);
 
-    await page.goto(`${origin}/privacy/?${SENSITIVE_QUERY}#${SENSITIVE_FRAGMENT}`, {
-      waitUntil: "domcontentloaded",
-    });
+    await navigateSameOrigin(page, `/privacy/?${SENSITIVE_QUERY}#${SENSITIVE_FRAGMENT}`);
     await waitForTagRequests(traffic, 2);
     let historyState = await state(page, measurementId);
-    assert.equal(
-      historyState.commands.find(([command]) => command === "config")[2].page_location,
-      `${origin}/privacy/`
+    assert.match(
+      await page.evaluate(() => document.referrer),
+      /private=jamula-test%40example\.invalid/
     );
-    assert.equal(
-      historyState.commands.filter(([command, name]) => command === "event" && name === "page_view")
-        .length,
-      1
+    assertMinimizedConfig(
+      historyState,
+      origin,
+      measurementId,
+      "/privacy/",
+      "Website analytics privacy"
+    );
+    assert.deepEqual(
+      historyState.commands.filter(([command]) => command === "event"),
+      [["event", "page_view", { send_to: measurementId, release_version: EXPECTED_RELEASE }]]
     );
 
     await page.goBack({ waitUntil: "domcontentloaded" });
     historyState = await state(page, measurementId);
-    assert.equal(
-      historyState.commands.find(([command]) => command === "config")[2].page_location,
-      `${origin}/`
-    );
-    assert.equal(
-      historyState.commands.filter(([command, name]) => command === "event" && name === "page_view")
-        .length,
-      1
-    );
+    assertMinimizedConfig(historyState, origin, measurementId, "/", "Jamula home");
 
     await page.goForward({ waitUntil: "domcontentloaded" });
     historyState = await state(page, measurementId);
-    assert.equal(
-      historyState.commands.find(([command]) => command === "config")[2].page_location,
-      `${origin}/privacy/`
-    );
-    assert.equal(
-      historyState.commands.filter(([command, name]) => command === "event" && name === "page_view")
-        .length,
-      1
+    assertMinimizedConfig(
+      historyState,
+      origin,
+      measurementId,
+      "/privacy/",
+      "Website analytics privacy"
     );
 
     await page.close();
@@ -375,10 +517,10 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
     const revisitState = await state(revisited, measurementId);
     assert.equal(revisitState.panelHidden, true);
     assert.equal(revisitState.receipt.granted, true);
-    assert.equal(
-      revisitState.commands.filter(([command, name]) => command === "event" && name === "page_view")
-        .length,
-      1
+    assertMinimizedConfig(revisitState, origin, measurementId, "/", "Jamula home");
+    assert.deepEqual(
+      revisitState.commands.filter(([command]) => command === "event"),
+      [["event", "page_view", { send_to: measurementId, release_version: EXPECTED_RELEASE }]]
     );
 
     await revisited.evaluate(
@@ -389,6 +531,8 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
       },
       { id: measurementId }
     );
+    assert.deepEqual(traffic.collections, []);
+    assertNoUnexpectedTraffic(traffic);
     const requestsBeforeWithdrawal = traffic.tagRequests.length + traffic.collections.length;
     await revisited.locator("#analytics-withdraw").focus();
     await Promise.all([
@@ -406,12 +550,14 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
     assert.ok(withdrawn.cookieNames.includes("unrelated"));
     await clickContact(revisited);
     await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual((await state(revisited, measurementId)).commands, []);
     assert.equal(
       traffic.tagRequests.length + traffic.collections.length,
       requestsBeforeWithdrawal,
       "Withdrawal must not add Google tag or collection requests."
     );
-    assert.deepEqual(traffic.unexpectedExternal, []);
+    assert.deepEqual(traffic.collections, []);
+    assertNoUnexpectedTraffic(traffic);
   } finally {
     context.close().catch(() => {});
   }
@@ -431,6 +577,7 @@ async function verifyGpcAndFailureModes(origin, measurementId) {
       assert.match(gpc.status, /Global Privacy Control/);
       assert.deepEqual(traffic.tagRequests, []);
       assert.deepEqual(traffic.collections, []);
+      assertNoUnexpectedTraffic(traffic);
     } finally {
       context.close().catch(() => {});
     }
@@ -445,9 +592,13 @@ async function verifyGpcAndFailureModes(origin, measurementId) {
       const blocked = await state(page, measurementId, false);
       assert.equal(blocked.gaDisabled, true);
       assert.deepEqual(blocked.commands, []);
-      assert.match(blocked.status, /off|could not be saved/i);
+      assert.match(
+        blocked.status,
+        /Your choice could not be saved; clear site data before returning\./
+      );
       assert.deepEqual(traffic.tagRequests, []);
       assert.deepEqual(traffic.collections, []);
+      assertNoUnexpectedTraffic(traffic);
     } finally {
       context.close().catch(() => {});
     }
@@ -469,6 +620,7 @@ async function verifyGpcAndFailureModes(origin, measurementId) {
       assert.equal(failed.receipt.granted, true);
       assert.match(failed.status, /could not load.*choice remains saved/i);
       assert.deepEqual(traffic.collections, []);
+      assertNoUnexpectedTraffic(traffic);
     } finally {
       context.close().catch(() => {});
     }
@@ -482,9 +634,11 @@ async function verifyCrossTabWithdrawal(origin, measurementId) {
     await first.locator("#analytics-accept").click();
     await waitForTagRequests(traffic, 1);
 
-    const second = await openPage(context, origin, "/privacy/");
+    const second = await openPage(context, origin, "/");
     await waitForTagRequests(traffic, 2);
     assert.equal((await state(second, measurementId)).gaDisabled, false);
+    assert.deepEqual(traffic.collections, []);
+    assertNoUnexpectedTraffic(traffic);
     const requestsBeforeWithdrawal = traffic.tagRequests.length + traffic.collections.length;
 
     await Promise.all([
@@ -496,9 +650,12 @@ async function verifyCrossTabWithdrawal(origin, measurementId) {
     assert.equal(stopped.receipt.granted, false);
     assert.equal(stopped.gaDisabled, true);
     assert.deepEqual(stopped.commands, []);
-    await clickContact(first);
+    await clickContact(second);
     await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual((await state(second, measurementId)).commands, []);
     assert.equal(traffic.tagRequests.length + traffic.collections.length, requestsBeforeWithdrawal);
+    assert.deepEqual(traffic.collections, []);
+    assertNoUnexpectedTraffic(traffic);
   } finally {
     context.close().catch(() => {});
   }
@@ -510,10 +667,19 @@ async function main() {
     "1",
     `This opt-in verifier contacts all four live Jamula origins. Set ${ACKNOWLEDGEMENT}=1 to acknowledge the bounded live test; Google tag and collection requests are intercepted locally by Playwright and no analytics traffic reaches Google.`
   );
+  allowlistProxy = await startAllowlistProxy();
+  await verifyProxyRejectsNonAllowlistedHost(allowlistProxy);
   browser = await chromium.launch({
     executablePath: executablePath(),
     headless: true,
-    args: ["--disable-background-networking", "--disable-component-update", "--disable-sync"],
+    args: [
+      "--disable-background-networking",
+      "--disable-component-update",
+      "--disable-sync",
+      `--proxy-server=${allowlistProxy.origin}`,
+      "--proxy-bypass-list=<-loopback>",
+      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+    ],
   });
 
   const requestedOrigin = process.env.JAMULA_LIVE_ANALYTICS_ORIGIN;
@@ -527,6 +693,10 @@ async function main() {
 
   for (const [origin, measurementId] of selectedOrigins) {
     try {
+      const identity = await verifyReleaseIdentity(origin);
+      console.log(
+        `ARTIFACT ${origin} ${identity.version} ${identity.revision} run=${identity.run} attempt=${identity.attempt}`
+      );
       await verifyDefaultOffAndControls(origin, measurementId);
       await verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId);
       await verifyGpcAndFailureModes(origin, measurementId);
@@ -537,6 +707,7 @@ async function main() {
       throw error;
     }
   }
+  assert.deepEqual(allowlistProxy.blockedAuthorities, [PROXY_PROBE_AUTHORITY]);
 }
 
 let exitCode = 0;
@@ -550,6 +721,7 @@ try {
     browser?.close().catch(() => {}),
     new Promise((resolve) => setTimeout(resolve, 3000)),
   ]);
+  await allowlistProxy?.close();
 }
 
 process.exit(exitCode);
