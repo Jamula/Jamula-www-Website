@@ -6,6 +6,12 @@ import { parse } from "parse5";
 const INQUIRY_EMAIL_PATTERN = /^[a-z0-9._%+-]+@jamula\.net$/;
 const PRE_CUTOVER_INQUIRY_EMAIL = "spam@jamula.net";
 const NON_RENDERED_TAGS = new Set(["head", "title", "script", "style", "noscript", "template"]);
+const FOUNDER_PROFILE_HOSTS = new Set([
+  "github.com",
+  "www.github.com",
+  "linkedin.com",
+  "www.linkedin.com",
+]);
 
 const [html, rawManifest] = await Promise.all([
   readFile(new URL("../dist/index.html", import.meta.url), "utf8"),
@@ -24,7 +30,8 @@ function hasHiddenOrStyleAttr(attrs) {
 function renderedText(node) {
   if (!node) return "";
   if (node.nodeName === "#text") return node.value ?? "";
-  if (!node.tagName || NON_RENDERED_TAGS.has(node.tagName)) return "";
+  if (!node.tagName) return (node.childNodes ?? []).map(renderedText).join("");
+  if (NON_RENDERED_TAGS.has(node.tagName)) return "";
   const attrs = attrsOf(node);
   if ("hidden" in attrs || attrs["aria-hidden"]?.toLowerCase() === "true") return "";
   return (node.childNodes ?? []).map(renderedText).join("");
@@ -123,6 +130,7 @@ test("homepage provides a visible copyable address when no mail app opens", () =
 });
 
 test("homepage keeps unapproved buyer-trust claims outside the rendered page", () => {
+  assert.match(normalizedPageText, /AI strategy/i);
   assert.doesNotMatch(
     normalizedPageText,
     /Jamula brings deep Microsoft and Azure expertise to client work\./i
@@ -149,7 +157,9 @@ test("homepage keeps unapproved buyer-trust claims outside the rendered page", (
     (entry) =>
       entry.tag === "a" &&
       entry.ancestors.some((ancestor) => ancestor === aboutSection) &&
-      /(?:github|linkedin)\.com/i.test(entry.attrs.href ?? "")
+      FOUNDER_PROFILE_HOSTS.has(
+        new URL(entry.attrs.href ?? "", "https://jamula.net").hostname.toLowerCase()
+      )
   );
   assert.deepEqual(aboutProfileLinks, []);
 });
