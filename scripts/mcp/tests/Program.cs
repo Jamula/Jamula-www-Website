@@ -2572,6 +2572,22 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
 
         // dotnet run executes from scripts/mcp; only the exact documented manifest argument
         // resolves to the compiled assembly's checkout, ignoring cwd shadow copies.
+        var documentedArgument = "www/src/content/publication-manifest.json";
+        var savedWorkingDirectory = Directory.GetCurrentDirectory();
+        try
+        {
+            Directory.SetCurrentDirectory(Path.Combine(repoRoot, "scripts", "mcp"));
+            Check(string.Equals(
+                    McpHost.ResolveAcceptanceGateManifestPath(documentedArgument),
+                    Path.Combine(repoRoot, "www", "src", "content", "publication-manifest.json"),
+                    StringComparison.Ordinal),
+                "one-argument resolver must discover the assembly-bound repository manifest");
+        }
+        finally
+        {
+            Directory.SetCurrentDirectory(savedWorkingDirectory);
+        }
+
         var resolverRoot = Path.Combine(
             Path.GetTempPath(),
             "jamula-resolver-checkout-" + Guid.NewGuid().ToString("N"));
@@ -2595,7 +2611,6 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
             File.Copy(frozenManifestPath, repositoryManifest);
             File.Copy(frozenManifestPath, shadowManifest);
 
-            var documentedArgument = "www/src/content/publication-manifest.json";
             Check(string.Equals(
                     McpHost.ResolveAcceptanceGateManifestPath(
                         documentedArgument,
