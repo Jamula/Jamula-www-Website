@@ -2019,6 +2019,71 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
   assert.equal(mismatchedCoverage.ok, false);
   assert.ok(mismatchedCoverage.errors.some((msg) => msg.includes("Queries row count mismatch")));
 
+  for (const [csvField, metadataField, csvText] of [
+    [
+      "queryPerformanceCsv",
+      "queryRowCount",
+      "Top queries,Clicks,Impressions,CTR,Position\n,0,1,0%,2\n",
+    ],
+    [
+      "pagePerformanceCsv",
+      "pageRowCount",
+      "Top pages,Clicks,Impressions,CTR,Position\n,0,1,0%,2\n",
+    ],
+  ]) {
+    const emptyDimensionReport = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        [csvField]: csvText,
+        performanceCoverage: { queryRowCount: 0, pageRowCount: 0, [metadataField]: 1 },
+      })
+    );
+    assert.equal(emptyDimensionReport.ok, false);
+    assert.ok(emptyDimensionReport.errors.some((msg) => msg.includes("empty")));
+  }
+
+  for (const [csvField, metadataField, csvText, label] of [
+    [
+      "queryPerformanceCsv",
+      "queryRowCount",
+      "Top queries,Clicks,Impressions,CTR,Position\njamula,1,4,25%,2.5\n",
+      "Queries",
+    ],
+    [
+      "pagePerformanceCsv",
+      "pageRowCount",
+      "Top pages,Clicks,Impressions,CTR,Position\nhttps://jamula.net/,1,4,25%,2.5\n",
+      "Pages",
+    ],
+  ]) {
+    const contradictoryCoverageReport = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        [csvField]: csvText,
+        performanceCoverage: { queryRowCount: 0, pageRowCount: 0, [metadataField]: 1 },
+      })
+    );
+    assert.equal(contradictoryCoverageReport.ok, false);
+    assert.ok(
+      contradictoryCoverageReport.errors.some((msg) =>
+        msg.includes(`${label}.csv reports positive clicks`)
+      )
+    );
+    assert.ok(
+      contradictoryCoverageReport.errors.some((msg) =>
+        msg.includes(`${label}.csv reports positive impressions`)
+      )
+    );
+  }
+
+  const partialCoverageReport = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({
+      performance: { clicks: 10, impressions: 100, position: 3.5 },
+      queryPerformanceCsv: "Top queries,Clicks,Impressions,CTR,Position\njamula,1,4,25%,2.5\n",
+      performanceCoverage: { queryRowCount: 1, pageRowCount: 0 },
+    })
+  );
+  assert.equal(partialCoverageReport.ok, true, JSON.stringify(partialCoverageReport.errors));
+  assert.equal(partialCoverageReport.status, "baseline-recorded");
+
   const futureDeclaredWindow = await validateSearchConsoleSnapshot(
     createSearchConsoleSnapshot({
       capturedOn: "2026-12-08",

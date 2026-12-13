@@ -1433,6 +1433,8 @@ function summarizePerformanceCsv(csvText) {
 
 function summarizePerformanceCoverageCsv(csvText, labels, label) {
   const { headers, records } = parseCsvTable(csvText, { allowEmptyDataRows: true });
+  let totalClicks = 0;
+  let totalImpressions = 0;
   if (
     !labels.some((header) => headers.some((value) => value.toLowerCase() === header.toLowerCase()))
   ) {
@@ -1463,12 +1465,17 @@ function summarizePerformanceCoverageCsv(csvText, labels, label) {
         `${label} CSV must contain ${labels.join(" or ")}, Clicks, Impressions, CTR, and Position columns.`
       );
     }
+    if (String(dimension).trim() === "") {
+      throw new Error(`${label} CSV row has an empty ${labels[0].toLowerCase()} dimension.`);
+    }
+    const parsedClicks = parseNonNegativeNumber(clicks, "Clicks");
     const parsedImpressions = parseNonNegativeNumber(impressions, "Impressions");
-    parseNonNegativeNumber(clicks, "Clicks");
     parseCtrPercent(ctr, parsedImpressions);
     parsePositionValue(position, parsedImpressions);
+    totalClicks += parsedClicks;
+    totalImpressions += parsedImpressions;
   }
-  return { rowCount: records.length };
+  return { rowCount: records.length, clicks: totalClicks, impressions: totalImpressions };
 }
 
 function isHealthyIndexedStatus(statusText) {
@@ -1718,6 +1725,7 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
 
   const metadataCoverage = snapshot.performanceCoverage;
   const performanceCoverage = {};
+  const coverageMetricSummaries = [];
   for (const [key, label, csvField, labels, metadataField] of [
     [
       "queries",
@@ -1731,7 +1739,9 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
     let csvRowCount = null;
     if (typeof snapshot[csvField] === "string") {
       try {
-        csvRowCount = summarizePerformanceCoverageCsv(snapshot[csvField], labels, label).rowCount;
+        const summary = summarizePerformanceCoverageCsv(snapshot[csvField], labels, label);
+        csvRowCount = summary.rowCount;
+        coverageMetricSummaries.push({ key, label, ...summary });
       } catch (error) {
         errors.push(error.message);
       }
@@ -1766,6 +1776,21 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
         rowCount,
         source: csvRowCount !== null ? `${label}.csv` : "metadata",
       };
+    }
+  }
+
+  if (metrics) {
+    for (const summary of coverageMetricSummaries) {
+      if (metrics.clicks === 0 && summary.clicks > 0) {
+        errors.push(
+          `${summary.label}.csv reports positive clicks while aggregate Search Performance clicks are zero.`
+        );
+      }
+      if (metrics.impressions === 0 && summary.impressions > 0) {
+        errors.push(
+          `${summary.label}.csv reports positive impressions while aggregate Search Performance impressions are zero.`
+        );
+      }
     }
   }
 
