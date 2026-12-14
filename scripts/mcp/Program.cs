@@ -107,9 +107,6 @@ public static class McpHost
         var directPath = Path.GetFullPath(argument, workingDirectory);
         var currentDirectory = Path.TrimEndingDirectorySeparator(
             Path.GetFullPath(workingDirectory));
-        var comparison = isWindows
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
         var normalizedArgument = isWindows
             ? argument.Replace('\\', '/')
             : argument;
@@ -117,11 +114,11 @@ public static class McpHost
             !string.Equals(
                 currentDirectory,
                 Path.Join(repositoryRoot, "scripts", "mcp"),
-                comparison) ||
+                StringComparison.Ordinal) ||
             !string.Equals(
                 normalizedArgument,
                 "www/src/content/publication-manifest.json",
-                comparison))
+                StringComparison.Ordinal))
         {
             return directPath;
         }

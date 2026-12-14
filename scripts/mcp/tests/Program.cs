@@ -2700,6 +2700,28 @@ In this caller-brings-model pattern, external MCP clients supply their own langu
                     repositoryManifest,
                     StringComparison.Ordinal),
                 "Windows must normalize backslash separators for the exact documented manifest path");
+
+            Check(string.Equals(
+                    McpHost.ResolveAcceptanceGateManifestPath(
+                        "WWW/src/content/publication-manifest.json",
+                        projectDirectory,
+                        resolverRoot,
+                        isWindows: true),
+                    Path.GetFullPath("WWW/src/content/publication-manifest.json", projectDirectory),
+                    StringComparison.Ordinal),
+                "Windows manifest remap must use ordinal case matching");
+
+            var caseVariantProjectDirectory = Path.Combine(resolverRoot, "scripts", "MCP");
+            Directory.CreateDirectory(caseVariantProjectDirectory);
+            Check(string.Equals(
+                    McpHost.ResolveAcceptanceGateManifestPath(
+                        documentedArgument,
+                        caseVariantProjectDirectory,
+                        resolverRoot,
+                        isWindows: true),
+                    Path.GetFullPath(documentedArgument, caseVariantProjectDirectory),
+                    StringComparison.Ordinal),
+                "Windows working-directory remap must use ordinal case matching");
         }
         finally
         {
