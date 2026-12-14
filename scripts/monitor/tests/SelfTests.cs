@@ -1143,8 +1143,10 @@ static class SelfTests
             && !ReadinessAuditor.IsDmarcRecord("v=DMARC1; p=reject; sp=invalid")
             && !ReadinessAuditor.IsDmarcRecord("v=DMARC1; p=reject; adkim=x")
             && !ReadinessAuditor.IsDmarcRecord("v=DMARC1; p=reject; aspf=x")
+            && ReadinessAuditor.IsDmarcRecord("v=DMARC1; p=reject; pct=05")
+            && ReadinessAuditor.IsDmarcRecord("v=DMARC1; p=reject; pct=005")
             && !ReadinessAuditor.IsDmarcRecord("v=DMARC1; p=reject; pct=101")
-            && !ReadinessAuditor.IsDmarcRecord("v=DMARC1; p=reject; pct=05")
+            && !ReadinessAuditor.IsDmarcRecord("v=DMARC1; p=reject; pct=0000")
             && !ReadinessAuditor.IsDmarcRecord("v=DMARC1; p=reject; pct=abc")
             && !ReadinessAuditor.IsDmarcRecord("v=DMARC1; p=reject; ri=-1")
             && !ReadinessAuditor.IsDmarcRecord("v=DMARC1; p=reject; fo=x")
@@ -1455,6 +1457,196 @@ static class SelfTests
             parsedMx.Status == DnsLookupStatus.NoError
             && parsedMx.Records.Count == 1
             && parsedMx.Records[0] == "10 mail.jamula.net");
+
+        byte[] spaceOnlyMxResponse = BuildOwnedMxResponsePacket(
+            txId,
+            "jamula.net",
+            "jamula.net",
+            0,
+            " ");
+        byte[] underscoredMxResponse = BuildOwnedMxResponsePacket(
+            txId,
+            "jamula.net",
+            "jamula.net",
+            0,
+            "mail_box.jamula.net");
+        byte[] hyphenMxResponse = BuildOwnedMxResponsePacket(
+            txId,
+            "jamula.net",
+            "jamula.net",
+            0,
+            "-mail.jamula.net");
+        DnsQueryResult parsedSpaceOnlyMx = DnsWireClient.ParseResponse(
+            spaceOnlyMxResponse,
+            txId,
+            "jamula.net",
+            DnsRecordType.Mx);
+        DnsQueryResult parsedUnderscoredMx = DnsWireClient.ParseResponse(
+            underscoredMxResponse,
+            txId,
+            "jamula.net",
+            DnsRecordType.Mx);
+        DnsQueryResult parsedHyphenMx = DnsWireClient.ParseResponse(
+            hyphenMxResponse,
+            txId,
+            "jamula.net",
+            DnsRecordType.Mx);
+        var invalidMxAudit = await RunAuditScenarioAsync(
+            jsonOutput: false,
+            dnsFactory: (domain, recordType) => domain == "jamula.net" && recordType == DnsRecordType.Mx
+                ? new DnsQueryResult(
+                    DnsLookupStatus.NoError,
+                    [
+                        parsedSpaceOnlyMx.Records[0],
+                        parsedUnderscoredMx.Records[0],
+                        parsedHyphenMx.Records[0]
+                    ])
+                : DefaultAuditDnsResponse(domain, recordType));
+        assert("DnsWire_InvalidMxExchangesDoNotPassReadinessAudit",
+            parsedSpaceOnlyMx.Records.SequenceEqual(["0 \\032"])
+            && parsedUnderscoredMx.Records.SequenceEqual(["0 mail_box.jamula.net"])
+            && parsedHyphenMx.Records.SequenceEqual(["0 -mail.jamula.net"])
+            && invalidMxAudit.ExitCode == 13
+            && invalidMxAudit.Output.Contains(
+                "dns-mx (jamula.net): no active MX record found",
+                StringComparison.Ordinal));
+
+        byte[] wrongOwnerTxtResponse = BuildOwnedTxtResponsePacket(
+            txId,
+            "jamula.net",
+            "other.example",
+            ["v=DMARC1; p=reject"]);
+        DnsQueryResult parsedWrongOwnerTxt = DnsWireClient.ParseResponse(
+            wrongOwnerTxtResponse,
+            txId,
+            "jamula.net",
+            DnsRecordType.Txt);
+        byte[] wrongOwnerMxResponse = BuildOwnedMxResponsePacket(
+            txId,
+            "jamula.net",
+            "other.example",
+            10,
+            "mail.other.example");
+        DnsQueryResult parsedWrongOwnerMx = DnsWireClient.ParseResponse(
+            wrongOwnerMxResponse,
+            txId,
+            "jamula.net",
+            DnsRecordType.Mx);
+        byte[] leadingSpaceOwnerTxtResponse = BuildOwnedTxtResponsePacket(
+            txId,
+            "jamula.net",
+            " jamula.net",
+            ["v=DMARC1; p=reject"]);
+        DnsQueryResult parsedLeadingSpaceOwnerTxt = DnsWireClient.ParseResponse(
+            leadingSpaceOwnerTxtResponse,
+            txId,
+            "jamula.net",
+            DnsRecordType.Txt);
+        byte[] trailingSpaceOwnerTxtResponse = BuildOwnedTxtResponsePacket(
+            txId,
+            "jamula.net",
+            "jamula.net ",
+            ["v=DMARC1; p=reject"]);
+        DnsQueryResult parsedTrailingSpaceOwnerTxt = DnsWireClient.ParseResponse(
+            trailingSpaceOwnerTxtResponse,
+            txId,
+            "jamula.net",
+            DnsRecordType.Txt);
+        assert("DnsWire_ParseResponseIgnoresWrongOwnerTxtAndMxAnswers",
+            parsedWrongOwnerTxt.Status == DnsLookupStatus.NoError
+            && parsedWrongOwnerTxt.Records.Count == 0
+            && parsedWrongOwnerMx.Status == DnsLookupStatus.NoError
+            && parsedWrongOwnerMx.Records.Count == 0
+            && parsedLeadingSpaceOwnerTxt.Status == DnsLookupStatus.NoError
+            && parsedLeadingSpaceOwnerTxt.Records.Count == 0
+            && parsedTrailingSpaceOwnerTxt.Status == DnsLookupStatus.NoError
+            && parsedTrailingSpaceOwnerTxt.Records.Count == 0);
+
+        byte[] cnameTxtResponse = BuildCnameTxtResponsePacket(
+            txId,
+            "_dmarc.jamula.net",
+            "_dmarc.mail.jamula.net",
+            ["v=DMARC1; p=reject"]);
+        DnsQueryResult parsedCnameTxt = DnsWireClient.ParseResponse(
+            cnameTxtResponse,
+            txId,
+            "_dmarc.jamula.net",
+            DnsRecordType.Txt);
+        assert("DnsWire_ParseResponseAcceptsTxtAtValidatedCnameTarget",
+            parsedCnameTxt.Status == DnsLookupStatus.NoError
+            && parsedCnameTxt.Records.SequenceEqual(["v=DMARC1; p=reject"]));
+
+        byte[] multiHopCnameTxtResponse = BuildCnameChainTxtResponsePacket(
+            txId,
+            "_dmarc.jamula.net",
+            [
+                ("_dmarc.jamula.net", "_dmarc.stage.jamula.net"),
+                ("_dmarc.stage.jamula.net", "_dmarc.mail.jamula.net")
+            ],
+            [
+                ("_dmarc.mail.jamula.net", "v=DMARC1; p=reject")
+            ]);
+        DnsQueryResult parsedMultiHopCnameTxt = DnsWireClient.ParseResponse(
+            multiHopCnameTxtResponse,
+            txId,
+            "_dmarc.jamula.net",
+            DnsRecordType.Txt);
+        assert("DnsWire_ParseResponseAcceptsTxtOnlyAtAcyclicTerminalCnameOwner",
+            parsedMultiHopCnameTxt.Status == DnsLookupStatus.NoError
+            && parsedMultiHopCnameTxt.Records.SequenceEqual(["v=DMARC1; p=reject"]));
+
+        byte[] cnameSourceTxtResponse = BuildCnameChainTxtResponsePacket(
+            txId,
+            "_dmarc.jamula.net",
+            [
+                ("_dmarc.jamula.net", "_dmarc.mail.jamula.net")
+            ],
+            [
+                ("_dmarc.jamula.net", "v=DMARC1; p=none"),
+                ("_dmarc.mail.jamula.net", "v=DMARC1; p=reject")
+            ]);
+        byte[] branchedCnameTxtResponse = BuildCnameChainTxtResponsePacket(
+            txId,
+            "_dmarc.jamula.net",
+            [
+                ("_dmarc.jamula.net", "_dmarc.a.jamula.net"),
+                ("_dmarc.jamula.net", "_dmarc.b.jamula.net")
+            ],
+            [
+                ("_dmarc.a.jamula.net", "v=DMARC1; p=reject")
+            ]);
+        byte[] cyclicCnameTxtResponse = BuildCnameChainTxtResponsePacket(
+            txId,
+            "_dmarc.jamula.net",
+            [
+                ("_dmarc.jamula.net", "_dmarc.stage.jamula.net"),
+                ("_dmarc.stage.jamula.net", "_dmarc.jamula.net")
+            ],
+            [
+                ("_dmarc.stage.jamula.net", "v=DMARC1; p=reject")
+            ]);
+        DnsQueryResult parsedCnameSourceTxt = DnsWireClient.ParseResponse(
+            cnameSourceTxtResponse,
+            txId,
+            "_dmarc.jamula.net",
+            DnsRecordType.Txt);
+        DnsQueryResult parsedBranchedCnameTxt = DnsWireClient.ParseResponse(
+            branchedCnameTxtResponse,
+            txId,
+            "_dmarc.jamula.net",
+            DnsRecordType.Txt);
+        DnsQueryResult parsedCyclicCnameTxt = DnsWireClient.ParseResponse(
+            cyclicCnameTxtResponse,
+            txId,
+            "_dmarc.jamula.net",
+            DnsRecordType.Txt);
+        assert("DnsWire_ParseResponseRejectsRequestedDataAtCnameSourcesBranchesAndCycles",
+            parsedCnameSourceTxt.Status == DnsLookupStatus.Error
+            && parsedCnameSourceTxt.Diagnostic!.Contains("CNAME source owner", StringComparison.Ordinal)
+            && parsedBranchedCnameTxt.Status == DnsLookupStatus.Error
+            && parsedBranchedCnameTxt.Diagnostic!.Contains("branches", StringComparison.Ordinal)
+            && parsedCyclicCnameTxt.Status == DnsLookupStatus.Error
+            && parsedCyclicCnameTxt.Diagnostic!.Contains("cyclic", StringComparison.Ordinal));
 
         byte[] nullMxPacket =
         [
@@ -1883,6 +2075,125 @@ static class SelfTests
         byte[] mxRdata = [0, 10, 4, (byte)'m', (byte)'a', (byte)'i', (byte)'l', 0xC0, 12];
         WriteUInt16(ms, (ushort)mxRdata.Length);
         ms.Write(mxRdata);
+        return ms.ToArray();
+    }
+
+    private static byte[] BuildOwnedTxtResponsePacket(
+        ushort id,
+        string questionDomain,
+        string answerOwner,
+        string[] txtSegments)
+    {
+        using var ms = new MemoryStream();
+        ms.Write(BuildQuestionResponseHeader(
+            id,
+            0x81,
+            0x80,
+            questionDomain,
+            16,
+            1,
+            anCount: 1));
+
+        WriteDnsName(ms, answerOwner);
+        WriteUInt16(ms, 16);
+        WriteUInt16(ms, 1);
+        WriteUInt32(ms, 300);
+        using var rdata = new MemoryStream();
+        foreach (byte[] utf8 in txtSegments.Select(Encoding.UTF8.GetBytes))
+        {
+            rdata.WriteByte((byte)utf8.Length);
+            rdata.Write(utf8);
+        }
+        byte[] rdataBytes = rdata.ToArray();
+        WriteUInt16(ms, (ushort)rdataBytes.Length);
+        ms.Write(rdataBytes);
+        return ms.ToArray();
+    }
+
+    private static byte[] BuildOwnedMxResponsePacket(
+        ushort id,
+        string questionDomain,
+        string answerOwner,
+        ushort preference,
+        string exchange)
+    {
+        using var ms = new MemoryStream();
+        ms.Write(BuildQuestionResponseHeader(
+            id,
+            0x81,
+            0x80,
+            questionDomain,
+            15,
+            1,
+            anCount: 1));
+
+        WriteDnsName(ms, answerOwner);
+        WriteUInt16(ms, 15);
+        WriteUInt16(ms, 1);
+        WriteUInt32(ms, 300);
+        using var rdata = new MemoryStream();
+        WriteUInt16(rdata, preference);
+        WriteDnsName(rdata, exchange);
+        byte[] rdataBytes = rdata.ToArray();
+        WriteUInt16(ms, (ushort)rdataBytes.Length);
+        ms.Write(rdataBytes);
+        return ms.ToArray();
+    }
+
+    private static byte[] BuildCnameTxtResponsePacket(
+        ushort id,
+        string questionDomain,
+        string cnameTarget,
+        string[] txtSegments)
+    {
+        return BuildCnameChainTxtResponsePacket(
+            id,
+            questionDomain,
+            [(questionDomain, cnameTarget)],
+            [(cnameTarget, string.Concat(txtSegments))]);
+    }
+
+    private static byte[] BuildCnameChainTxtResponsePacket(
+        ushort id,
+        string questionDomain,
+        (string Owner, string Target)[] cnameAnswers,
+        (string Owner, string Txt)[] txtAnswers)
+    {
+        using var ms = new MemoryStream();
+        ms.Write(BuildQuestionResponseHeader(
+            id,
+            0x81,
+            0x80,
+            questionDomain,
+            16,
+            1,
+            (ushort)(cnameAnswers.Length + txtAnswers.Length)));
+
+        foreach ((string owner, string target) in cnameAnswers)
+        {
+            WriteDnsName(ms, owner);
+            WriteUInt16(ms, 5);
+            WriteUInt16(ms, 1);
+            WriteUInt32(ms, 300);
+            using var cnameRdata = new MemoryStream();
+            WriteDnsName(cnameRdata, target);
+            byte[] cnameRdataBytes = cnameRdata.ToArray();
+            WriteUInt16(ms, (ushort)cnameRdataBytes.Length);
+            ms.Write(cnameRdataBytes);
+        }
+
+        foreach ((string owner, string txt) in txtAnswers)
+        {
+            WriteDnsName(ms, owner);
+            WriteUInt16(ms, 16);
+            WriteUInt16(ms, 1);
+            WriteUInt32(ms, 300);
+            byte[] utf8 = Encoding.UTF8.GetBytes(txt);
+            WriteUInt16(ms, (ushort)(utf8.Length + 1));
+            ms.WriteByte((byte)utf8.Length);
+            ms.Write(utf8);
+        }
+
         return ms.ToArray();
     }
 

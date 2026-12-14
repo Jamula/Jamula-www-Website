@@ -479,6 +479,7 @@ static class Monitor
 
 enum DnsRecordType : ushort
 {
+    Cname = 5,
     Mx = 15,
     Txt = 16
 }
@@ -952,12 +953,43 @@ static class ReadinessAuditor
 
     private static bool IsNonNullMxRecord(string record)
     {
-        string trimmed = record.Trim();
-        int space = trimmed.IndexOf(' ');
-        string exchange = space >= 0
-            ? trimmed[(space + 1)..]
-            : ushort.TryParse(trimmed, out _) ? string.Empty : trimmed;
-        return exchange.Trim().TrimEnd('.').Length > 0;
+        if (record.Length == 0 || !record.Equals(record.Trim(), StringComparison.Ordinal))
+            return false;
+
+        int space = record.IndexOf(' ');
+        string exchange;
+        if (space >= 0)
+        {
+            if (!ushort.TryParse(record[..space], out _))
+                return false;
+            exchange = record[(space + 1)..];
+        }
+        else
+        {
+            if (ushort.TryParse(record, out _))
+                return false;
+            exchange = record;
+        }
+
+        if (exchange.EndsWith('.'))
+            exchange = exchange[..^1];
+        if (exchange.Length is 0 or > 253)
+            return false;
+
+        foreach (string label in exchange.Split('.'))
+        {
+            if (label.Length is 0 or > 63
+                || !char.IsAsciiLetterOrDigit(label[0])
+                || !char.IsAsciiLetterOrDigit(label[^1]))
+            {
+                return false;
+            }
+
+            if (label.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch != '-'))
+                return false;
+        }
+
+        return true;
     }
 
     private static bool IsSpfRecord(string record) =>
@@ -1079,9 +1111,9 @@ static class ReadinessAuditor
         }
         if (key.Equals("pct", StringComparison.OrdinalIgnoreCase))
         {
-            return int.TryParse(val, NumberStyles.None, CultureInfo.InvariantCulture, out int pct)
-                && pct <= 100
-                && (val.Length == 1 || val[0] != '0');
+            return val.Length is >= 1 and <= 3
+                && int.TryParse(val, NumberStyles.None, CultureInfo.InvariantCulture, out int pct)
+                && pct <= 100;
         }
         if (key.Equals("ri", StringComparison.OrdinalIgnoreCase))
             return uint.TryParse(val, NumberStyles.None, CultureInfo.InvariantCulture, out _);
@@ -1413,11 +1445,15 @@ static class DnsWireClient
 
         ushort answerCount = BinaryPrimitives.ReadUInt16BigEndian(packet[6..8]);
 
-        var records = new List<string>();
+        var typedRecords = new List<(string Owner, string Value)>();
+        var cnameRecords = new List<(string Owner, string Target)>();
         for (int a = 0; a < answerCount; a++)
         {
-            if (!TrySkipName(packet, ref offset) || offset + 10 > packet.Length)
+            if (!TryReadName(packet, ref offset, packet.Length, out string answerOwner)
+                || offset + 10 > packet.Length)
+            {
                 return new DnsQueryResult(DnsLookupStatus.Error, [], "Malformed DNS answer header.");
+            }
 
             ushort rrType = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(offset, 2));
             ushort rrClass = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(offset + 2, 2));
@@ -1427,26 +1463,80 @@ static class DnsWireClient
             if (rdataEnd > packet.Length)
                 return new DnsQueryResult(DnsLookupStatus.Error, [], "DNS answer RDATA exceeds packet length.");
 
-            if (rrClass == 1 && rrType == (ushort)expectedType)
+            if (rrClass == 1 && rrType == (ushort)DnsRecordType.Cname)
+            {
+                if (!TryReadCnameRdata(packet, offset, rdataEnd, out string target))
+                    return new DnsQueryResult(DnsLookupStatus.Error, [], "Malformed DNS CNAME RDATA.");
+                cnameRecords.Add((answerOwner, target));
+            }
+            else if (rrClass == 1 && rrType == (ushort)expectedType)
             {
                 if (expectedType == DnsRecordType.Txt)
                 {
                     if (!TryReadTxtRdata(packet, offset, rdataEnd, out string txt))
                         return new DnsQueryResult(DnsLookupStatus.Error, [], "Malformed DNS TXT RDATA.");
-                    records.Add(txt);
+                    typedRecords.Add((answerOwner, txt));
                 }
                 else
                 {
                     if (!TryReadMxRdata(packet, offset, rdataEnd, out string mx))
                         return new DnsQueryResult(DnsLookupStatus.Error, [], "Malformed DNS MX RDATA.");
-                    records.Add(mx);
+                    typedRecords.Add((answerOwner, mx));
                 }
             }
 
             offset = rdataEnd;
         }
 
-        return new DnsQueryResult(DnsLookupStatus.NoError, records);
+        string acceptedOwner = NormalizeDomainName(expectedDomain);
+        var visitedOwners = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            acceptedOwner
+        };
+        var cnameSourceOwners = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (true)
+        {
+            string[] targets = cnameRecords
+                .Where(record => acceptedOwner.Equals(record.Owner, StringComparison.OrdinalIgnoreCase))
+                .Select(record => record.Target)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (targets.Length == 0)
+                break;
+            if (targets.Length > 1)
+            {
+                return new DnsQueryResult(
+                    DnsLookupStatus.Error,
+                    [],
+                    $"DNS CNAME chain branches at {acceptedOwner}.");
+            }
+
+            cnameSourceOwners.Add(acceptedOwner);
+            string target = targets[0];
+            if (target.Length == 0 || !visitedOwners.Add(target))
+            {
+                return new DnsQueryResult(
+                    DnsLookupStatus.Error,
+                    [],
+                    $"DNS CNAME chain is cyclic or targets the root at {acceptedOwner}.");
+            }
+
+            acceptedOwner = target;
+        }
+
+        if (typedRecords.Any(record => cnameSourceOwners.Contains(record.Owner)))
+        {
+            return new DnsQueryResult(
+                DnsLookupStatus.Error,
+                [],
+                "DNS response contains requested data at a CNAME source owner.");
+        }
+
+        string[] acceptedRecords = typedRecords
+            .Where(record => acceptedOwner.Equals(record.Owner, StringComparison.OrdinalIgnoreCase))
+            .Select(record => record.Value)
+            .ToArray();
+        return new DnsQueryResult(DnsLookupStatus.NoError, acceptedRecords);
     }
 
     private static bool TryReadTxtRdata(
@@ -1497,8 +1587,19 @@ static class DnsWireClient
         return true;
     }
 
-    private static bool TrySkipName(ReadOnlySpan<byte> packet, ref int offset) =>
-        TryReadName(packet, ref offset, packet.Length, out _);
+    private static bool TryReadCnameRdata(
+        ReadOnlySpan<byte> packet,
+        int offset,
+        int rdataEnd,
+        out string target)
+    {
+        int nameOffset = offset;
+        if (TryReadName(packet, ref nameOffset, rdataEnd, out target))
+            return nameOffset == rdataEnd;
+
+        target = string.Empty;
+        return false;
+    }
 
     private static bool TryReadName(
         ReadOnlySpan<byte> packet,
@@ -1553,9 +1654,29 @@ static class DnsWireClient
                 return false;
             }
 
-            labels.Add(Encoding.ASCII.GetString(packet.Slice(cursor + 1, len)));
+            labels.Add(FormatDnsLabel(packet.Slice(cursor + 1, len)));
             cursor += 1 + len;
         }
+    }
+
+    private static string FormatDnsLabel(ReadOnlySpan<byte> label)
+    {
+        var formatted = new StringBuilder(label.Length);
+        foreach (byte value in label)
+        {
+            if (value is >= 0x21 and <= 0x7E
+                && value != (byte)'.'
+                && value != (byte)'\\')
+            {
+                formatted.Append((char)value);
+                continue;
+            }
+
+            formatted.Append('\\');
+            formatted.Append(value.ToString("D3", CultureInfo.InvariantCulture));
+        }
+
+        return formatted.ToString();
     }
 
     private static async Task<byte[]> SendUdpAsync(
