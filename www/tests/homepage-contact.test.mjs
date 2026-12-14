@@ -5,7 +5,9 @@ import { parse } from "parse5";
 
 const INQUIRY_EMAIL_PATTERN = /^[a-z0-9._%+-]+@jamula\.net$/;
 const PRE_CUTOVER_INQUIRY_EMAIL = "spam@jamula.net";
+const APPROVED_FOUNDER_IDENTIFICATION = "Cyrus Jamula founded Jamula.";
 const NON_RENDERED_TAGS = new Set(["head", "title", "script", "style", "noscript", "template"]);
+const FOUNDER_PROFILE_DOMAINS = ["github.com", "linkedin.com"];
 
 const [html, rawManifest] = await Promise.all([
   readFile(new URL("../dist/index.html", import.meta.url), "utf8"),
@@ -17,6 +19,13 @@ function attrsOf(node) {
   return Object.fromEntries((node.attrs ?? []).map(({ name, value }) => [name, value]));
 }
 
+function isFounderProfileHost(hostname) {
+  const normalizedHostname = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
+  return FOUNDER_PROFILE_DOMAINS.some(
+    (domain) => normalizedHostname === domain || normalizedHostname.endsWith(`.${domain}`)
+  );
+}
+
 function hasHiddenOrStyleAttr(attrs) {
   return "hidden" in attrs || "aria-hidden" in attrs || "style" in attrs;
 }
@@ -24,7 +33,8 @@ function hasHiddenOrStyleAttr(attrs) {
 function renderedText(node) {
   if (!node) return "";
   if (node.nodeName === "#text") return node.value ?? "";
-  if (!node.tagName || NON_RENDERED_TAGS.has(node.tagName)) return "";
+  if (!node.tagName) return (node.childNodes ?? []).map(renderedText).join("");
+  if (NON_RENDERED_TAGS.has(node.tagName)) return "";
   const attrs = attrsOf(node);
   if ("hidden" in attrs || attrs["aria-hidden"]?.toLowerCase() === "true") return "";
   return (node.childNodes ?? []).map(renderedText).join("");
@@ -49,6 +59,7 @@ function collectRenderedElements(documentHtml) {
 }
 
 const renderedElements = collectRenderedElements(html);
+const normalizedPageText = renderedText(parse(html)).replace(/\s+/g, " ").trim();
 
 test("publication manifest approves a strict @jamula.net inquiry address bound to ownerApproval", () => {
   assert.equal(manifest.ownerApproval?.status, "approved");
@@ -119,4 +130,62 @@ test("homepage provides a visible copyable address when no mail app opens", () =
     renderedText(span.parent?.node).replace(/\s+/g, " ").trim(),
     `If the email link does not open your mail app, copy this address: ${inquiryEmail}`
   );
+});
+
+test("homepage keeps unapproved buyer-trust claims outside the rendered page", () => {
+  assert.match(normalizedPageText, /AI strategy/i);
+  assert.doesNotMatch(
+    normalizedPageText,
+    /Jamula brings deep Microsoft and Azure expertise to client work\./i
+  );
+  assert.doesNotMatch(normalizedPageText, /where we['’]re deepest/i);
+
+  const aboutSections = renderedElements.filter(
+    (entry) => entry.tag === "section" && entry.attrs.id === "about"
+  );
+  assert.equal(aboutSections.length, 1, "homepage must retain exactly one #about section");
+  const [aboutSection] = aboutSections;
+  const aboutBodies = renderedElements.filter(
+    (entry) =>
+      entry.tag === "div" &&
+      (entry.attrs.class ?? "").split(/\s+/).includes("passage__body") &&
+      entry.ancestors.some((ancestor) => ancestor === aboutSection)
+  );
+  assert.equal(aboutBodies.length, 1);
+  const [aboutBody] = aboutBodies;
+  assert.equal(
+    renderedText(aboutBody.node).replace(/\s+/g, " ").trim(),
+    APPROVED_FOUNDER_IDENTIFICATION
+  );
+
+  const aboutProfileLinks = renderedElements.filter(
+    (entry) =>
+      entry.tag === "a" &&
+      entry.ancestors.some((ancestor) => ancestor === aboutSection) &&
+      isFounderProfileHost(
+        new URL(entry.attrs.href ?? "", "https://jamula.net").hostname.toLowerCase()
+      )
+  );
+  assert.deepEqual(aboutProfileLinks, []);
+});
+
+test("founder profile host detection includes approved subdomains but excludes lookalikes", () => {
+  for (const hostname of [
+    "github.com",
+    "gist.github.com",
+    "github.com.",
+    "linkedin.com",
+    "uk.linkedin.com",
+    "linkedin.com.",
+  ]) {
+    assert.equal(isFounderProfileHost(hostname), true, `${hostname} must be detected`);
+  }
+  for (const hostname of [
+    "github.com.evil.example",
+    "notlinkedin.com",
+    "linkedin.com.example",
+    "linkedin.com.example.",
+  ]) {
+    assert.equal(isFounderProfileHost(hostname), false, `${hostname} must not be detected`);
+  }
 });

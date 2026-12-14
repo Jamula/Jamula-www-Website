@@ -52,6 +52,11 @@ adapted `#43-H-011`, and `#43-F-001`) is present in `main` source
 ([`www/src/pages/index.astro`](../../www/src/pages/index.astro)) via reviewed PRs
 `#49`, `#98`, and `#103`, whereas `#43-H-006`, `#43-H-007` (Microsoft/Azure), and
 `#43-F-002` (founder technical background) remain **blocked and absent from `www/`**.
+The rendered-homepage regression test in `www/tests/homepage-contact.test.mjs` now
+enforces the current absence of the blocked Microsoft/Azure sentences and limits
+the `#about` body to the approved founder-identification sentence without personal
+GitHub or LinkedIn profile links. That test must change only in the same gated
+cutover that records the corresponding completed claim reviews and Cyrus approval.
 Because PR merges are not backdated here as standalone claims-register sign-offs or
 formal legal opinions, the `Cyrus approval` column retains its conservative register
 state (`No` or scoped `in principle` notes) until explicit per-entry register
