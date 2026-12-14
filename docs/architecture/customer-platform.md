@@ -46,7 +46,8 @@ path without independent validation and a fresh authoritative read.
 | Domain | System of record | Portal copy |
 |---|---|---|
 | Lead/contact/company/pipeline and communication preferences | Selected CRM | Stable CRM reference and minimal display cache only |
-| Workforce calendar and booking | Selected Microsoft Bookings or other approved hosted scheduler | Booking/provider IDs and status only |
+| Workforce calendar and availability | The separate selected staff primary calendar (for example, Exchange or another approved workforce calendar) | Availability is never copied as raw event data |
+| Hosted booking request and event | Selected Microsoft Bookings or other approved hosted scheduler | Booking/provider IDs and status only; synchronized appointment state never overrides the primary staff calendar |
 | Authentication identity | `SelectedExternalIdP` external-customer identity plane (none selected) | Provider issuer/subject mapping; no password |
 | Customer tenant, membership and application role | Jamula tenant/policy database | Authoritative |
 | Source file and provider ACL | OneDrive/SharePoint, Google Drive, or Box | Provenance, ACL fingerprint and revocable derivatives |
@@ -246,7 +247,7 @@ Follow `docs/privacy/data-inventory.md`, `docs/privacy/data-lifecycle.md` and th
 | Webhook invalid/gap | Reject; reconcile through authenticated provider API |
 | Parser/scanner uncertain | Quarantine; do not index |
 | Vector/model unavailable or budget exhausted | Disable AI; portal/files remain available |
-| CRM down | Expiring encrypted queue for minimal contact event; no duplicate spam |
+| CRM down | Phase 2 retains the approved inquiry in the commercially provisioned mailbox, tracks it for staffed manual reconciliation when the CRM recovers, and avoids duplicate outreach; no contact-event queue is added |
 | Scheduling down | Clear provider status; no fake booking confirmation |
 | Payment processor/webhook down | Keep pending; do not mark paid; reconcile later |
 | Audit write unavailable for sensitive mutation | Fail closed |
