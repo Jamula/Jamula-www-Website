@@ -1602,36 +1602,53 @@ function createHealthyIndexingPages({ allIndexed = false } = {}) {
   }));
 }
 
-test("SearchConsoleValidator_ClassifiesZeroAndLowImpressionsAsInsufficientEvidence", async () => {
-  const zeroReport = await validateSearchConsoleSnapshot({
+function createSearchConsoleSnapshot(overrides = {}) {
+  return {
     property: CANONICAL_GSC_PROPERTY,
+    capturedOn: "2026-12-12",
+    searchType: "Web",
     startDate: "2026-12-07",
     endDate: "2026-12-10",
     sitemapUrl: CANONICAL_SITEMAP_INDEX_URL,
     sitemapStatus: "Success",
-    performance: { clicks: 0, impressions: 0, ctr: "--", position: "--" },
-    pages: [
-      ...createHealthyIndexingPages({ allIndexed: false }),
-      {
-        url: "https://www.jamula.net/",
-        indexed: false,
-        status: "Alternate page with proper canonical tag",
-        googleSelectedCanonical: "https://jamula.net/",
-      },
-      {
-        url: "http://jamula.net/privacy/",
-        indexed: false,
-        status: "Page with redirect",
-        googleSelectedCanonical: "N/A",
-      },
-      {
-        url: "https://jamula.com/tech/",
-        indexed: false,
-        status: "Discovered - currently not indexed",
-        googleSelectedCanonical: "N/A",
-      },
-    ],
-  });
+    sitemapDiscoveredPages: EXPECTED_CANONICAL_SITEMAP_URLS.length,
+    performance: { clicks: 0, impressions: 0, ctr: 0, position: null },
+    performanceCoverage: {
+      queryRowCount: 0,
+      pageRowCount: 0,
+    },
+    pages: createHealthyIndexingPages(),
+    ...overrides,
+  };
+}
+
+test("SearchConsoleValidator_ClassifiesZeroAndLowImpressionsAsInsufficientEvidence", async () => {
+  const zeroReport = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({
+      performance: { clicks: 0, impressions: 0, ctr: "--", position: "--" },
+      pages: [
+        ...createHealthyIndexingPages({ allIndexed: false }),
+        {
+          url: "https://www.jamula.net/",
+          indexed: false,
+          status: "Alternate page with proper canonical tag",
+          googleSelectedCanonical: "https://jamula.net/",
+        },
+        {
+          url: "http://jamula.net/privacy/",
+          indexed: false,
+          status: "Page with redirect",
+          googleSelectedCanonical: "N/A",
+        },
+        {
+          url: "https://jamula.com/tech/",
+          indexed: false,
+          status: "Discovered - currently not indexed",
+          googleSelectedCanonical: "N/A",
+        },
+      ],
+    })
+  );
   assert.equal(zeroReport.ok, true, JSON.stringify(zeroReport.errors));
   assert.equal(zeroReport.status, "insufficient-evidence");
   assert.equal(zeroReport.rankingClaimPermitted, false);
@@ -1640,6 +1657,11 @@ test("SearchConsoleValidator_ClassifiesZeroAndLowImpressionsAsInsufficientEviden
   assert.equal(zeroReport.performance.averagePosition, null);
   assert.equal(zeroReport.indexing.indexedCanonicalCount, 1);
   assert.equal(zeroReport.indexing.unindexedCanonicalCount, 3);
+  assert.equal(zeroReport.sitemap.discoveredPages, EXPECTED_CANONICAL_SITEMAP_URLS.length);
+  assert.deepEqual(zeroReport.performanceCoverage, {
+    queries: { rowCount: 0, source: "metadata" },
+    pages: { rowCount: 0, source: "metadata" },
+  });
   assert.ok(
     zeroReport.limitations.some((item) => item.includes(`${MIN_EVIDENCE_IMPRESSIONS}-impression`))
   );
@@ -1651,8 +1673,11 @@ test("SearchConsoleValidator_ClassifiesZeroAndLowImpressionsAsInsufficientEviden
       join(root, "metadata.json"),
       JSON.stringify({
         property: CANONICAL_GSC_PROPERTY,
+        capturedOn: "2026-12-12",
+        searchType: "Web",
         sitemapUrl: CANONICAL_SITEMAP_INDEX_URL,
         sitemapStatus: "Success",
+        sitemapDiscoveredPages: EXPECTED_CANONICAL_SITEMAP_URLS.length,
       })
     );
     await writeFile(
@@ -1669,6 +1694,14 @@ test("SearchConsoleValidator_ClassifiesZeroAndLowImpressionsAsInsufficientEviden
         "https://jamula.net/tech/,URL is unknown to Google,\n" +
         "https://jamula.net/tech/evidence-gated-static-delivery/,Page is indexed,Inspected URL\n"
     );
+    await writeFile(
+      join(root, "Queries.csv"),
+      "Top queries,Clicks,Impressions,CTR,Position\njamula,1,12,8.33%,4.5\n"
+    );
+    await writeFile(
+      join(root, "Pages.csv"),
+      "Top pages,Clicks,Impressions,CTR,Position\nhttps://jamula.net/,1,12,8.33%,4.5\n"
+    );
 
     const lowCsvDirReport = await validateSearchConsoleSnapshot(root);
     assert.equal(lowCsvDirReport.ok, true, JSON.stringify(lowCsvDirReport.errors));
@@ -1682,6 +1715,28 @@ test("SearchConsoleValidator_ClassifiesZeroAndLowImpressionsAsInsufficientEviden
     assert.equal(lowCsvDirReport.performance.averagePosition, 4.5);
     assert.equal(lowCsvDirReport.indexing.indexedCanonicalCount, 2);
     assert.equal(lowCsvDirReport.indexing.unindexedCanonicalCount, 2);
+    assert.deepEqual(lowCsvDirReport.performanceCoverage, {
+      queries: { rowCount: 1, source: "Queries.csv" },
+      pages: { rowCount: 1, source: "Pages.csv" },
+    });
+
+    await writeFile(
+      join(root, "Dates.csv"),
+      "Date,Clicks,Impressions,CTR,Position\n2026-12-10,0,0,0,0\n"
+    );
+    await writeFile(join(root, "Queries.csv"), "Top queries,Clicks,Impressions,CTR,Position\n");
+    await writeFile(join(root, "Pages.csv"), "Top pages,Clicks,Impressions,CTR,Position\n");
+    const headerOnlyCoverageReport = await validateSearchConsoleSnapshot(root);
+    assert.equal(
+      headerOnlyCoverageReport.ok,
+      true,
+      JSON.stringify(headerOnlyCoverageReport.errors)
+    );
+    assert.equal(headerOnlyCoverageReport.status, "insufficient-evidence");
+    assert.deepEqual(headerOnlyCoverageReport.performanceCoverage, {
+      queries: { rowCount: 0, source: "Queries.csv" },
+      pages: { rowCount: 0, source: "Pages.csv" },
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -1693,15 +1748,12 @@ test("SearchConsoleValidator_RecordsBaselineAboveThresholdWithoutRankingClaims",
     const jsonSnapshotPath = join(root, "snapshot.json");
     await writeFile(
       jsonSnapshotPath,
-      JSON.stringify({
-        property: CANONICAL_GSC_PROPERTY,
-        startDate: "2026-12-07",
-        endDate: "2026-12-14",
-        sitemapUrl: CANONICAL_SITEMAP_INDEX_URL,
-        sitemapStatus: "Success",
-        performance: { clicks: 6, impressions: 50, position: 3.4 },
-        pages: createHealthyIndexingPages({ allIndexed: true }),
-      })
+      JSON.stringify(
+        createSearchConsoleSnapshot({
+          performance: { clicks: 6, impressions: 50, position: 3.4 },
+          pages: createHealthyIndexingPages({ allIndexed: true }),
+        })
+      )
     );
     const jsonReport = await validateSearchConsoleSnapshot(jsonSnapshotPath);
     assert.equal(jsonReport.ok, true, JSON.stringify(jsonReport.errors));
@@ -1717,10 +1769,14 @@ test("SearchConsoleValidator_RecordsBaselineAboveThresholdWithoutRankingClaims",
     const csvFileReport = await validateSearchConsoleSnapshot(summaryCsvPath, {
       metadata: {
         property: CANONICAL_GSC_PROPERTY,
+        capturedOn: "2026-12-12",
+        searchType: "Web",
         startDate: "2026-12-01",
         endDate: "2026-12-10",
         sitemapUrl: CANONICAL_SITEMAP_INDEX_URL,
         sitemapStatus: "Success",
+        sitemapDiscoveredPages: EXPECTED_CANONICAL_SITEMAP_URLS.length,
+        performanceCoverage: { queryRowCount: 1, pageRowCount: 1 },
         pages: createHealthyIndexingPages({ allIndexed: true }),
       },
     });
@@ -1736,10 +1792,14 @@ test("SearchConsoleValidator_RecordsBaselineAboveThresholdWithoutRankingClaims",
     const zeroCsvReport = await validateSearchConsoleSnapshot(zeroSummaryCsv, {
       metadata: {
         property: CANONICAL_GSC_PROPERTY,
+        capturedOn: "2026-12-12",
+        searchType: "Web",
         startDate: "2026-12-07",
         endDate: "2026-12-07",
         sitemapUrl: CANONICAL_SITEMAP_INDEX_URL,
         sitemapStatus: "Success",
+        sitemapDiscoveredPages: EXPECTED_CANONICAL_SITEMAP_URLS.length,
+        performanceCoverage: { queryRowCount: 0, pageRowCount: 0 },
         pages: createHealthyIndexingPages({ allIndexed: true }),
       },
     });
@@ -1755,7 +1815,17 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
   assert.throws(() => parseCsvRecords('Header\n"unterminated'), /unterminated quoted field/);
   assert.throws(() => parseCsvRecords("Clicks,Impressions"), /at least one data row/);
   assert.throws(() => parseCsvRecords("Clicks,\n1,2"), /non-empty headers/);
+  assert.throws(
+    () => parseCsvRecords("Clicks,cLiCkS,Impressions\n1,0,1"),
+    /duplicate header 'clicks'/
+  );
   assert.throws(() => parseCsvRecords("Clicks,Impressions\n1"), /expected 2/);
+  assert.deepEqual(
+    parseCsvRecords("Queries,Clicks,Impressions,CTR,Position", {
+      allowEmptyDataRows: true,
+    }),
+    []
+  );
   const escapedRecords = parseCsvRecords('Reason,Note\n"Duplicate, ""canonical""","ok"');
   assert.deepEqual(escapedRecords, [{ Reason: 'Duplicate, "canonical"', Note: "ok" }]);
 
@@ -1765,34 +1835,39 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
     assert.equal(res.status, "failed");
   }
 
-  const badMetricsAndCrawl = await validateSearchConsoleSnapshot({
-    property: "https://jamula.net/",
-    startDate: "2026-02-30",
-    endDate: "2026-02-01",
-    sitemapUrl: "https://jamula.com/sitemap.xml",
-    sitemapStatus: "Couldn't fetch",
-    performance: null,
-    pages: [
-      { url: "", indexed: false, status: "Discovered - currently not indexed" },
-      {
-        url: "https://jamula.net/",
-        indexed: false,
-        status: "Duplicate, Google chose different canonical than user",
-        googleSelectedCanonical: "https://jamula.com/",
-      },
-      { url: "https://jamula.net/", indexed: true, status: "Indexed" },
-      { url: "https://jamula.net/privacy/", indexed: false, status: "" },
-      { url: "https://jamula.com/", indexed: true, status: "Indexed" },
-      { url: "https://www.jamula.com/nonexistent", indexed: false, status: "Server error (5xx)" },
-      {
-        url: "https://www.jamula.net/privacy/",
-        indexed: false,
-        status: "Alternate page with proper canonical tag",
-        googleSelectedCanonical: "https://jamula.net/",
-      },
-      { url: "http://[::1", indexed: false, status: "Excluded" },
-    ],
-  });
+  const badMetricsAndCrawl = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({
+      property: "https://jamula.net/",
+      capturedOn: "not-a-date",
+      searchType: "Image",
+      startDate: "2026-02-30",
+      endDate: "2026-02-01",
+      sitemapUrl: "https://jamula.com/sitemap.xml",
+      sitemapStatus: "Couldn't fetch",
+      sitemapDiscoveredPages: 3,
+      performance: null,
+      pages: [
+        { url: "", indexed: false, status: "Discovered - currently not indexed" },
+        {
+          url: "https://jamula.net/",
+          indexed: false,
+          status: "Duplicate, Google chose different canonical than user",
+          googleSelectedCanonical: "https://jamula.com/",
+        },
+        { url: "https://jamula.net/", indexed: true, status: "Indexed" },
+        { url: "https://jamula.net/privacy/", indexed: false, status: "" },
+        { url: "https://jamula.com/", indexed: true, status: "Indexed" },
+        { url: "https://www.jamula.com/nonexistent", indexed: false, status: "Server error (5xx)" },
+        {
+          url: "https://www.jamula.net/privacy/",
+          indexed: false,
+          status: "Alternate page with proper canonical tag",
+          googleSelectedCanonical: "https://jamula.net/",
+        },
+        { url: "http://[::1", indexed: false, status: "Excluded" },
+      ],
+    })
+  );
   assert.equal(badMetricsAndCrawl.ok, false);
   assert.equal(badMetricsAndCrawl.status, "failed");
   assert.equal(badMetricsAndCrawl.indexing.missingCanonicalUrls.length, 2);
@@ -1865,23 +1940,20 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
       /Canonical mismatch on alternate host https:\/\/www\.jamula\.net\/privacy\/: expected 'https:\/\/jamula\.net\/privacy\/', received 'Inspected URL'/,
     ],
   ]) {
-    const alternateFailureReport = await validateSearchConsoleSnapshot({
-      property: CANONICAL_GSC_PROPERTY,
-      startDate: "2026-12-07",
-      endDate: "2026-12-10",
-      sitemapUrl: CANONICAL_SITEMAP_INDEX_URL,
-      sitemapStatus: "Success",
-      performance: { clicks: 2, impressions: 40, ctr: "5%", position: 3.1 },
-      pages: [
-        ...createHealthyIndexingPages({ allIndexed: true }),
-        {
-          url: aliasUrl,
-          indexed: false,
-          status: alternateFailureStatus,
-          googleSelectedCanonical,
-        },
-      ],
-    });
+    const alternateFailureReport = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        performance: { clicks: 2, impressions: 40, ctr: "5%", position: 3.1 },
+        pages: [
+          ...createHealthyIndexingPages({ allIndexed: true }),
+          {
+            url: aliasUrl,
+            indexed: false,
+            status: alternateFailureStatus,
+            googleSelectedCanonical,
+          },
+        ],
+      })
+    );
     assert.equal(alternateFailureReport.ok, false);
     assert.equal(alternateFailureReport.status, "failed");
     assert.deepEqual(alternateFailureReport.errors, []);
@@ -1890,9 +1962,12 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
   }
   for (const fragment of [
     "Expected Search Console property",
+    "Invalid Search Console capture date",
+    "Expected Search Console searchType",
     "Invalid Search Console date window",
     "Expected sitemapUrl",
     "Expected sitemapStatus",
+    "Expected sitemapDiscoveredPages",
     "performance metrics",
     "missing a URL",
     "Duplicate indexing page entry",
@@ -1912,31 +1987,150 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
     [{ clicks: 1, impressions: 5, ctr: "105%", position: 2 }, /CTR cannot exceed 100%/],
     [{ clicks: 1, impressions: 5, position: 0.5 }, /Position must be >= 1/],
   ]) {
-    const report = await validateSearchConsoleSnapshot({
-      property: CANONICAL_GSC_PROPERTY,
-      startDate: "2026-12-07",
-      endDate: "2026-12-08",
-      sitemapUrl: CANONICAL_SITEMAP_INDEX_URL,
-      sitemapStatus: "Success",
-      performance: badPerf,
-      pages: createHealthyIndexingPages({ allIndexed: true }),
-    });
+    const report = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        performance: badPerf,
+        pages: createHealthyIndexingPages({ allIndexed: true }),
+      })
+    );
     assert.equal(report.ok, false);
     assert.equal(report.errors.length, 1, JSON.stringify(report.errors));
     assert.match(report.errors[0], expectedError);
   }
 
-  const validZeroMetricReport = await validateSearchConsoleSnapshot({
-    property: CANONICAL_GSC_PROPERTY,
-    startDate: "2026-12-07",
-    endDate: "2026-12-08",
-    sitemapUrl: CANONICAL_SITEMAP_INDEX_URL,
-    sitemapStatus: "Success",
-    performance: { clicks: 0, impressions: 0 },
-    pages: createHealthyIndexingPages({ allIndexed: true }),
-  });
+  const validZeroMetricReport = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({
+      performance: { clicks: 0, impressions: 0 },
+      pages: createHealthyIndexingPages({ allIndexed: true }),
+    })
+  );
   assert.equal(validZeroMetricReport.ok, true, JSON.stringify(validZeroMetricReport.errors));
   assert.equal(validZeroMetricReport.status, "insufficient-evidence");
+
+  const missingCoverage = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({ performanceCoverage: {} })
+  );
+  assert.equal(missingCoverage.ok, false);
+  assert.ok(missingCoverage.errors.some((msg) => msg.includes("Queries.csv")));
+  assert.ok(missingCoverage.errors.some((msg) => msg.includes("Pages.csv")));
+
+  const mismatchedCoverage = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({
+      queryPerformanceCsv: "Top queries,Clicks,Impressions,CTR,Position\njamula,0,1,0%,2\n",
+      performanceCoverage: { queryRowCount: 2, pageRowCount: 0 },
+    })
+  );
+  assert.equal(mismatchedCoverage.ok, false);
+  assert.ok(mismatchedCoverage.errors.some((msg) => msg.includes("Queries row count mismatch")));
+
+  for (const [csvField, metadataField, csvText] of [
+    [
+      "queryPerformanceCsv",
+      "queryRowCount",
+      "Top queries,Clicks,Impressions,CTR,Position\n,0,1,0%,2\n",
+    ],
+    [
+      "pagePerformanceCsv",
+      "pageRowCount",
+      "Top pages,Clicks,Impressions,CTR,Position\n,0,1,0%,2\n",
+    ],
+  ]) {
+    const emptyDimensionReport = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        [csvField]: csvText,
+        performanceCoverage: { queryRowCount: 0, pageRowCount: 0, [metadataField]: 1 },
+      })
+    );
+    assert.equal(emptyDimensionReport.ok, false);
+    assert.ok(emptyDimensionReport.errors.some((msg) => msg.includes("empty")));
+  }
+
+  for (const [csvField, metadataField, csvText] of [
+    [
+      "queryPerformanceCsv",
+      "queryRowCount",
+      "Top queries,Clicks,cLiCkS,Impressions,Impressions,CTR,Position\njamula,1,0,1,0,100%,2\n",
+    ],
+    [
+      "pagePerformanceCsv",
+      "pageRowCount",
+      "Top pages,Clicks,cLiCkS,Impressions,Impressions,CTR,Position\nhttps://jamula.net/,1,0,1,0,100%,2\n",
+    ],
+  ]) {
+    const duplicateHeaderReport = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        [csvField]: csvText,
+        performanceCoverage: { queryRowCount: 0, pageRowCount: 0, [metadataField]: 1 },
+      })
+    );
+    assert.equal(duplicateHeaderReport.ok, false);
+    assert.ok(duplicateHeaderReport.errors.some((msg) => msg.includes("duplicate header")));
+  }
+
+  for (const [csvField, metadataField, csvText, label] of [
+    [
+      "queryPerformanceCsv",
+      "queryRowCount",
+      "Top queries,Clicks,Impressions,CTR,Position\njamula,1,4,25%,2.5\n",
+      "Queries",
+    ],
+    [
+      "pagePerformanceCsv",
+      "pageRowCount",
+      "Top pages,Clicks,Impressions,CTR,Position\nhttps://jamula.net/,1,4,25%,2.5\n",
+      "Pages",
+    ],
+  ]) {
+    const contradictoryCoverageReport = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        [csvField]: csvText,
+        performanceCoverage: { queryRowCount: 0, pageRowCount: 0, [metadataField]: 1 },
+      })
+    );
+    assert.equal(contradictoryCoverageReport.ok, false);
+    assert.ok(
+      contradictoryCoverageReport.errors.some((msg) =>
+        msg.includes(`${label}.csv reports positive clicks`)
+      )
+    );
+    assert.ok(
+      contradictoryCoverageReport.errors.some((msg) =>
+        msg.includes(`${label}.csv reports positive impressions`)
+      )
+    );
+  }
+
+  const partialCoverageReport = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({
+      performance: { clicks: 10, impressions: 100, position: 3.5 },
+      queryPerformanceCsv: "Top queries,Clicks,Impressions,CTR,Position\njamula,1,4,25%,2.5\n",
+      performanceCoverage: { queryRowCount: 1, pageRowCount: 0 },
+    })
+  );
+  assert.equal(partialCoverageReport.ok, true, JSON.stringify(partialCoverageReport.errors));
+  assert.equal(partialCoverageReport.status, "baseline-recorded");
+
+  const futureDeclaredWindow = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({
+      capturedOn: "2026-12-08",
+      endDate: "2026-12-10",
+    })
+  );
+  assert.equal(futureDeclaredWindow.ok, false);
+  assert.ok(futureDeclaredWindow.errors.some((msg) => msg.includes("ends after capture date")));
+
+  const futureCsvWindow = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({
+      capturedOn: "2026-12-08",
+      startDate: undefined,
+      endDate: undefined,
+      performance: undefined,
+      performanceCsv:
+        "Date,Clicks,Impressions,CTR,Position\n2026-12-09,0,0,0%,0\n2026-12-10,0,0,0%,0\n",
+    })
+  );
+  assert.equal(futureCsvWindow.ok, false);
+  assert.ok(futureCsvWindow.errors.some((msg) => msg.includes("ends after capture date")));
 
   const root = await mkdtemp(join(tmpdir(), "jamula-gsc-errors-"));
   try {
@@ -1960,8 +2154,22 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
     await writeFile(join(noPerfDir, "metadata.json"), "{}");
     assert.match(
       (await validateSearchConsoleSnapshot(noPerfDir)).errors[0],
-      /Dates\.csv or Performance\.csv/
+      /Dates\.csv, Performance\.csv, or metadata\.performance/
     );
+
+    const metadataOnlyDir = join(root, "metadata-only");
+    await mkdir(metadataOnlyDir);
+    await writeFile(
+      join(metadataOnlyDir, "metadata.json"),
+      JSON.stringify(
+        createSearchConsoleSnapshot({
+          performance: { clicks: 0, impressions: 0, ctr: 0, position: null },
+        })
+      )
+    );
+    const metadataOnlyReport = await validateSearchConsoleSnapshot(metadataOnlyDir);
+    assert.equal(metadataOnlyReport.ok, true, JSON.stringify(metadataOnlyReport.errors));
+    assert.equal(metadataOnlyReport.status, "insufficient-evidence");
 
     const badDatesDir = join(root, "bad-dates");
     await mkdir(badDatesDir);
@@ -1969,10 +2177,14 @@ test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects
       join(badDatesDir, "metadata.json"),
       JSON.stringify({
         property: CANONICAL_GSC_PROPERTY,
+        capturedOn: "2026-12-12",
+        searchType: "Web",
         startDate: "2026-12-08",
         endDate: "2026-12-09",
         sitemapUrl: CANONICAL_SITEMAP_INDEX_URL,
         sitemapStatus: "Success",
+        sitemapDiscoveredPages: EXPECTED_CANONICAL_SITEMAP_URLS.length,
+        performanceCoverage: { queryRowCount: 0, pageRowCount: 0 },
         pages: createHealthyIndexingPages({ allIndexed: true }),
       })
     );
@@ -2065,15 +2277,12 @@ test("MeasurementCli_DispatchesAuditSeoAndSearchConsoleFlags", async () => {
     const validSnap = join(root, "valid-gsc.json");
     await writeFile(
       validSnap,
-      JSON.stringify({
-        property: CANONICAL_GSC_PROPERTY,
-        startDate: "2026-12-07",
-        endDate: "2026-12-10",
-        sitemapUrl: CANONICAL_SITEMAP_INDEX_URL,
-        sitemapStatus: "Success",
-        performance: { clicks: 0, impressions: 0, ctr: 0, position: null },
-        pages: createHealthyIndexingPages({ allIndexed: false }),
-      })
+      JSON.stringify(
+        createSearchConsoleSnapshot({
+          performance: { clicks: 0, impressions: 0, ctr: 0, position: null },
+          pages: createHealthyIndexingPages({ allIndexed: false }),
+        })
+      )
     );
     const gscLogs = [];
     assert.equal(
