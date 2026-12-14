@@ -20,8 +20,9 @@ function attrsOf(node) {
 }
 
 function isFounderProfileHost(hostname) {
+  const normalizedHostname = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
   return FOUNDER_PROFILE_DOMAINS.some(
-    (domain) => hostname === domain || hostname.endsWith(`.${domain}`)
+    (domain) => normalizedHostname === domain || normalizedHostname.endsWith(`.${domain}`)
   );
 }
 
@@ -168,10 +169,22 @@ test("homepage keeps unapproved buyer-trust claims outside the rendered page", (
 });
 
 test("founder profile host detection includes approved subdomains but excludes lookalikes", () => {
-  for (const hostname of ["github.com", "gist.github.com", "linkedin.com", "uk.linkedin.com"]) {
+  for (const hostname of [
+    "github.com",
+    "gist.github.com",
+    "github.com.",
+    "linkedin.com",
+    "uk.linkedin.com",
+    "linkedin.com.",
+  ]) {
     assert.equal(isFounderProfileHost(hostname), true, `${hostname} must be detected`);
   }
-  for (const hostname of ["github.com.evil.example", "notlinkedin.com", "linkedin.com.example"]) {
+  for (const hostname of [
+    "github.com.evil.example",
+    "notlinkedin.com",
+    "linkedin.com.example",
+    "linkedin.com.example.",
+  ]) {
     assert.equal(isFounderProfileHost(hostname), false, `${hostname} must not be detected`);
   }
 });
