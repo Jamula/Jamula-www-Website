@@ -51,7 +51,7 @@ public static class McpHost
 
         if (args.Length == 2 && args[0] == "--verify-acceptance-gate" && !string.IsNullOrWhiteSpace(args[1]))
         {
-            var manifestTarget = Path.GetFullPath(args[1]);
+            var manifestTarget = ResolveAcceptanceGateManifestPath(args[1]);
             var receipt = await HostingBoundaryProbe.VerifyAcceptanceGateAsync(
                 manifestTarget,
                 cancellationToken: cancellationToken);
@@ -89,6 +89,63 @@ public static class McpHost
         onStarted?.Invoke(endpoint);
         await app.WaitForShutdownAsync(cancellationToken);
         return 0;
+    }
+
+    internal static string ResolveAcceptanceGateManifestPath(string argument) =>
+        ResolveAcceptanceGateManifestPath(
+            argument,
+            Directory.GetCurrentDirectory(),
+            FindAssemblyBoundRepositoryRoot(),
+            OperatingSystem.IsWindows());
+
+    internal static string ResolveAcceptanceGateManifestPath(
+        string argument,
+        string workingDirectory,
+        string? repositoryRoot,
+        bool isWindows)
+    {
+        var directPath = Path.GetFullPath(argument, workingDirectory);
+        var currentDirectory = Path.TrimEndingDirectorySeparator(
+            Path.GetFullPath(workingDirectory));
+        var normalizedArgument = isWindows
+            ? argument.Replace('\\', '/')
+            : argument;
+        if (repositoryRoot is null ||
+            !string.Equals(
+                currentDirectory,
+                Path.Join(repositoryRoot, "scripts", "mcp"),
+                StringComparison.Ordinal) ||
+            !string.Equals(
+                normalizedArgument,
+                "www/src/content/publication-manifest.json",
+                StringComparison.Ordinal))
+        {
+            return directPath;
+        }
+
+        return Path.GetFullPath(Path.Join(
+            repositoryRoot,
+            "www",
+            "src",
+            "content",
+            "publication-manifest.json"));
+    }
+
+    private static string? FindAssemblyBoundRepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Join(directory.FullName, "Jamula.slnx")) &&
+                File.Exists(Path.Join(directory.FullName, "scripts", "mcp", "JamulaMcp.csproj")))
+            {
+                return directory.FullName;
+            }
+
+            directory = directory.Parent;
+        }
+
+        return null;
     }
 
     private static string ResolveCorpusArgumentPath(string argument) =>
