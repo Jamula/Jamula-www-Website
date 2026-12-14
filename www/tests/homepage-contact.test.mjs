@@ -140,10 +140,11 @@ test("homepage keeps unapproved buyer-trust claims outside the rendered page", (
   );
   assert.doesNotMatch(normalizedPageText, /where we['’]re deepest/i);
 
-  const aboutSection = renderedElements.find(
+  const aboutSections = renderedElements.filter(
     (entry) => entry.tag === "section" && entry.attrs.id === "about"
   );
-  assert.ok(aboutSection, "homepage must retain the founder-identification section");
+  assert.equal(aboutSections.length, 1, "homepage must retain exactly one #about section");
+  const [aboutSection] = aboutSections;
   const aboutBodies = renderedElements.filter(
     (entry) =>
       entry.tag === "div" &&
