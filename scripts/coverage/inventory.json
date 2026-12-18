@@ -343,6 +343,10 @@
       "reason": "Test-only source; its assertions are not product behavior."
     },
     {
+      "path": "shortlinks/shortlinks.test.mjs",
+      "reason": "Test-only source; its assertions are not product behavior."
+    },
+    {
       "path": "scripts/mbr/tests/Program.cs",
       "reason": "Offline fixture runner, not the MBR application."
     },
