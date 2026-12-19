@@ -12,11 +12,9 @@ commitments.
 
 See the [current delivery roadmap](docs/roadmap/current-roadmap.md) and
 [current architecture and trust boundaries](docs/architecture/current-architecture.md)
-for the reconciled `M01`–`M05` milestone ledger (`16` of the `25`-issue active
-baseline closed — `21` of `30` total `M01`–`M05` milestone issues including `5`
-earlier `M02` closures — with `M02` and `M05` `100%` closed and `9` remaining
-open external/human gates: `#94`, `#95`, `#120`, `#180`, `#181`, `#186`, `#187`,
-`#193`, `#209`), exact `main` (`4b82e4d`, `2026-12-11 UTC`) and live
+for the reconciled `M01`–`M06` milestone ledger (11 open issues as of
+`2026-12-19 UTC`: M01 `7`, M03 `1`, M04 `3`, M06 `1`; M02 and M05 closed),
+the implementation baseline on `main` (`4b82e4d`, `2026-12-11 UTC`) and live
 [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
 evidence, and the boundary between live production endpoints, loopback tooling,
 and client-hosted deliverables.
@@ -76,13 +74,15 @@ flowchart TB
   hostname. Website operation must not add paid operating services; free-tier
   quotas and lack of an SLA remain real constraints rather than availability
   guarantees. See [`docs/architecture/two-free-static-apps.md`](docs/architecture/two-free-static-apps.md).
-- **Canonical milestones (`M01`–`M05`; `16` of `25`-issue active baseline closed — `21` of `30` total milestone issues — with `9` open):**
+- **Canonical milestones (`M01`–`M06`; 11 open issues as of `2026-12-19 UTC`):**
   - `M01 - Public website launch & buyer trust` (`#182`, `#183`, `#204`, `#205`,
     and `#206` closed; remaining open gates: [#94](https://github.com/Jamula/Jamula-www-Website/issues/94),
     [#95](https://github.com/Jamula/Jamula-www-Website/issues/95),
     [#180](https://github.com/Jamula/Jamula-www-Website/issues/180),
-    [#181](https://github.com/Jamula/Jamula-www-Website/issues/181), and
-    [#209](https://github.com/Jamula/Jamula-www-Website/issues/209)).
+    [#181](https://github.com/Jamula/Jamula-www-Website/issues/181),
+    [#209](https://github.com/Jamula/Jamula-www-Website/issues/209),
+    [#244](https://github.com/Jamula/Jamula-www-Website/issues/244), and
+    [#249](https://github.com/Jamula/Jamula-www-Website/issues/249)).
   - `M02 - .NET 11, 95%/90% coverage & CI modernization` (`100%` closed across
     all `8` issues: `#110`, `#184`, `#185`, `#190`, `#192`, `#109`, `#208`, `#191`).
   - `M03 - Zero-inference-cost MCP & content-suppressed OTel` (`#108`, `#115`,
@@ -95,6 +95,9 @@ flowchart TB
     [#193](https://github.com/Jamula/Jamula-www-Website/issues/193) open).
   - `M05 - Client-deployable .NET 11 Aspire RAG accelerator` (`100%` closed:
     `#189`, `#188`, and `#194` via [`accelerator/RELEASE_READINESS.md`](accelerator/RELEASE_READINESS.md)).
+  - `M06 - Dependency & supply-chain maintenance` (open:
+    [#245](https://github.com/Jamula/Jamula-www-Website/issues/245), three
+    remaining `css-what` alerts after the merged `glob` / `minimatch` fixes).
 - **Operational, MCP, accelerator, and governance tooling (`scripts/`, `accelerator/`, and `Jamula.slnx`):**
   - [`scripts/validation/`](scripts/validation/) — `.NET 11` repository governance,
     relative Markdown link, `.gitignore` parity, and preview-archive validator
