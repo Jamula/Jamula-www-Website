@@ -84,6 +84,10 @@ flowchart TB
   - `M08 - Clients can receive and pay hosted invoices`: `#187`, `#255`.
   - `M09 - Visitors can discover Jamula through Google`: `#94`.
   - `M10 - Inquiry intent is measurable with consent`: `#95`.
+- **Branded short links:** the website repository owns the
+  [`shortlinks/`](shortlinks/) redirect source and manual Cloudflare deployment
+  contract for `s.jamula.net` and `s.jamula.com`; live cutover remains separately
+  owner-authorized.
 - **Operational, MCP, accelerator, and governance tooling (`scripts/`, `accelerator/`, and `Jamula.slnx`):**
   - [`scripts/validation/`](scripts/validation/) — `.NET 11` repository governance,
     relative Markdown link, `.gitignore` parity, and preview-archive validator

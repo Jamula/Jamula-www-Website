@@ -1,0 +1,362 @@
+import { appendFile, readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+export const PROJECT = "jamula-links";
+export const HOSTS = ["jamula-links.pages.dev", "s.jamula.net", "s.jamula.com"];
+export const REDIRECT_PATHS = ["/spellbook", "/singapore"];
+const REPOSITORY = "Jamula/Jamula-www-Website";
+const SHA = /^[a-f0-9]{40}$/i;
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const ACCOUNT = /^[a-f0-9]{32}$/i;
+
+function requireValue(value, label) {
+  if (typeof value !== "string" || value.trim() === "")
+    throw new Error(`Missing ${label}.`);
+  return value.trim();
+}
+
+function requireId(value, pattern, label) {
+  const id = requireValue(value, label);
+  if (!pattern.test(id)) throw new Error(`Invalid ${label}.`);
+  return id;
+}
+
+export function parseRedirects(text) {
+  const redirects = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    const rule = line.trim();
+    if (!rule || rule.startsWith("#")) continue;
+    const parts = rule.split(/\s+/);
+    if (parts.length !== 3)
+      throw new Error("Invalid short-link redirect rule.");
+    const [source, destination, status] = parts;
+    if (
+      !source.startsWith("/") ||
+      source === "/" ||
+      redirects.has(source) ||
+      status !== "302"
+    ) {
+      throw new Error(`Invalid or duplicate short-link rule: ${source}`);
+    }
+    const url = new URL(destination);
+    if (
+      url.protocol !== "https:" ||
+      !url.hostname ||
+      url.username ||
+      url.password
+    ) {
+      throw new Error(`Unsafe short-link destination: ${source}`);
+    }
+    redirects.set(source, destination);
+  }
+  for (const source of REDIRECT_PATHS) {
+    if (!redirects.has(source))
+      throw new Error(`Missing required short link: ${source}`);
+  }
+  return redirects;
+}
+
+export async function readRedirects(
+  file = fileURLToPath(
+    new URL("../../shortlinks/public/_redirects", import.meta.url),
+  ),
+) {
+  return parseRedirects(await readFile(file, "utf8"));
+}
+
+async function requestJson(
+  url,
+  { token, method = "GET", fetchImpl = fetch } = {},
+) {
+  const response = await fetchImpl(url, {
+    method,
+    redirect: "error",
+    headers: {
+      Accept: "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+  if (!response.ok)
+    throw new Error(`HTTP ${response.status} from ${new URL(url).hostname}.`);
+  return response.json();
+}
+
+export async function assertMain(env, fetchImpl = fetch) {
+  if (
+    env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
+    env.GITHUB_REF !== "refs/heads/main"
+  ) {
+    throw new Error(
+      "Short-link production requires manual dispatch from refs/heads/main.",
+    );
+  }
+  if (env.GITHUB_REPOSITORY !== REPOSITORY)
+    throw new Error("Unexpected GitHub repository.");
+  const sha = requireId(env.GITHUB_SHA, SHA, "dispatch SHA");
+  const token = requireValue(env.GH_TOKEN, "GitHub token");
+  const result = await requestJson(
+    `https://api.github.com/repos/${REPOSITORY}/git/ref/heads/main`,
+    { token, fetchImpl },
+  );
+  if (result.object?.sha !== sha)
+    throw new Error("Dispatch SHA is not the current protected main head.");
+  return sha;
+}
+
+async function cloudflare(
+  env,
+  suffix = "",
+  { method = "GET", fetchImpl = fetch } = {},
+) {
+  const account = requireId(
+    env.CLOUDFLARE_ACCOUNT_ID,
+    ACCOUNT,
+    "Cloudflare account ID",
+  );
+  const token = requireValue(
+    env.CLOUDFLARE_API_TOKEN,
+    "Cloudflare Pages token",
+  );
+  const url = `https://api.cloudflare.com/client/v4/accounts/${account}/pages/projects/${PROJECT}${suffix}`;
+  const data = await requestJson(url, { token, method, fetchImpl });
+  if (data.success !== true || !data.result) {
+    throw new Error(
+      `Cloudflare Pages rejected ${method} ${suffix || "project"}.`,
+    );
+  }
+  return data;
+}
+
+export function assertProject(project) {
+  if (project.name !== PROJECT || project.production_branch !== "main") {
+    throw new Error(
+      "Cloudflare project or production branch does not match the manual main contract.",
+    );
+  }
+  const domains = Array.isArray(project.domains)
+    ? project.domains.map((entry) =>
+        typeof entry === "string"
+          ? entry
+          : (entry?.name ?? entry?.domain ?? entry?.hostname),
+      )
+    : [];
+  for (const domain of HOSTS.slice(1)) {
+    if (!domains.includes(domain))
+      throw new Error(
+        `Existing Cloudflare custom domain is missing: ${domain}`,
+      );
+  }
+  if (project.source != null) {
+    const config = project.source.config;
+    if (
+      !["github", "gitlab"].includes(project.source.type) ||
+      config?.production_deployments_enabled !== false ||
+      (config.deployments_enabled !== false &&
+        config.preview_deployment_setting !== "none")
+    ) {
+      throw new Error(
+        "Disable automatic Cloudflare production and preview Git deployments before manual publication.",
+      );
+    }
+  }
+  return project;
+}
+
+export async function listDeployments(env, fetchImpl = fetch) {
+  const deployments = [];
+  for (let page = 1; page <= 10; page++) {
+    const data = await cloudflare(
+      env,
+      `/deployments?page=${page}&per_page=100`,
+      { fetchImpl },
+    );
+    if (!Array.isArray(data.result))
+      throw new Error("Cloudflare returned an invalid deployment list.");
+    deployments.push(...data.result);
+    if (data.result.length < 100 || data.result_info?.total_pages === page)
+      return deployments;
+    if (
+      Number.isInteger(data.result_info?.total_pages) &&
+      page >= data.result_info.total_pages
+    )
+      return deployments;
+  }
+  throw new Error(
+    "Cloudflare deployment history exceeded the safe pagination limit.",
+  );
+}
+
+export function currentDeployment(deployments) {
+  const eligible = deployments.filter(
+    (entry) =>
+      entry.environment === "production" &&
+      entry.is_skipped !== true &&
+      entry.latest_stage?.status === "success" &&
+      UUID.test(entry.id ?? "") &&
+      typeof entry.created_on === "string",
+  );
+  eligible.sort((left, right) =>
+    right.created_on.localeCompare(left.created_on),
+  );
+  if (!eligible.length)
+    throw new Error(
+      "No successful Cloudflare production deployment was found.",
+    );
+  return eligible[0];
+}
+
+export async function preflight(env, fetchImpl = fetch) {
+  const project = (await cloudflare(env, "", { fetchImpl })).result;
+  assertProject(project);
+  const deployments = await listDeployments(env, fetchImpl);
+  const current = currentDeployment(deployments);
+  if (
+    env.EXPECTED_CURRENT_DEPLOYMENT_ID &&
+    env.EXPECTED_CURRENT_DEPLOYMENT_ID !== current.id
+  ) {
+    throw new Error(
+      "Cloudflare production changed since the owner selected this rollback.",
+    );
+  }
+  const result = { current_deployment_id: current.id };
+  if (env.CHANGE_TYPE === "rollback") {
+    const target = requireId(
+      env.ROLLBACK_DEPLOYMENT_ID,
+      UUID,
+      "rollback deployment ID",
+    );
+    const match = deployments.find(
+      (entry) =>
+        entry.id === target &&
+        entry.environment === "production" &&
+        entry.is_skipped !== true &&
+        entry.latest_stage?.status === "success",
+    );
+    if (!match)
+      throw new Error(
+        "Rollback target is not a retained successful production deployment.",
+      );
+    result.rollback_deployment_id = target;
+  } else if (env.CHANGE_TYPE !== "deploy") {
+    throw new Error("Invalid short-link change type.");
+  }
+  return result;
+}
+
+export async function rollback(env, fetchImpl = fetch) {
+  const selection = await preflight(
+    { ...env, CHANGE_TYPE: "rollback" },
+    fetchImpl,
+  );
+  const data = await cloudflare(
+    env,
+    `/deployments/${selection.rollback_deployment_id}/rollback`,
+    {
+      method: "POST",
+      fetchImpl,
+    },
+  );
+  if (!UUID.test(data.result.id ?? ""))
+    throw new Error("Cloudflare returned an invalid rollback deployment ID.");
+  return { ...selection, restored_deployment_id: data.result.id };
+}
+
+async function getLive(url, fetchImpl, sleep) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetchImpl(url, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(10000),
+      });
+      if (![429, 500, 502, 503, 504].includes(response.status) || attempt === 2)
+        return response;
+    } catch (error) {
+      if (attempt === 2) throw error;
+    }
+    await sleep(1000 * (attempt + 1));
+  }
+  throw new Error(`Live verification exhausted retries for ${url}.`);
+}
+
+export async function verifyLive(
+  mode,
+  redirects,
+  {
+    fetchImpl = fetch,
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  } = {},
+) {
+  if (!["deploy", "rollback"].includes(mode))
+    throw new Error("Invalid short-link verification mode.");
+  for (const host of HOSTS) {
+    if (mode === "deploy") {
+      const root = await getLive(`https://${host}/`, fetchImpl, sleep);
+      if (root.status !== 200)
+        throw new Error(`Short-link index did not return 200 on ${host}.`);
+      const html = await root.text();
+      if (
+        !/<meta name="robots" content="noindex,nofollow">/i.test(html) ||
+        /href="\/singapore"/i.test(html)
+      ) {
+        throw new Error(
+          `Short-link index exposes private content or lacks noindex on ${host}.`,
+        );
+      }
+    }
+    for (const source of mode === "deploy" ? REDIRECT_PATHS : ["/spellbook"]) {
+      const response = await getLive(
+        `https://${host}${source}`,
+        fetchImpl,
+        sleep,
+      );
+      if (
+        response.status !== 302 ||
+        response.headers.get("location") !== redirects.get(source)
+      ) {
+        throw new Error(`Unexpected short-link redirect for ${host}${source}.`);
+      }
+    }
+  }
+}
+
+async function output(values, file) {
+  if (file)
+    await appendFile(
+      file,
+      Object.entries(values)
+        .map(([key, value]) => `${key}=${value}`)
+        .join("\n") + "\n",
+    );
+}
+
+export async function run(args, env = process.env, fetchImpl = fetch, sleep) {
+  const [command] = args;
+  if (command === "gate") return assertMain(env, fetchImpl);
+  if (command === "preflight") {
+    const result = await preflight(env, fetchImpl);
+    await output(result, env.GITHUB_OUTPUT);
+    return result;
+  }
+  if (command === "rollback") {
+    const result = await rollback(env, fetchImpl);
+    await output(result, env.GITHUB_OUTPUT);
+    return result;
+  }
+  if (command === "verify")
+    return verifyLive(env.CHANGE_TYPE, await readRedirects(), {
+      fetchImpl,
+      sleep,
+    });
+  throw new Error("Usage: shortlinks.mjs gate|preflight|rollback|verify");
+}
+
+if (
+  process.argv[1] &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
+) {
+  run(process.argv.slice(2)).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
