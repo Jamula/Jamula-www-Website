@@ -1,0 +1,76 @@
+name: Jamula short links
+
+on:
+  workflow_dispatch:
+    inputs:
+      change_type:
+        description: "Deploy the reviewed main source or roll back to a retained production deployment"
+        type: choice
+        options: [deploy, rollback]
+        required: true
+      rollback_deployment_id:
+        description: "Cloudflare production deployment UUID (required for rollback)"
+        type: string
+        required: false
+      expected_current_deployment_id:
+        description: "Optional current production UUID to prevent a concurrent rollback"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jamula-shortlinks-production
+  cancel-in-progress: false
+
+jobs:
+  production:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: shortlinks-deployment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.1"
+      - name: Require current protected main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/shortlinks.mjs gate
+      - name: Test static source and deployment boundary
+        run: node --test shortlinks/shortlinks.test.mjs .github/scripts/shortlinks.test.mjs
+      - name: Record existing Cloudflare production and validate manual-only configuration
+        id: preflight
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CHANGE_TYPE: ${{ inputs.change_type }}
+          ROLLBACK_DEPLOYMENT_ID: ${{ inputs.rollback_deployment_id }}
+          EXPECTED_CURRENT_DEPLOYMENT_ID: ${{ inputs.expected_current_deployment_id }}
+        run: node .github/scripts/shortlinks.mjs preflight
+      - name: Deploy reviewed website repository source
+        if: inputs.change_type == 'deploy'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CHANGE_TYPE: ${{ inputs.change_type }}
+        run: node .github/scripts/shortlinks.mjs upload
+      - name: Restore retained production deployment
+        if: inputs.change_type == 'rollback'
+        id: rollback
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ROLLBACK_DEPLOYMENT_ID: ${{ inputs.rollback_deployment_id }}
+          EXPECTED_CURRENT_DEPLOYMENT_ID: ${{ steps.preflight.outputs.current_deployment_id }}
+        run: node .github/scripts/shortlinks.mjs rollback
+      - name: Verify live redirects without following destinations
+        if: success()
+        env:
+          CHANGE_TYPE: ${{ inputs.change_type }}
+          EXPECTED_ROLLBACK_REDIRECT_SHA256: ${{ steps.rollback.outputs.rollback_redirect_sha256 || steps.preflight.outputs.rollback_redirect_sha256 }}
+        run: node .github/scripts/shortlinks.mjs verify

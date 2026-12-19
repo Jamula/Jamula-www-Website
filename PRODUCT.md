@@ -43,6 +43,10 @@ any performance, popularity, or outcome metric. No metric is a customer outcome 
 public claim by itself. Remaining Phase 1 measurement and SEO baseline gates are
 tracked in `#94` and `#95`.
 
+See the [product roadmap](docs/roadmap/product-roadmap.md) for current and future
+visitor, prospect and client outcomes; the [delivery roadmap](docs/roadmap/current-roadmap.md)
+tracks executable issues and owner gates.
+
 ## Positioning
 
 Jamula's confirmed differentiation themes (owner-approved as internal positioning
