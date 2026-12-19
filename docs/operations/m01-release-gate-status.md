@@ -32,9 +32,11 @@
 5. `JamulaMonitor --audit-readiness --json`: converged release `v0.1.0` at `e753976bed605d3a59a1d971a57ff6f678e43a37`; `15` passes and `2` DMARC failures (`exitCode 13`) for `_dmarc.jamula.net` and `_dmarc.jamula.com`.
 6. Public, read-only HTTPS checks across all four custom origins for the homepage, `/release.json`, `/robots.txt`, `/sitemap-index.xml`, headers, canonical, and a missing route.
 7. Public DNS checks showing no `_dmarc` record for either apex domain. No M365, Google, Azure, DNS, or mailbox mutation was attempted.
-8. The `2026-12-13 UTC` strengthened live analytics run recorded in
-   [#95 comment `7471190647`](https://github.com/Jamula/Jamula-www-Website/issues/95#issuecomment-7471190647);
-   it intercepted Google traffic locally and therefore does not close the
+8. The initial `2026-12-07 UTC` four-origin run recorded in
+   [#95 comment `7471190647`](https://github.com/Jamula/Jamula-www-Website/issues/95#issuecomment-7471190647),
+   and the `2026-12-13 UTC` strengthened run recorded in the
+   [preflight packet](m01-preflight-and-buyer-trust.md#311-post-v010-live-four-origin-consent-storage-gpc-and-withdrawal-verification-2026-12-072026-12-13-utc).
+   Both intercepted Google traffic locally and therefore do not close the
    administrator/account or separate activation-authority gates.
 
 ## Release review handoff
