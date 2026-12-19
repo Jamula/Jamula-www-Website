@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -27,6 +28,8 @@ const sha = "a".repeat(40);
 const oldId = "11111111-1111-4111-8111-111111111111";
 const targetId = "22222222-2222-4222-8222-222222222222";
 const oldRedirect = "https://old.example/";
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+const oldRedirectHash = digest(oldRedirect);
 const baseEnv = {
   GITHUB_EVENT_NAME: "workflow_dispatch",
   GITHUB_REF: "refs/heads/main",
@@ -305,7 +308,7 @@ test("preflight records the current ID and only accepts retained successful prod
     {
       current_deployment_id: oldId,
       rollback_deployment_id: targetId,
-      rollback_redirect: oldRedirect,
+      rollback_redirect_sha256: oldRedirectHash,
       project: PROJECT,
       environment: "production",
       sha,
@@ -404,7 +407,7 @@ test("rollback posts only to the validated target and emits safe output", async 
     });
     const result = await run(["rollback"], env, fetch);
     assert.equal(result.restored_deployment_id, targetId);
-    assert.equal(result.rollback_redirect, oldRedirect);
+    assert.equal(result.rollback_redirect_sha256, oldRedirectHash);
     assert.match(
       await readFile(output, "utf8"),
       new RegExp(`rollback_deployment_id=${targetId}`),
@@ -456,6 +459,21 @@ test("rollback posts only to the validated target and emits safe output", async 
       summaryText,
       new RegExp(`Prior production deployment: \`${oldId}\``),
     );
+    assert.doesNotMatch(summaryText, /https:\/\/old\.example/);
+    await run(
+      ["preflight"],
+      {
+        ...baseEnv,
+        CHANGE_TYPE: "rollback",
+        ROLLBACK_DEPLOYMENT_ID: targetId,
+        GITHUB_STEP_SUMMARY: summary,
+      },
+      fetch,
+      async () => {},
+    );
+    const rollbackSummary = await readFile(summary, "utf8");
+    assert.match(rollbackSummary, new RegExp(oldRedirectHash));
+    assert.doesNotMatch(rollbackSummary, /https:\/\/old\.example/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -484,7 +502,7 @@ test("live verification checks exact redirects without following and retries onl
   await verifyLive("rollback", redirects, {
     fetchImpl: fetch,
     sleep: async () => {},
-    rollbackRedirect: redirects.get("/spellbook"),
+    rollbackRedirectSha256: digest(redirects.get("/spellbook")),
   });
   assert.equal(calls.length, 3);
   assert.ok(calls.every(([url]) => new URL(url).pathname === "/spellbook"));
@@ -507,20 +525,20 @@ test("live verification checks exact redirects without following and retries onl
         status: 302,
         headers: new Headers({ location: "https://wrong.example/" }),
       }),
-      rollbackRedirect: redirects.get("/spellbook"),
+      rollbackRedirectSha256: digest(redirects.get("/spellbook")),
     }),
     /Unexpected/,
   );
   await assert.rejects(
     verifyLive("rollback", redirects, { fetchImpl: fetch }),
-    /Missing selected deployment redirect/,
+    /Missing selected deployment redirect digest/,
   );
   await assert.rejects(
     verifyLive("rollback", redirects, {
       fetchImpl: fetch,
-      rollbackRedirect: "http://unsafe.example/",
+      rollbackRedirectSha256: "http://unsafe.example/",
     }),
-    /Unsafe selected/,
+    /Invalid selected deployment redirect digest/,
   );
   let attempts = 0;
   await assert.rejects(
@@ -530,7 +548,7 @@ test("live verification checks exact redirects without following and retries onl
         return response("", 503);
       },
       sleep: async () => {},
-      rollbackRedirect: redirects.get("/spellbook"),
+      rollbackRedirectSha256: digest(redirects.get("/spellbook")),
     }),
     /Unexpected/,
   );
@@ -543,7 +561,7 @@ test("live verification checks exact redirects without following and retries onl
         throw new Error("offline");
       },
       sleep: async () => {},
-      rollbackRedirect: redirects.get("/spellbook"),
+      rollbackRedirectSha256: digest(redirects.get("/spellbook")),
     }),
     /offline/,
   );
@@ -560,7 +578,7 @@ test("live verification checks exact redirects without following and retries onl
       };
     },
     sleep: async () => {},
-    rollbackRedirect: redirects.get("/spellbook"),
+    rollbackRedirectSha256: digest(redirects.get("/spellbook")),
   });
   assert.equal(attempts, 4);
 });
@@ -573,12 +591,12 @@ test("rollback verifies the selected deployment destination rather than the curr
   });
   await verifyLive("rollback", checkout, {
     fetchImpl: fetch,
-    rollbackRedirect: oldRedirect,
+    rollbackRedirectSha256: oldRedirectHash,
   });
   await assert.rejects(
     verifyLive("rollback", checkout, {
       fetchImpl: fetch,
-      rollbackRedirect: "https://new.example/",
+      rollbackRedirectSha256: digest("https://new.example/"),
     }),
     /Unexpected/,
   );
@@ -658,7 +676,7 @@ test("workflow is manual-only and gates live verification on a successful upload
   assert.match(workflow, /node \.github\/scripts\/shortlinks\.mjs upload/);
   assert.match(
     workflow,
-    /if: success\(\)\s+env:\s+CHANGE_TYPE: \$\{\{ inputs\.change_type \}\}\s+EXPECTED_ROLLBACK_REDIRECT:/,
+    /if: success\(\)\s+env:\s+CHANGE_TYPE: \$\{\{ inputs\.change_type \}\}\s+EXPECTED_ROLLBACK_REDIRECT_SHA256:/,
   );
   assert.match(workflow, /node \.github\/scripts\/shortlinks\.mjs verify/);
   assert.ok(
@@ -684,7 +702,7 @@ test("CLI routes verification and reports usage failures without contacting exte
     ["verify"],
     {
       CHANGE_TYPE: "rollback",
-      EXPECTED_ROLLBACK_REDIRECT: redirects.get("/spellbook"),
+      EXPECTED_ROLLBACK_REDIRECT_SHA256: digest(redirects.get("/spellbook")),
     },
     fetch,
     async () => {},

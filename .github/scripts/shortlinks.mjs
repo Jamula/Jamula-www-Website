@@ -1,5 +1,6 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -10,6 +11,7 @@ const REPOSITORY = "Jamula/Jamula-www-Website";
 const SHA = /^[a-f0-9]{40}$/i;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const ACCOUNT = /^[a-f0-9]{32}$/i;
+const DIGEST = /^[a-f0-9]{64}$/i;
 const WRANGLER = "4.173.1";
 
 function requireValue(value, label) {
@@ -22,6 +24,93 @@ function requireId(value, pattern, label) {
   const id = requireValue(value, label);
   if (!pattern.test(id)) throw new Error(`Invalid ${label}.`);
   return id;
+}
+
+function safeToken(value, pattern, label) {
+  const text = requireId(value, pattern, label);
+  let safe = "";
+  for (const character of text) {
+    switch (character) {
+      case "0":
+        safe += "0";
+        break;
+      case "1":
+        safe += "1";
+        break;
+      case "2":
+        safe += "2";
+        break;
+      case "3":
+        safe += "3";
+        break;
+      case "4":
+        safe += "4";
+        break;
+      case "5":
+        safe += "5";
+        break;
+      case "6":
+        safe += "6";
+        break;
+      case "7":
+        safe += "7";
+        break;
+      case "8":
+        safe += "8";
+        break;
+      case "9":
+        safe += "9";
+        break;
+      case "a":
+      case "A":
+        safe += "a";
+        break;
+      case "b":
+      case "B":
+        safe += "b";
+        break;
+      case "c":
+      case "C":
+        safe += "c";
+        break;
+      case "d":
+      case "D":
+        safe += "d";
+        break;
+      case "e":
+      case "E":
+        safe += "e";
+        break;
+      case "f":
+      case "F":
+        safe += "f";
+        break;
+      case "-":
+        safe += "-";
+        break;
+      default:
+        throw new Error(`Invalid ${label}.`);
+    }
+  }
+  return safe;
+}
+
+function redirectDigest(destination) {
+  const value = requireValue(destination, "selected deployment redirect");
+  const parsed = new URL(value);
+  if (
+    parsed.protocol !== "https:" ||
+    !parsed.hostname ||
+    parsed.username ||
+    parsed.password
+  ) {
+    throw new Error("Unsafe selected deployment redirect.");
+  }
+  return safeToken(
+    createHash("sha256").update(value).digest("hex"),
+    DIGEST,
+    "redirect digest",
+  );
 }
 
 export function parseRedirects(text) {
@@ -242,7 +331,7 @@ async function deploymentRedirect(deployment, fetchImpl, sleep) {
       "Selected deployment returned an unsafe /spellbook redirect.",
     );
   }
-  return destination;
+  return redirectDigest(destination);
 }
 
 export async function preflight(env, fetchImpl = fetch, sleep) {
@@ -258,7 +347,7 @@ export async function preflight(env, fetchImpl = fetch, sleep) {
     );
   }
   const result = {
-    current_deployment_id: current.id,
+    current_deployment_id: safeToken(current.id, UUID, "current deployment ID"),
     project: PROJECT,
     environment: "production",
     sha: requireId(env.GITHUB_SHA, SHA, "dispatch SHA"),
@@ -277,8 +366,12 @@ export async function preflight(env, fetchImpl = fetch, sleep) {
       throw new Error(
         "Rollback target is not a retained successful production deployment.",
       );
-    result.rollback_deployment_id = target;
-    result.rollback_redirect = await deploymentRedirect(
+    result.rollback_deployment_id = safeToken(
+      target,
+      UUID,
+      "rollback deployment ID",
+    );
+    result.rollback_redirect_sha256 = await deploymentRedirect(
       match,
       fetchImpl,
       sleep,
@@ -305,7 +398,14 @@ export async function rollback(env, fetchImpl = fetch, sleep) {
   );
   if (!UUID.test(data.result.id ?? ""))
     throw new Error("Cloudflare returned an invalid rollback deployment ID.");
-  return { ...selection, restored_deployment_id: data.result.id };
+  return {
+    ...selection,
+    restored_deployment_id: safeToken(
+      data.result.id,
+      UUID,
+      "restored deployment ID",
+    ),
+  };
 }
 
 export function upload(env, runCommand = spawnSync) {
@@ -382,23 +482,17 @@ export async function verifyLive(
   {
     fetchImpl = fetch,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    rollbackRedirect,
+    rollbackRedirectSha256,
   } = {},
 ) {
   if (!["deploy", "rollback"].includes(mode))
     throw new Error("Invalid short-link verification mode.");
   if (mode === "rollback") {
-    const url = new URL(
-      requireValue(rollbackRedirect, "selected deployment redirect"),
+    rollbackRedirectSha256 = safeToken(
+      rollbackRedirectSha256,
+      DIGEST,
+      "selected deployment redirect digest",
     );
-    if (
-      url.protocol !== "https:" ||
-      !url.hostname ||
-      url.username ||
-      url.password
-    ) {
-      throw new Error("Unsafe selected deployment redirect.");
-    }
   }
   for (const host of HOSTS) {
     if (mode === "deploy") {
@@ -423,8 +517,10 @@ export async function verifyLive(
       );
       if (
         response.status !== 302 ||
-        response.headers.get("location") !==
-          (mode === "rollback" ? rollbackRedirect : redirects.get(source))
+        (mode === "rollback"
+          ? redirectDigest(response.headers.get("location")) !==
+            rollbackRedirectSha256
+          : response.headers.get("location") !== redirects.get(source))
       ) {
         throw new Error(`Unexpected short-link redirect for ${host}${source}.`);
       }
@@ -436,25 +532,61 @@ async function output(values, file) {
   if (file)
     await appendFile(
       file,
-      Object.entries(values)
+      Object.entries(safeOutputs(values))
         .map(([key, value]) => `${key}=${value}`)
         .join("\n") + "\n",
     );
 }
 
+function safeOutputs(values) {
+  const safe = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (key === "project") {
+      if (value !== PROJECT) throw new Error("Invalid output project.");
+      safe.project = PROJECT;
+    } else if (key === "environment") {
+      if (value !== "production")
+        throw new Error("Invalid output environment.");
+      safe.environment = "production";
+    } else if (key === "sha") {
+      safe.sha = safeToken(value, SHA, "dispatch SHA");
+    } else if (key === "rollback_redirect_sha256") {
+      safe.rollback_redirect_sha256 = safeToken(
+        value,
+        DIGEST,
+        "redirect digest",
+      );
+    } else if (
+      [
+        "current_deployment_id",
+        "rollback_deployment_id",
+        "restored_deployment_id",
+      ].includes(key)
+    ) {
+      safe[key] = safeToken(value, UUID, key);
+    } else {
+      throw new Error("Unknown short-link output field.");
+    }
+  }
+  return safe;
+}
+
 async function recordPreflight(result, env) {
+  const safe = safeOutputs(result);
   const summary =
     [
       "## Short-link production preflight",
-      `- SHA: \`${result.sha}\``,
-      `- Project: \`${result.project}\``,
-      `- Environment: \`${result.environment}\``,
-      `- Prior production deployment: \`${result.current_deployment_id}\``,
-      ...(result.rollback_deployment_id
-        ? [`- Rollback target: \`${result.rollback_deployment_id}\``]
+      `- SHA: \`${safe.sha}\``,
+      `- Project: \`${safe.project}\``,
+      `- Environment: \`${safe.environment}\``,
+      `- Prior production deployment: \`${safe.current_deployment_id}\``,
+      ...(safe.rollback_deployment_id
+        ? [`- Rollback target: \`${safe.rollback_deployment_id}\``]
         : []),
-      ...(result.rollback_redirect
-        ? [`- Selected deployment redirect: \`${result.rollback_redirect}\``]
+      ...(safe.rollback_redirect_sha256
+        ? [
+            `- Selected deployment redirect SHA-256: \`${safe.rollback_redirect_sha256}\``,
+          ]
         : []),
     ].join("\n") + "\n";
   if (env.GITHUB_STEP_SUMMARY)
@@ -487,7 +619,7 @@ export async function run(
     return verifyLive(env.CHANGE_TYPE, await readRedirects(), {
       fetchImpl,
       sleep,
-      rollbackRedirect: env.EXPECTED_ROLLBACK_REDIRECT,
+      rollbackRedirectSha256: env.EXPECTED_ROLLBACK_REDIRECT_SHA256,
     });
   throw new Error(
     "Usage: shortlinks.mjs gate|preflight|upload|rollback|verify",

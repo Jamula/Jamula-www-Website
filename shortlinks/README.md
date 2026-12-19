@@ -52,7 +52,7 @@ destinations on `jamula-links.pages.dev`, `s.jamula.net` and `s.jamula.com`.
 For rollback, dispatch `rollback` with a retained successful production UUID.
 An optional expected-current UUID prevents concurrent rollback drift. Rollback
 verification captures `/spellbook` from the selected deployment before rollback
-and compares live hosts to that destination, not the current checkout; `/singapore`
+and compares its SHA-256 digest on live hosts, not the current checkout; `/singapore`
 is not required on an older deployment that predates that route.
 
 Cloudflare retains production deployments for rollback subject to its retention

@@ -72,5 +72,5 @@ jobs:
         if: success()
         env:
           CHANGE_TYPE: ${{ inputs.change_type }}
-          EXPECTED_ROLLBACK_REDIRECT: ${{ steps.rollback.outputs.rollback_redirect || steps.preflight.outputs.rollback_redirect }}
+          EXPECTED_ROLLBACK_REDIRECT_SHA256: ${{ steps.rollback.outputs.rollback_redirect_sha256 || steps.preflight.outputs.rollback_redirect_sha256 }}
         run: node .github/scripts/shortlinks.mjs verify
