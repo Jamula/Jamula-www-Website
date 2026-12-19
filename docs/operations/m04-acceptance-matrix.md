@@ -2,10 +2,11 @@
 
 **Milestone:** `M04 - Prospects can book and Jamula can follow up`
 **Covered issues:** [#186](https://github.com/Jamula/Jamula-www-Website/issues/186)
-(`M04.01`) and [#193](https://github.com/Jamula/Jamula-www-Website/issues/193)
-(`M04.99`). [#187](https://github.com/Jamula/Jamula-www-Website/issues/187)
-was formerly `M04.02`; it is now independent M08 hosted invoicing (`M08.01`).
-The [current milestone map](../roadmap/current-roadmap.md#independent-product-outcome-milestones-2026-12-19-utc) is authoritative: `#193` no longer depends on `#187`, CPA/acquirer/broker gates, or M01 milestone completion. The historical combined packet below is retained; its payment rows belong to M08, while M04 requires its own verified equal-service commercial email fallback.
+(`M04.01`), [#193](https://github.com/Jamula/Jamula-www-Website/issues/193)
+(`M04.99`), and [#256](https://github.com/Jamula/Jamula-www-Website/issues/256)
+(`M04.02`, synthetic booking/CRM rehearsal). [#187](https://github.com/Jamula/Jamula-www-Website/issues/187)
+was formerly `M04.02`; it is now independent M08 hosted invoicing (`M08.01`), with `#255` rehearsal.
+The [current milestone map](../roadmap/current-roadmap.md#independent-product-outcome-milestones-2026-12-19-utc) is authoritative: `#193` no longer depends on `#187`, CPA/acquirer/broker gates, or M01 milestone completion. M04 requires its own verified equal-service commercial email fallback, `#256` synthetic rehearsal and an owner-authorized non-customer production-readiness check. The historical combined packet below is retained; its payment rows belong to M08, which requires its own `#255` rehearsal and non-customer readiness check.
 **Checkpoint:** `2026-12-12 UTC`
 **Repository baseline:** `a4f06f4889b2f6f058d977774a193ab0219537d5`; the M04
 readiness packet and offline zero-PAN reconciliation verifier were merged in

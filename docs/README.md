@@ -6,7 +6,7 @@ dated planning records, not evidence that a control, vendor, phase, professional
 review, or public claim is current or approved. Check each artifact's status and
 source date before relying on it.
 
-The [current delivery roadmap](roadmap/current-roadmap.md) is the single authoritative active issue map, dependency sequence, and release-gate ledger across `M01`–`M09`. As of `2026-12-19 UTC`, 12 issues are open: M01 `3`, M03 `1`, M04 `2`, M06 `2`, M07 `1`, M08 `1`, M09 `2`; M02 and M05 are closed. The [current architecture and trust boundaries](architecture/current-architecture.md) distinguishes live `v0.1.0` production and implemented repository components on `main` (`4b82e4d`, `2026-12-11 UTC`) from undeployed, client-hosted, or human-gated external boundaries.
+The [current delivery roadmap](roadmap/current-roadmap.md) is the single authoritative active issue map, dependency sequence, and release-gate ledger across `M01`–`M10`. As of `2026-12-19 UTC`, 16 issues are open: M01 `4`, M03 `1`, M04 `3`, M06 `2`, M07 `2`, M08 `2`, M09 `1`, M10 `1`; M02 and M05 are closed. The [current architecture and trust boundaries](architecture/current-architecture.md) distinguishes live `v0.1.0` production and implemented repository components on `main` (`4b82e4d`, `2026-12-11 UTC`) from undeployed, client-hosted, or human-gated external boundaries.
 
 ## Architecture & milestone topology
 
@@ -21,7 +21,7 @@ flowchart LR
   subgraph M01["M01 — Public Website & Buyer Trust (v0.1.0 Live)"]
     MAN["publication-manifest.json (#207 Closed)"]
     WEB["Astro 7 Static Site (www/)<br/>Woven Plane · /tech/ · /llms.txt"]
-    SWA["Two Free Azure Static Web Apps (West US 2)<br/>LIVE v0.1.0 across jamula.net + jamula.com<br/>(>80h Green Monitor · M01: #180/#181/#209 Open)"]
+    SWA["Two Free Azure Static Web Apps (West US 2)<br/>LIVE v0.1.0 across jamula.net + jamula.com<br/>(>80h Green Monitor · M01: #180/#181/#209/#254 Open)"]
     MAN --> WEB
     WEB -->|"Authorized workflow_dispatch (material | fix | rollback)"| SWA
   end
@@ -32,14 +32,15 @@ flowchart LR
   end
 
   subgraph M04_M05["M04–M05 — Booking/CRM & Client IP"]
-    OPS["M04: Prospects book and Jamula follows up<br/>M365 Bookings · CRM (#186/#193 Open)"]
+    OPS["M04: Prospects book and Jamula follows up<br/>M365 Bookings · CRM (#186/#193/#256 Open)"]
     ACC["M05: 7-Project .NET 11 Aspire + Bicep<br/>Single-Tenant VNet/KV/Entra + Cited RAG (100% Closed)"]
   end
 
   M06["M06 — Safer/recoverable public releases<br/>#244/#245"]
-  M07["M07 — Shareable Jamula short links<br/>#249 · independent Cloudflare hosting"]
-  M08["M08 — Clients receive and pay hosted invoices<br/>#187 · independent payment gates"]
-  M09["M09 — Discovery and inquiry measurement<br/>#94/#95 · independent owner/account evidence"]
+  M07["M07 — Shareable Jamula short links<br/>#249/#253 · independent manual Cloudflare deployment"]
+  M08["M08 — Clients receive and pay hosted invoices<br/>#187/#255 · independent payment gates and rehearsal"]
+  M09["M09 — Google discoverability<br/>#94 · independent Search Console evidence"]
+  M10["M10 — Consent-safe inquiry measurement<br/>#95 · independent GA4 account and activation evidence"]
 ```
 
 ## Current project state
@@ -82,16 +83,17 @@ flowchart LR
   and `#181`), alongside [`/tech/`](../www/src/pages/tech/index.astro) technical
   notes, a scoped analytics privacy notice at [`/privacy/`](../www/src/pages/privacy.astro),
   and consent-gated GA4 controls (`#95` open).
-- Work across nine independent product-outcome milestones (12 open issues as of `2026-12-19 UTC`):
-  - `M01 - Visitors understand Jamula and can reach us` (`3` open: `#180`, `#181`, `#209`; `5` closed)
+- Work across ten independent product-outcome milestones (16 open issues as of `2026-12-19 UTC`):
+  - `M01 - Visitors understand Jamula and can reach us` (`4` open: `#180`, `#181`, `#209`, `#254`; `5` closed)
   - `M02 - Reliable delivery with enforced quality gates` (closed: `8` issues)
   - `M03 - AI clients can use approved Jamula knowledge safely` (`1` open: `#120`; `5` closed)
-  - `M04 - Prospects can book and Jamula can follow up` (`2` open: `#186`, `#193`)
+  - `M04 - Prospects can book and Jamula can follow up` (`3` open: `#186`, `#193`, `#256`)
   - `M05 - Reusable client-owned AI retrieval accelerator` (closed: `3` issues)
   - `M06 - Public-site releases are safer and recoverable` (`2` open: `#244`, `#245`)
-  - `M07 - Shareable Jamula-owned short links` (`1` open: `#249`)
-  - `M08 - Clients can receive and pay hosted invoices` (`1` open: `#187`)
-  - `M09 - Visitors find Jamula and inquiry intent is measurable` (`2` open: `#94`, `#95`)
+  - `M07 - Shareable Jamula-owned short links` (`2` open: `#249`, `#253`)
+  - `M08 - Clients can receive and pay hosted invoices` (`2` open: `#187`, `#255`)
+  - `M09 - Visitors can discover Jamula through Google` (`1` open: `#94`)
+  - `M10 - Inquiry intent is measurable with consent` (`1` open: `#95`)
   - Bespoke multi-process internal `/admin` and `/finance` CMS issues (`#111`–`#114`,
     `#117`–`#118`) were retired as negative-ROI in favor of static Astro Content
     Collections, caller-brings-LLM MCP, and the client-hosted `.NET 11` Aspire
@@ -109,7 +111,7 @@ flowchart LR
 <a id="integration-and-governance"></a>
 
 - [Current delivery roadmap](roadmap/current-roadmap.md) —
-  authoritative `M01`–`M09` ledger (12 open issues as of `2026-12-19 UTC`;
+  authoritative `M01`–`M10` ledger (16 open issues as of `2026-12-19 UTC`;
   M02 and M05 closed), `main` (`4b82e4d`, `2026-12-11 UTC`) & live `v0.1.0`
   implementation evidence, and `#208` reference-audit disposition
 - [Current architecture and trust boundaries](architecture/current-architecture.md) —

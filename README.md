@@ -12,9 +12,9 @@ commitments.
 
 See the [current delivery roadmap](docs/roadmap/current-roadmap.md) and
 [current architecture and trust boundaries](docs/architecture/current-architecture.md)
-for the reconciled `M01`–`M09` milestone ledger (12 open issues as of
-`2026-12-19 UTC`: M01 `3`, M03 `1`, M04 `2`, M06 `2`, M07 `1`, M08 `1`,
-M09 `2`; M02 and M05 closed),
+for the reconciled `M01`–`M10` milestone ledger (16 open issues as of
+`2026-12-19 UTC`: M01 `4`, M03 `1`, M04 `3`, M06 `2`, M07 `2`, M08 `2`,
+M09 `1`, M10 `1`; M02 and M05 closed),
 the implementation baseline on `main` (`4b82e4d`, `2026-12-11 UTC`) and live
 [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
 evidence, and the boundary between live production endpoints, loopback tooling,
@@ -75,16 +75,17 @@ flowchart TB
   hostname. Website operation must not add paid operating services; free-tier
   quotas and lack of an SLA remain real constraints rather than availability
   guarantees. See [`docs/architecture/two-free-static-apps.md`](docs/architecture/two-free-static-apps.md).
-- **Independent product-outcome milestones (`M01`–`M09`; 12 open issues as of `2026-12-19 UTC`):**
-  - `M01 - Visitors understand Jamula and can reach us`: `#180`, `#181`, `#209`.
+- **Independent product-outcome milestones (`M01`–`M10`; 16 open issues as of `2026-12-19 UTC`):**
+  - `M01 - Visitors understand Jamula and can reach us`: `#180`, `#181`, `#209`, `#254`.
   - `M02 - Reliable delivery with enforced quality gates`: closed (`8` issues).
   - `M03 - AI clients can use approved Jamula knowledge safely`: `#120` (loopback; public MCP exposure remains gated; [acceptance matrix](docs/operations/m03-acceptance-matrix.md)).
-  - `M04 - Prospects can book and Jamula can follow up`: `#186`, `#193`.
+  - `M04 - Prospects can book and Jamula can follow up`: `#186`, `#193`, `#256`.
   - `M05 - Reusable client-owned AI retrieval accelerator`: closed (`3` issues; [release readiness](accelerator/RELEASE_READINESS.md)).
   - `M06 - Public-site releases are safer and recoverable`: `#244`, `#245`.
-  - `M07 - Shareable Jamula-owned short links`: `#249`.
-  - `M08 - Clients can receive and pay hosted invoices`: `#187`.
-  - `M09 - Visitors find Jamula and inquiry intent is measurable`: `#94`, `#95`.
+  - `M07 - Shareable Jamula-owned short links`: `#249`, `#253`.
+  - `M08 - Clients can receive and pay hosted invoices`: `#187`, `#255`.
+  - `M09 - Visitors can discover Jamula through Google`: `#94`.
+  - `M10 - Inquiry intent is measurable with consent`: `#95`.
 - **Operational, MCP, accelerator, and governance tooling (`scripts/`, `accelerator/`, and `Jamula.slnx`):**
   - [`scripts/validation/`](scripts/validation/) — `.NET 11` repository governance,
     relative Markdown link, `.gitignore` parity, and preview-archive validator

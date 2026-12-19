@@ -2,14 +2,14 @@
 
 ## Work tracking and toolchain
 
-- Start with a GitHub issue in the appropriate product-outcome milestone (`M01`–`M09`) using the `[Mxx.yy]` sub-milestone title prefix that defines scope, owner, acceptance criteria, dependencies, and required reviews. M02 and M05 are closed; M06 owns public-site recovery and dependency safety. Keep independent outcomes separate: M01 contact, M04 CRM/booking, M07 short links, M08 hosted payments, and M09 discovery/measurement.
+- Start with a GitHub issue in the appropriate product-outcome milestone (`M01`–`M10`) using the `[Mxx.yy]` sub-milestone title prefix that defines scope, owner, acceptance criteria, dependencies, and required reviews. M02 and M05 are closed; M06 owns public-site recovery and dependency safety. Keep independent outcomes separate: M01 contact, M04 CRM/booking, M07 short links, M08 hosted payments, M09 Google discovery, and M10 consent-safe measurement.
 - Use an isolated pull-request branch or worktree based on protected `main`.
 - Assign one integration owner and one writer to each PR branch (they may be the same person). Contributors work in isolation and hand off changes; only the owning session writes the delivery branch.
 - `main` is the only persistent production source. Pull-request previews are isolated and are never promoted to production.
 - Prefer currently supported `.NET` (`.NET 11.0` / `net11.0` pinned in root [`global.json`](global.json), inheriting `<Nullable>enable</Nullable>`, `<ImplicitUsings>enable</ImplicitUsings>`, and `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` from [`Directory.Build.props`](Directory.Build.props), indexed in [`Jamula.slnx`](Jamula.slnx), with minimal/zero unnecessary third-party NuGet dependencies) and `Node.js` (`26.13.0` / npm `12.2.1` in CI) using ES modules (`.mjs`) or TypeScript (`.ts`). All legacy `.py` and `.cjs` scripts have been retired; do not introduce Python or CommonJS scripts, and keep workflow YAML thin by placing verification, retry, and configuration logic in tested, coverage-inventoried modules.
 - Every first-party executable component (`14` components in [`scripts/coverage/inventory.json`](scripts/coverage/inventory.json)) and the overall aggregate enforce at least `95%` line and `90%` branch coverage, and unmeasured sources remain tracked in [`scripts/coverage/README.md`](scripts/coverage/README.md); prioritize deterministic offline happy-path and failure-path tests.
 
-See the [current delivery roadmap](docs/roadmap/current-roadmap.md) and [current architecture and trust boundaries](docs/architecture/current-architecture.md) for active `M01`–`M09` issue dependencies, exact-artifact evidence, and separate human/live release authorization; do not treat historical evaluation proposals as current assignments.
+See the [current delivery roadmap](docs/roadmap/current-roadmap.md) and [current architecture and trust boundaries](docs/architecture/current-architecture.md) for active `M01`–`M10` issue dependencies, exact-artifact evidence, and separate human/live release authorization; do not treat historical evaluation proposals as current assignments.
 
 ## Website validation
 
