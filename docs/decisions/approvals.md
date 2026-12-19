@@ -10,6 +10,8 @@ implementation and follow-up issues are summarized in the
 
 ## Current M01.99 release-gate snapshot (2026-12-12 UTC)
 
+**Current scope reconciliation (`2026-12-19 UTC`):** M01 `#180` now depends on `#181` and `#209` only; `#94` and `#95` moved to independent M09 and do not block buyer-contact completion. The historical combined table below is retained as an evidence snapshot; it is not current milestone dependency or analytics approval.
+
 [#180](https://github.com/Jamula/Jamula-www-Website/issues/180) remains open.
 The published `v0.1.0` release at `e753976bed605d3a59a1d971a57ff6f678e43a37`
 and its successful four-origin deployment are lifecycle and live-service
@@ -49,6 +51,8 @@ different raw SHA-256. The CRLF value is retained only as a legacy audit note; i
 is not portable artifact proof and must not approve this evaluation work package.
 
 ## Current M04.99 gate entry
+
+**Current scope reconciliation (`2026-12-19 UTC`):** M04 `#193` now gates CRM/scheduling `#186` only; hosted invoicing `#187` is independent M08 and retains its own CPA/counsel/acquirer-QSA/broker/owner gates. The historical combined table below does not add payment gates to M04 or require M01 milestone completion when M04 has an independently verified equal-service commercial email fallback.
 
 The [M04 acceptance matrix](../operations/m04-acceptance-matrix.md) records the
 repository preparation state for `#193`; it does not approve or close the gate.

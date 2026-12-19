@@ -12,8 +12,9 @@ commitments.
 
 See the [current delivery roadmap](docs/roadmap/current-roadmap.md) and
 [current architecture and trust boundaries](docs/architecture/current-architecture.md)
-for the reconciled `M01`–`M06` milestone ledger (11 open issues as of
-`2026-12-19 UTC`: M01 `7`, M03 `1`, M04 `3`, M06 `1`; M02 and M05 closed),
+for the reconciled `M01`–`M09` milestone ledger (12 open issues as of
+`2026-12-19 UTC`: M01 `3`, M03 `1`, M04 `2`, M06 `2`, M07 `1`, M08 `1`,
+M09 `2`; M02 and M05 closed),
 the implementation baseline on `main` (`4b82e4d`, `2026-12-11 UTC`) and live
 [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
 evidence, and the boundary between live production endpoints, loopback tooling,
@@ -74,30 +75,16 @@ flowchart TB
   hostname. Website operation must not add paid operating services; free-tier
   quotas and lack of an SLA remain real constraints rather than availability
   guarantees. See [`docs/architecture/two-free-static-apps.md`](docs/architecture/two-free-static-apps.md).
-- **Canonical milestones (`M01`–`M06`; 11 open issues as of `2026-12-19 UTC`):**
-  - `M01 - Public website launch & buyer trust` (`#182`, `#183`, `#204`, `#205`,
-    and `#206` closed; remaining open gates: [#94](https://github.com/Jamula/Jamula-www-Website/issues/94),
-    [#95](https://github.com/Jamula/Jamula-www-Website/issues/95),
-    [#180](https://github.com/Jamula/Jamula-www-Website/issues/180),
-    [#181](https://github.com/Jamula/Jamula-www-Website/issues/181),
-    [#209](https://github.com/Jamula/Jamula-www-Website/issues/209),
-    [#244](https://github.com/Jamula/Jamula-www-Website/issues/244), and
-    [#249](https://github.com/Jamula/Jamula-www-Website/issues/249)).
-  - `M02 - .NET 11, 95%/90% coverage & CI modernization` (`100%` closed across
-    all `8` issues: `#110`, `#184`, `#185`, `#190`, `#192`, `#109`, `#208`, `#191`).
-  - `M03 - Zero-inference-cost MCP & content-suppressed OTel` (`#108`, `#115`,
-    `#116`, `#119`, and `#207` closed via [`docs/operations/m03-acceptance-matrix.md`](docs/operations/m03-acceptance-matrix.md);
-    [#120](https://github.com/Jamula/Jamula-www-Website/issues/120) human/RAI
-    release gate open).
-  - `M04 - Turnkey business operations (CRM, scheduling & billing)` (readiness
-    packet merged; external gates [#186](https://github.com/Jamula/Jamula-www-Website/issues/186),
-    [#187](https://github.com/Jamula/Jamula-www-Website/issues/187), and
-    [#193](https://github.com/Jamula/Jamula-www-Website/issues/193) open).
-  - `M05 - Client-deployable .NET 11 Aspire RAG accelerator` (`100%` closed:
-    `#189`, `#188`, and `#194` via [`accelerator/RELEASE_READINESS.md`](accelerator/RELEASE_READINESS.md)).
-  - `M06 - Dependency & supply-chain maintenance` (open:
-    [#245](https://github.com/Jamula/Jamula-www-Website/issues/245), three
-    remaining `css-what` alerts after the merged `glob` / `minimatch` fixes).
+- **Independent product-outcome milestones (`M01`–`M09`; 12 open issues as of `2026-12-19 UTC`):**
+  - `M01 - Visitors understand Jamula and can reach us`: `#180`, `#181`, `#209`.
+  - `M02 - Reliable delivery with enforced quality gates`: closed (`8` issues).
+  - `M03 - AI clients can use approved Jamula knowledge safely`: `#120` (loopback; public MCP exposure remains gated; [acceptance matrix](docs/operations/m03-acceptance-matrix.md)).
+  - `M04 - Prospects can book and Jamula can follow up`: `#186`, `#193`.
+  - `M05 - Reusable client-owned AI retrieval accelerator`: closed (`3` issues; [release readiness](accelerator/RELEASE_READINESS.md)).
+  - `M06 - Public-site releases are safer and recoverable`: `#244`, `#245`.
+  - `M07 - Shareable Jamula-owned short links`: `#249`.
+  - `M08 - Clients can receive and pay hosted invoices`: `#187`.
+  - `M09 - Visitors find Jamula and inquiry intent is measurable`: `#94`, `#95`.
 - **Operational, MCP, accelerator, and governance tooling (`scripts/`, `accelerator/`, and `Jamula.slnx`):**
   - [`scripts/validation/`](scripts/validation/) — `.NET 11` repository governance,
     relative Markdown link, `.gitignore` parity, and preview-archive validator

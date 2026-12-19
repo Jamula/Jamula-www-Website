@@ -1,5 +1,7 @@
 # M04 turnkey operations readiness
 
+**Current milestone scope:** M04 covers CRM and scheduling (`#186`, `#193`); M08 independently covers hosted invoicing (`#187`, formerly M04.02). The historical combined packet below is retained for both outcomes; its payment gates do not block M04, and M04 may use an independently verified commercial direct-email fallback without waiting for M01 milestone completion. See the [current milestone map](../roadmap/current-roadmap.md#independent-product-outcome-milestones-2026-12-19-utc).
+
 **Status:** Unapproved, non-production qualification packet, illustrative cost
 worksheet, and proposed operational runbooks for
 [#186](https://github.com/Jamula/Jamula-www-Website/issues/186) (`M04.01`),
