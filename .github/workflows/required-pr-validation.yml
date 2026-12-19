@@ -69,6 +69,10 @@ jobs:
           cache: npm
           cache-dependency-path: www/package-lock.json
 
+      - name: Test shortlinks
+        working-directory: .
+        run: node --test shortlinks/shortlinks.test.mjs
+
       - name: Install verified npm
         shell: bash
         run: |

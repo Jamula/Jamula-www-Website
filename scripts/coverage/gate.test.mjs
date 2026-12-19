@@ -1640,18 +1640,31 @@ test("CoverageGate_RequiredPrValidationRunsCoverageTestsUnconditionally", async 
   };
 
   const setupNode = findStep("Set up Node.js");
+  const runShortlinksTests = findStep("Test shortlinks");
   const installNpm = findStep("Install verified npm");
   const installDeps = findStep("Install website dependencies");
   const runCoverageTests = findStep("Test coverage gate");
 
   assert.doesNotMatch(steps[0], /^\s+if:/m);
   assert.ok(setupNode.index < installNpm.index);
+  assert.ok(setupNode.index < runShortlinksTests.index);
   assert.ok(installNpm.index < installDeps.index);
   assert.ok(installDeps.index < runCoverageTests.index);
 
-  for (const step of [setupNode, installNpm, installDeps, runCoverageTests]) {
+  for (const step of [
+    setupNode,
+    runShortlinksTests,
+    installNpm,
+    installDeps,
+    runCoverageTests,
+  ]) {
     assert.doesNotMatch(step.text, /^\s+if:/m);
   }
+  assert.match(runShortlinksTests.text, /^\s+working-directory: \.$/m);
+  assert.match(
+    runShortlinksTests.text,
+    /^\s+run: node --test shortlinks\/shortlinks\.test\.mjs$/m,
+  );
   assert.match(installDeps.text, /^\s+working-directory: \.$/m);
   assert.match(installDeps.text, /^\s+run: npm --prefix www ci$/m);
   assert.match(runCoverageTests.text, /^\s+working-directory: \.$/m);
