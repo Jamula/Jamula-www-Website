@@ -1,4 +1,5 @@
 import { appendFile, readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -9,6 +10,7 @@ const REPOSITORY = "Jamula/Jamula-www-Website";
 const SHA = /^[a-f0-9]{40}$/i;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const ACCOUNT = /^[a-f0-9]{32}$/i;
+const WRANGLER = "4.173.1";
 
 function requireValue(value, label) {
   if (typeof value !== "string" || value.trim() === "")
@@ -187,30 +189,66 @@ export async function listDeployments(env, fetchImpl = fetch) {
   );
 }
 
-export function currentDeployment(deployments) {
-  const eligible = deployments.filter(
-    (entry) =>
-      entry.environment === "production" &&
-      entry.is_skipped !== true &&
-      entry.latest_stage?.status === "success" &&
-      UUID.test(entry.id ?? "") &&
-      typeof entry.created_on === "string",
+function successfulDeployment(entry) {
+  return (
+    entry?.environment === "production" &&
+    entry.is_skipped !== true &&
+    entry.latest_stage?.status === "success" &&
+    UUID.test(entry.id ?? "")
   );
-  eligible.sort((left, right) =>
-    right.created_on.localeCompare(left.created_on),
-  );
-  if (!eligible.length)
-    throw new Error(
-      "No successful Cloudflare production deployment was found.",
-    );
-  return eligible[0];
 }
 
-export async function preflight(env, fetchImpl = fetch) {
+export function currentDeployment(project) {
+  const canonical = project.canonical_deployment;
+  if (!successfulDeployment(canonical))
+    throw new Error(
+      "Cloudflare did not report a successful canonical production deployment.",
+    );
+  return canonical;
+}
+
+async function deploymentRedirect(deployment, fetchImpl, sleep) {
+  const url = new URL(requireValue(deployment.url, "selected deployment URL"));
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    (url.hostname !== `${PROJECT}.pages.dev` &&
+      !url.hostname.endsWith(`.${PROJECT}.pages.dev`))
+  ) {
+    throw new Error(
+      "Selected deployment URL is outside the Cloudflare Pages project.",
+    );
+  }
+  const response = await getLive(
+    new URL("/spellbook", url).href,
+    fetchImpl,
+    sleep,
+  );
+  const destination = response.headers.get("location");
+  if (response.status !== 302 || !destination) {
+    throw new Error(
+      "Selected deployment did not return the expected /spellbook redirect.",
+    );
+  }
+  const parsed = new URL(destination);
+  if (
+    parsed.protocol !== "https:" ||
+    !parsed.hostname ||
+    parsed.username ||
+    parsed.password
+  ) {
+    throw new Error(
+      "Selected deployment returned an unsafe /spellbook redirect.",
+    );
+  }
+  return destination;
+}
+
+export async function preflight(env, fetchImpl = fetch, sleep) {
   const project = (await cloudflare(env, "", { fetchImpl })).result;
   assertProject(project);
-  const deployments = await listDeployments(env, fetchImpl);
-  const current = currentDeployment(deployments);
+  const current = currentDeployment(project);
   if (
     env.EXPECTED_CURRENT_DEPLOYMENT_ID &&
     env.EXPECTED_CURRENT_DEPLOYMENT_ID !== current.id
@@ -219,35 +257,43 @@ export async function preflight(env, fetchImpl = fetch) {
       "Cloudflare production changed since the owner selected this rollback.",
     );
   }
-  const result = { current_deployment_id: current.id };
+  const result = {
+    current_deployment_id: current.id,
+    project: PROJECT,
+    environment: "production",
+    sha: requireId(env.GITHUB_SHA, SHA, "dispatch SHA"),
+  };
   if (env.CHANGE_TYPE === "rollback") {
     const target = requireId(
       env.ROLLBACK_DEPLOYMENT_ID,
       UUID,
       "rollback deployment ID",
     );
+    const deployments = await listDeployments(env, fetchImpl);
     const match = deployments.find(
-      (entry) =>
-        entry.id === target &&
-        entry.environment === "production" &&
-        entry.is_skipped !== true &&
-        entry.latest_stage?.status === "success",
+      (entry) => entry.id === target && successfulDeployment(entry),
     );
     if (!match)
       throw new Error(
         "Rollback target is not a retained successful production deployment.",
       );
     result.rollback_deployment_id = target;
+    result.rollback_redirect = await deploymentRedirect(
+      match,
+      fetchImpl,
+      sleep,
+    );
   } else if (env.CHANGE_TYPE !== "deploy") {
     throw new Error("Invalid short-link change type.");
   }
   return result;
 }
 
-export async function rollback(env, fetchImpl = fetch) {
+export async function rollback(env, fetchImpl = fetch, sleep) {
   const selection = await preflight(
     { ...env, CHANGE_TYPE: "rollback" },
     fetchImpl,
+    sleep,
   );
   const data = await cloudflare(
     env,
@@ -262,7 +308,58 @@ export async function rollback(env, fetchImpl = fetch) {
   return { ...selection, restored_deployment_id: data.result.id };
 }
 
-async function getLive(url, fetchImpl, sleep) {
+export function upload(env, runCommand = spawnSync) {
+  if (env.GITHUB_REF !== "refs/heads/main" || env.CHANGE_TYPE !== "deploy") {
+    throw new Error(
+      "Wrangler upload requires a deploy dispatch from refs/heads/main.",
+    );
+  }
+  const sha = requireId(env.GITHUB_SHA, SHA, "dispatch SHA");
+  const account = requireId(
+    env.CLOUDFLARE_ACCOUNT_ID,
+    ACCOUNT,
+    "Cloudflare account ID",
+  );
+  const token = requireValue(
+    env.CLOUDFLARE_API_TOKEN,
+    "Cloudflare Pages token",
+  );
+  const args = [
+    "--yes",
+    `wrangler@${WRANGLER}`,
+    "pages",
+    "deploy",
+    "shortlinks/public",
+    `--project-name=${PROJECT}`,
+    "--branch=main",
+    `--commit-hash=${sha}`,
+  ];
+  const result = runCommand(
+    process.platform === "win32" ? "npx.cmd" : "npx",
+    args,
+    {
+      cwd: fileURLToPath(new URL("../../", import.meta.url)),
+      env: {
+        ...process.env,
+        CLOUDFLARE_ACCOUNT_ID: account,
+        CLOUDFLARE_API_TOKEN: token,
+      },
+      stdio: "inherit",
+      shell: process.platform === "win32",
+    },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0)
+    throw new Error(
+      `Wrangler upload failed (${result.status ?? "no exit status"}).`,
+    );
+}
+
+async function getLive(
+  url,
+  fetchImpl,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const response = await fetchImpl(url, {
@@ -285,10 +382,24 @@ export async function verifyLive(
   {
     fetchImpl = fetch,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    rollbackRedirect,
   } = {},
 ) {
   if (!["deploy", "rollback"].includes(mode))
     throw new Error("Invalid short-link verification mode.");
+  if (mode === "rollback") {
+    const url = new URL(
+      requireValue(rollbackRedirect, "selected deployment redirect"),
+    );
+    if (
+      url.protocol !== "https:" ||
+      !url.hostname ||
+      url.username ||
+      url.password
+    ) {
+      throw new Error("Unsafe selected deployment redirect.");
+    }
+  }
   for (const host of HOSTS) {
     if (mode === "deploy") {
       const root = await getLive(`https://${host}/`, fetchImpl, sleep);
@@ -312,7 +423,8 @@ export async function verifyLive(
       );
       if (
         response.status !== 302 ||
-        response.headers.get("location") !== redirects.get(source)
+        response.headers.get("location") !==
+          (mode === "rollback" ? rollbackRedirect : redirects.get(source))
       ) {
         throw new Error(`Unexpected short-link redirect for ${host}${source}.`);
       }
@@ -330,16 +442,44 @@ async function output(values, file) {
     );
 }
 
-export async function run(args, env = process.env, fetchImpl = fetch, sleep) {
+async function recordPreflight(result, env) {
+  const summary =
+    [
+      "## Short-link production preflight",
+      `- SHA: \`${result.sha}\``,
+      `- Project: \`${result.project}\``,
+      `- Environment: \`${result.environment}\``,
+      `- Prior production deployment: \`${result.current_deployment_id}\``,
+      ...(result.rollback_deployment_id
+        ? [`- Rollback target: \`${result.rollback_deployment_id}\``]
+        : []),
+      ...(result.rollback_redirect
+        ? [`- Selected deployment redirect: \`${result.rollback_redirect}\``]
+        : []),
+    ].join("\n") + "\n";
+  if (env.GITHUB_STEP_SUMMARY)
+    await appendFile(env.GITHUB_STEP_SUMMARY, summary);
+  console.log(summary.trimEnd());
+}
+
+export async function run(
+  args,
+  env = process.env,
+  fetchImpl = fetch,
+  sleep,
+  runCommand = spawnSync,
+) {
   const [command] = args;
   if (command === "gate") return assertMain(env, fetchImpl);
   if (command === "preflight") {
-    const result = await preflight(env, fetchImpl);
+    const result = await preflight(env, fetchImpl, sleep);
     await output(result, env.GITHUB_OUTPUT);
+    await recordPreflight(result, env);
     return result;
   }
+  if (command === "upload") return upload(env, runCommand);
   if (command === "rollback") {
-    const result = await rollback(env, fetchImpl);
+    const result = await rollback(env, fetchImpl, sleep);
     await output(result, env.GITHUB_OUTPUT);
     return result;
   }
@@ -347,8 +487,11 @@ export async function run(args, env = process.env, fetchImpl = fetch, sleep) {
     return verifyLive(env.CHANGE_TYPE, await readRedirects(), {
       fetchImpl,
       sleep,
+      rollbackRedirect: env.EXPECTED_ROLLBACK_REDIRECT,
     });
-  throw new Error("Usage: shortlinks.mjs gate|preflight|rollback|verify");
+  throw new Error(
+    "Usage: shortlinks.mjs gate|preflight|upload|rollback|verify",
+  );
 }
 
 if (

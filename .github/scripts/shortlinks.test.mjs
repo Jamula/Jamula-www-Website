@@ -17,6 +17,7 @@ import {
   readRedirects,
   rollback,
   run,
+  upload,
   verifyLive,
 } from "./shortlinks.mjs";
 
@@ -25,6 +26,7 @@ const token = "fixture-token";
 const sha = "a".repeat(40);
 const oldId = "11111111-1111-4111-8111-111111111111";
 const targetId = "22222222-2222-4222-8222-222222222222";
+const oldRedirect = "https://old.example/";
 const baseEnv = {
   GITHUB_EVENT_NAME: "workflow_dispatch",
   GITHUB_REF: "refs/heads/main",
@@ -39,6 +41,12 @@ const project = {
   name: PROJECT,
   production_branch: "main",
   domains: ["s.jamula.net", "s.jamula.com"],
+  canonical_deployment: {
+    id: oldId,
+    environment: "production",
+    is_skipped: false,
+    latest_stage: { status: "success" },
+  },
   source: {
     type: "github",
     config: {
@@ -57,6 +65,7 @@ const deployment = (
   created_on: date,
   is_skipped: false,
   latest_stage: { status: "success" },
+  url: `https://${id}.jamula-links.pages.dev`,
 });
 const response = (data, status = 200) => ({
   status,
@@ -69,6 +78,16 @@ const cloudflare =
   (overrides = {}) =>
   async (url, options = {}) => {
     const parsed = new URL(url);
+    if (parsed.hostname.endsWith(`.${PROJECT}.pages.dev`)) {
+      assert.equal(options.redirect, "manual");
+      if (overrides.rollbackResponse) return overrides.rollbackResponse;
+      return {
+        status: 302,
+        headers: new Headers({
+          location: overrides.rollbackRedirect ?? oldRedirect,
+        }),
+      };
+    }
     assert.equal(parsed.hostname, "api.cloudflare.com");
     assert.equal(options.headers.Authorization, `Bearer ${token}`);
     if (parsed.pathname.endsWith(`/${PROJECT}`))
@@ -245,31 +264,33 @@ test("Cloudflare pagination and production selection are bounded and fail closed
     /rejected/,
   );
   assert.equal(
-    currentDeployment([
-      deployment(targetId, "2026-12-17T00:00:00Z"),
-      deployment(oldId),
-      {
-        ...deployment("33333333-3333-4333-8333-333333333333"),
-        is_skipped: true,
-      },
-    ]).id,
-    oldId,
+    currentDeployment({
+      canonical_deployment: deployment(targetId, "2026-12-17T00:00:00Z"),
+    }).id,
+    targetId,
   );
   assert.throws(
-    () => currentDeployment([deployment(oldId, undefined, "preview")]),
-    /No successful/,
+    () =>
+      currentDeployment({
+        canonical_deployment: deployment(oldId, undefined, "preview"),
+      }),
+    /canonical production/,
   );
+  assert.throws(() => currentDeployment({}), /canonical production/);
 });
 
 test("preflight records the current ID and only accepts retained successful production rollback targets", async () => {
   const fetch = cloudflare({
     deployments: [
       deployment(oldId),
-      deployment(targetId, "2026-12-17T00:00:00Z"),
+      deployment(targetId, "2026-12-19T00:00:00Z"),
     ],
   });
   assert.deepEqual(await preflight(baseEnv, fetch), {
     current_deployment_id: oldId,
+    project: PROJECT,
+    environment: "production",
+    sha,
   });
   assert.deepEqual(
     await preflight(
@@ -284,6 +305,10 @@ test("preflight records the current ID and only accepts retained successful prod
     {
       current_deployment_id: oldId,
       rollback_deployment_id: targetId,
+      rollback_redirect: oldRedirect,
+      project: PROJECT,
+      environment: "production",
+      sha,
     },
   );
   await assert.rejects(
@@ -312,26 +337,74 @@ test("preflight records the current ID and only accepts retained successful prod
     ),
     /not a retained/,
   );
+  for (const [target, responseOverride, message] of [
+    [
+      { ...deployment(targetId), url: "https://evil.example/" },
+      undefined,
+      /outside the Cloudflare Pages project/,
+    ],
+    [
+      {
+        ...deployment(targetId),
+        url: "https://user@target.jamula-links.pages.dev",
+      },
+      undefined,
+      /outside the Cloudflare Pages project/,
+    ],
+    [deployment(targetId), response("", 200), /expected \/spellbook redirect/],
+    [
+      deployment(targetId),
+      { status: 302, headers: new Headers() },
+      /expected \/spellbook redirect/,
+    ],
+    [
+      deployment(targetId),
+      {
+        status: 302,
+        headers: new Headers({ location: "http://unsafe.example/" }),
+      },
+      /unsafe \/spellbook redirect/,
+    ],
+  ]) {
+    await assert.rejects(
+      preflight(
+        {
+          ...baseEnv,
+          CHANGE_TYPE: "rollback",
+          ROLLBACK_DEPLOYMENT_ID: targetId,
+        },
+        cloudflare({
+          deployments: [target],
+          rollbackResponse: responseOverride,
+        }),
+        async () => {},
+      ),
+      message,
+    );
+  }
 });
 
 test("rollback posts only to the validated target and emits safe output", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "jamula-shortlinks-"));
   const output = path.join(dir, "output");
+  const summary = path.join(dir, "summary");
   try {
     const env = {
       ...baseEnv,
       CHANGE_TYPE: "rollback",
       ROLLBACK_DEPLOYMENT_ID: targetId,
       GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: summary,
     };
     const fetch = cloudflare({
       deployments: [
         deployment(oldId),
-        deployment(targetId, "2026-12-17T00:00:00Z"),
+        deployment(targetId, "2026-12-19T00:00:00Z"),
       ],
     });
     const result = await run(["rollback"], env, fetch);
     assert.equal(result.restored_deployment_id, targetId);
+    assert.equal(result.rollback_redirect, oldRedirect);
     assert.match(
       await readFile(output, "utf8"),
       new RegExp(`rollback_deployment_id=${targetId}`),
@@ -356,11 +429,33 @@ test("rollback posts only to the validated target and emits safe output", async 
     assert.equal(gate, sha);
     assert.deepEqual(
       await run(["preflight"], { ...baseEnv, GITHUB_OUTPUT: output }, fetch),
-      { current_deployment_id: oldId },
+      {
+        current_deployment_id: oldId,
+        project: PROJECT,
+        environment: "production",
+        sha,
+      },
     );
     assert.deepEqual(await run(["preflight"], baseEnv, fetch), {
       current_deployment_id: oldId,
+      project: PROJECT,
+      environment: "production",
+      sha,
     });
+    const recorded = await run(
+      ["preflight"],
+      { ...baseEnv, GITHUB_STEP_SUMMARY: summary },
+      fetch,
+    );
+    assert.equal(recorded.current_deployment_id, oldId);
+    const summaryText = await readFile(summary, "utf8");
+    assert.match(summaryText, new RegExp(`SHA: \`${sha}\``));
+    assert.match(summaryText, /Project: `jamula-links`/);
+    assert.match(summaryText, /Environment: `production`/);
+    assert.match(
+      summaryText,
+      new RegExp(`Prior production deployment: \`${oldId}\``),
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -389,6 +484,7 @@ test("live verification checks exact redirects without following and retries onl
   await verifyLive("rollback", redirects, {
     fetchImpl: fetch,
     sleep: async () => {},
+    rollbackRedirect: redirects.get("/spellbook"),
   });
   assert.equal(calls.length, 3);
   assert.ok(calls.every(([url]) => new URL(url).pathname === "/spellbook"));
@@ -411,8 +507,20 @@ test("live verification checks exact redirects without following and retries onl
         status: 302,
         headers: new Headers({ location: "https://wrong.example/" }),
       }),
+      rollbackRedirect: redirects.get("/spellbook"),
     }),
     /Unexpected/,
+  );
+  await assert.rejects(
+    verifyLive("rollback", redirects, { fetchImpl: fetch }),
+    /Missing selected deployment redirect/,
+  );
+  await assert.rejects(
+    verifyLive("rollback", redirects, {
+      fetchImpl: fetch,
+      rollbackRedirect: "http://unsafe.example/",
+    }),
+    /Unsafe selected/,
   );
   let attempts = 0;
   await assert.rejects(
@@ -422,6 +530,7 @@ test("live verification checks exact redirects without following and retries onl
         return response("", 503);
       },
       sleep: async () => {},
+      rollbackRedirect: redirects.get("/spellbook"),
     }),
     /Unexpected/,
   );
@@ -434,6 +543,7 @@ test("live verification checks exact redirects without following and retries onl
         throw new Error("offline");
       },
       sleep: async () => {},
+      rollbackRedirect: redirects.get("/spellbook"),
     }),
     /offline/,
   );
@@ -450,8 +560,115 @@ test("live verification checks exact redirects without following and retries onl
       };
     },
     sleep: async () => {},
+    rollbackRedirect: redirects.get("/spellbook"),
   });
   assert.equal(attempts, 4);
+});
+
+test("rollback verifies the selected deployment destination rather than the current checkout", async () => {
+  const checkout = new Map([["/spellbook", "https://new.example/"]]);
+  const fetch = async () => ({
+    status: 302,
+    headers: new Headers({ location: oldRedirect }),
+  });
+  await verifyLive("rollback", checkout, {
+    fetchImpl: fetch,
+    rollbackRedirect: oldRedirect,
+  });
+  await assert.rejects(
+    verifyLive("rollback", checkout, {
+      fetchImpl: fetch,
+      rollbackRedirect: "https://new.example/",
+    }),
+    /Unexpected/,
+  );
+});
+
+test("upload invokes pinned Wrangler with exact source, project, branch and SHA and fails closed", () => {
+  const calls = [];
+  const runner = (command, args, options) => {
+    calls.push({ command, args, options });
+    return { status: 0 };
+  };
+  upload(baseEnv, runner);
+  assert.equal(
+    calls[0].command,
+    process.platform === "win32" ? "npx.cmd" : "npx",
+  );
+  assert.deepEqual(calls[0].args, [
+    "--yes",
+    "wrangler@4.173.1",
+    "pages",
+    "deploy",
+    "shortlinks/public",
+    "--project-name=jamula-links",
+    "--branch=main",
+    `--commit-hash=${sha}`,
+  ]);
+  assert.equal(calls[0].options.env.CLOUDFLARE_API_TOKEN, token);
+  assert.equal(calls[0].options.env.CLOUDFLARE_ACCOUNT_ID, account);
+  assert.throws(
+    () => upload(baseEnv, () => ({ status: 1 })),
+    /Wrangler upload failed \(1\)/,
+  );
+  assert.throws(
+    () => upload(baseEnv, () => ({ status: null })),
+    /no exit status/,
+  );
+  assert.throws(
+    () => upload(baseEnv, () => ({ error: new Error("spawn failed") })),
+    /spawn failed/,
+  );
+  assert.throws(
+    () => upload({ ...baseEnv, CLOUDFLARE_ACCOUNT_ID: "" }, runner),
+    /Missing Cloudflare account/,
+  );
+  assert.throws(
+    () => upload({ ...baseEnv, CLOUDFLARE_API_TOKEN: "" }, runner),
+    /Missing Cloudflare Pages token/,
+  );
+  assert.throws(
+    () => upload({ ...baseEnv, GITHUB_REF: "refs/heads/topic" }, runner),
+    /requires a deploy dispatch/,
+  );
+  assert.throws(
+    () => upload({ ...baseEnv, GITHUB_SHA: "bad" }, runner),
+    /Invalid dispatch SHA/,
+  );
+  assert.throws(
+    () => upload({ ...baseEnv, CHANGE_TYPE: "rollback" }, runner),
+    /requires a deploy dispatch/,
+  );
+});
+
+test("workflow is manual-only and gates live verification on a successful upload", async () => {
+  const workflow = await readFile(
+    new URL("../workflows/shortlinks.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(workflow, /on:\s+workflow_dispatch:/);
+  assert.doesNotMatch(workflow, /^\s+(push|pull_request):/m);
+  assert.match(
+    workflow,
+    /if: github\.ref == 'refs\/heads\/main' && github\.event_name == 'workflow_dispatch'/,
+  );
+  assert.match(workflow, /environment: shortlinks-deployment/);
+  assert.match(workflow, /node \.github\/scripts\/shortlinks\.mjs gate/);
+  assert.match(workflow, /node \.github\/scripts\/shortlinks\.mjs preflight/);
+  assert.match(workflow, /node \.github\/scripts\/shortlinks\.mjs upload/);
+  assert.match(
+    workflow,
+    /if: success\(\)\s+env:\s+CHANGE_TYPE: \$\{\{ inputs\.change_type \}\}\s+EXPECTED_ROLLBACK_REDIRECT:/,
+  );
+  assert.match(workflow, /node \.github\/scripts\/shortlinks\.mjs verify/);
+  assert.ok(
+    workflow.indexOf("shortlinks.mjs preflight") <
+      workflow.indexOf("shortlinks.mjs upload"),
+  );
+  assert.ok(
+    workflow.indexOf("shortlinks.mjs upload") <
+      workflow.indexOf("shortlinks.mjs verify"),
+  );
 });
 
 test("CLI routes verification and reports usage failures without contacting external services", async () => {
@@ -463,7 +680,15 @@ test("CLI routes verification and reports usage failures without contacting exte
       headers: new Headers({ location: redirects.get(pathname) }),
     };
   };
-  await run(["verify"], { CHANGE_TYPE: "rollback" }, fetch, async () => {});
+  await run(
+    ["verify"],
+    {
+      CHANGE_TYPE: "rollback",
+      EXPECTED_ROLLBACK_REDIRECT: redirects.get("/spellbook"),
+    },
+    fetch,
+    async () => {},
+  );
   const script = new URL("./shortlinks.mjs", import.meta.url);
   const result = spawnSync(process.execPath, [fileURLToPath(script)], {
     encoding: "utf8",
@@ -471,6 +696,6 @@ test("CLI routes verification and reports usage failures without contacting exte
   assert.equal(result.status, 1);
   assert.match(
     result.stderr,
-    /Usage: shortlinks\.mjs gate\|preflight\|rollback\|verify/,
+    /Usage: shortlinks\.mjs gate\|preflight\|upload\|rollback\|verify/,
   );
 });

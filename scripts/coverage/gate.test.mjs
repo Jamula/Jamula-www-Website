@@ -1665,3 +1665,14 @@ test("CoverageGate_RequiredPrValidationRunsCoverageTestsUnconditionally", async 
     /^\s+run: node --test "scripts\/coverage\/\*\.test\.\*"$/m,
   );
 });
+
+test("CoverageGate_NpmLockPreservesSha512ForEveryResolvedArtifact", async () => {
+  const lock = JSON.parse(
+    await readFile(new URL("../../www/package-lock.json", import.meta.url), "utf8"),
+  );
+  for (const [name, entry] of Object.entries(lock.packages)) {
+    if (entry.resolved) {
+      assert.match(entry.integrity, /^sha512-/, `${name} must retain SHA-512 integrity`);
+    }
+  }
+});

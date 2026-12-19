@@ -51,10 +51,12 @@ with pinned Wrangler `4.173.1`, and verifies HTTP `302` without following
 destinations on `jamula-links.pages.dev`, `s.jamula.net` and `s.jamula.com`.
 For rollback, dispatch `rollback` with a retained successful production UUID.
 An optional expected-current UUID prevents concurrent rollback drift. Rollback
-verification preserves `/spellbook`; `/singapore` is not required on an older
-deployment that predates that route.
+verification captures `/spellbook` from the selected deployment before rollback
+and compares live hosts to that destination, not the current checkout; `/singapore`
+is not required on an older deployment that predates that route.
 
 Cloudflare retains production deployments for rollback subject to its retention
 rules (older than 30 days except the 100 most recent and current production
-deployment). Preserve the prior ID in the run summary before cutover. No live
+deployment). The workflow persists the SHA, project, environment and prior ID
+in the GitHub run summary before cutover. No live
 Cloudflare mutation is authorized by repository changes, CI or PR merge.
