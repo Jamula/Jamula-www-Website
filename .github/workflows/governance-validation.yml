@@ -62,6 +62,8 @@ jobs:
         run: node --test .github/scripts/release.test.mjs
       - name: Test scheduled monitor failure escalation
         run: node --test .github/scripts/uptime-alert.test.mjs
+      - name: Test manual short-link deployment boundary
+        run: node --test shortlinks/shortlinks.test.mjs .github/scripts/shortlinks.test.mjs
       - name: Test preview artifact boundary
         working-directory: scripts/validation
         run: dotnet run --project ../validation.tests/JamulaValidation.Tests.csproj --configuration Release

@@ -698,7 +698,7 @@ test("CoverageGate_ValidatesDeclarativeAstroAndWorkflowSourcesAndRejectsMutation
         !manifest.excludedSources.some((excluded) => excluded.path === source),
     ),
   );
-  assert.equal(automation.validatedDeclarative.length, 5);
+  assert.equal(automation.validatedDeclarative.length, 6);
   assert.ok(
     automation.validatedDeclarative.every(
       (entry) =>
@@ -1640,18 +1640,23 @@ test("CoverageGate_RequiredPrValidationRunsCoverageTestsUnconditionally", async 
   };
 
   const setupNode = findStep("Set up Node.js");
+  const shortlinks = findStep("Test short links");
   const installNpm = findStep("Install verified npm");
   const installDeps = findStep("Install website dependencies");
   const runCoverageTests = findStep("Test coverage gate");
 
   assert.doesNotMatch(steps[0], /^\s+if:/m);
   assert.ok(setupNode.index < installNpm.index);
+  assert.ok(setupNode.index < shortlinks.index);
+  assert.ok(shortlinks.index < installNpm.index);
   assert.ok(installNpm.index < installDeps.index);
   assert.ok(installDeps.index < runCoverageTests.index);
 
-  for (const step of [setupNode, installNpm, installDeps, runCoverageTests]) {
+  for (const step of [setupNode, shortlinks, installNpm, installDeps, runCoverageTests]) {
     assert.doesNotMatch(step.text, /^\s+if:/m);
   }
+  assert.match(shortlinks.text, /^\s+working-directory: \.$/m);
+  assert.match(shortlinks.text, /node --test shortlinks\/shortlinks\.test\.mjs \.github\/scripts\/shortlinks\.test\.mjs/);
   assert.match(installDeps.text, /^\s+working-directory: \.$/m);
   assert.match(installDeps.text, /^\s+run: npm --prefix www ci$/m);
   assert.match(runCoverageTests.text, /^\s+working-directory: \.$/m);
@@ -1659,4 +1664,15 @@ test("CoverageGate_RequiredPrValidationRunsCoverageTestsUnconditionally", async 
     runCoverageTests.text,
     /^\s+run: node --test "scripts\/coverage\/\*\.test\.\*"$/m,
   );
+});
+
+test("CoverageGate_NpmLockPreservesSha512ForEveryResolvedArtifact", async () => {
+  const lock = JSON.parse(
+    await readFile(new URL("../../www/package-lock.json", import.meta.url), "utf8"),
+  );
+  for (const [name, entry] of Object.entries(lock.packages)) {
+    if (entry.resolved) {
+      assert.match(entry.integrity, /^sha512-/, `${name} must retain SHA-512 integrity`);
+    }
+  }
 });

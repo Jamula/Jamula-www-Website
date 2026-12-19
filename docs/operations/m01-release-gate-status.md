@@ -1,7 +1,7 @@
 # M01.99 Release-Gate Status
 
 **Snapshot:** `2026-12-18 UTC`; [#180](https://github.com/Jamula/Jamula-www-Website/issues/180) remains **open**.
-**Authoritative scope:** This is the focused status matrix for the `M01` human gate. It summarizes existing repository, live-service, owner/account, and authorization evidence; it does not replace the linked issue ledgers or create approval.
+**Scope:** This historical status matrix summarizes repository, live-service, owner/account, and authorization evidence for the `M01` human gate, with GA4 verification updated through the snapshot date. It does not replace linked issue ledgers or create approval. The [current milestone map](../roadmap/current-roadmap.md#independent-product-outcome-milestones-2026-12-19-utc) separates M01 contact/buyer trust (`#180`, `#181`, `#209`, `#254` manual visitor journey) from M09 Search Console (`#94`) and M10 GA4 (`#95`). The `#94`/`#95` rows below are preserved as evidence history, not M01 prerequisites; M06 rollback/dependency safety and M07 short links are also independent.
 
 ## Authority boundary
 

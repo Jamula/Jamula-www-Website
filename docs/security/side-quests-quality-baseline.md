@@ -58,7 +58,7 @@ Earlier revisions of this document (`2026-11-08` through `2026-11-15`) recorded 
 
 ## 2. Repeatable CI commands and exact-HEAD Cobertura results
 
-In GitHub Actions, [`.github/workflows/required-pr-validation.yml`](../../.github/workflows/required-pr-validation.yml) pins Node.js `26.13.0`, npm `12.2.1` (verified by SHA-512 registry integrity), `.NET SDK 11.0.100` via [`global.json`](../../global.json), and `dotnet-coverage` `18.12.0`, then runs governance validation, full 14-component Cobertura collection, and fail-closed gate evaluation on every pull request:
+At the historical evidence snapshot, [`.github/workflows/required-pr-validation.yml`](../../.github/workflows/required-pr-validation.yml) pinned Node.js `26.13.0`, npm `12.2.1` (verified by SHA-512 registry integrity), `.NET SDK 11.0.100` via [`global.json`](../../global.json), and `dotnet-coverage` `18.12.0`, then ran governance validation, full 14-component Cobertura collection, and fail-closed gate evaluation. Current CI pins Node.js `26.15.1` and npm `12.2.3`; the historical versions above remain evidence provenance:
 
 ```sh
 npm --prefix www ci
@@ -200,7 +200,7 @@ Normative experience and performance gates remain defined solely in [`accessibil
 
 Per `#109` and [`www/tests/browser-egress-isolation.mjs`](../../www/tests/browser-egress-isolation.mjs), browser CLI flags (`--proxy-server`, `--host-resolver-rules`, `about:blank`, CDP `Fetch` interception) and environment-variable acknowledgements (`JAMULA_BROWSER_EGRESS_ISOLATION_ACK=1`) do **not** create or verify OS-level network isolation. Unisolated host-browser launches (`www/scripts/measure-local-performance.mjs`, `www/tests/*.browser.mjs`) are therefore never run in routine validation without an independently enforced kernel/OS egress boundary.
 
-Instead, routine CI and local browser verification execute headless Chromium inside a rootless-capability Linux container with **`docker run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges`** using the SHA-256-pinned `mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579` image. At startup, `verifyKernelNetworkNone()` in [`www/scripts/verify-wcag-cls.mjs`](../../www/scripts/verify-wcag-cls.mjs) inspects `os.networkInterfaces()` to confirm only internal loopback (`lo`) exists and probes `192.0.2.1:443` to confirm immediate kernel `ENETUNREACH` rejection before starting the loopback `127.0.0.1` static server or launching Chromium.
+Instead, routine CI and local browser verification execute headless Chromium inside a rootless-capability Linux container with **`docker run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges`** using the SHA-256-pinned `mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe` image. At startup, `verifyKernelNetworkNone()` in [`www/scripts/verify-wcag-cls.mjs`](../../www/scripts/verify-wcag-cls.mjs) inspects `os.networkInterfaces()` to confirm only internal loopback (`lo`) exists and probes `192.0.2.1:443` to confirm immediate kernel `ENETUNREACH` rejection before starting the loopback `127.0.0.1` static server or launching Chromium.
 
 ### 5.2 Containerized WCAG 2.2 AA, landmark stability, and CLS audit (`5` routes)
 
@@ -211,7 +211,7 @@ npm --prefix www run build
 node www/scripts/test_built_site.mjs
 docker run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges \
   -v "$PWD:/work:ro" -w /work/www \
-  mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 \
+  mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe \
   node scripts/verify-wcag-cls.mjs --dist /work/www/dist --require-network-none
 ```
 
@@ -230,7 +230,7 @@ Reproducible containerized 50-sample invocation importing `VIEWPORTS` (`desktop`
 PUBLIC_RELEASE_VERSION=0.1.0 npm --prefix www run build
 docker run --rm -i --network=none --cap-drop=ALL --security-opt=no-new-privileges \
   -v "$PWD:/work:ro" -w /work/www \
-  mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 \
+  mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe \
   node --input-type=module - <<'EOF'
 import { stat } from "node:fs/promises";
 import path from "node:path";

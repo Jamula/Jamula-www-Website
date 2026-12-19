@@ -1,0 +1,4 @@
+# Jamula branded short links. Both s.jamula.net and s.jamula.com use this table.
+# Use temporary redirects so destinations can change without a permanent browser cache.
+/spellbook https://spellbook-ag4.pages.dev/ 302
+/singapore https://singapore-trip-december-2026.cyrusj.chatgpt.site/ 302
