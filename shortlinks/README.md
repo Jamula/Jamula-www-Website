@@ -27,22 +27,33 @@ node --test shortlinks/shortlinks.test.mjs
 
 Cloudflare Pages project `jamula-links` uses a static output directory
 `shortlinks/public`, no package install, and the existing simple build command
-`echo Static short links ready`. Use protected `main` exclusively for
-production. No Azure deployment, new domain, paid product, or DNS change is
-needed for this source migration.
+`echo Static short links ready`. A Git-connected Pages project may publish
+commits to its configured production branch automatically, so pointing it at
+this repository's `main` could bypass the owner-authorized manual production
+release policy. This PR moves source and tests only; it does not authorize or
+configure a production deployment. Keep the existing Spellbook production
+source and domains unchanged until a separate reviewed change establishes and
+tests an owner-authorized `workflow_dispatch` deployment from
+`refs/heads/main` and confirms that Git pushes cannot publish to production.
+No Azure deployment, new domain, paid product, or DNS change is needed for
+this source migration.
 
 ## Cutover (not completed until verified)
 
 1. Merge the exact reviewed source on protected main, with the required checks
-   and owner approval. Confirm Cloudflare's GitHub app has access to this
-   repository. Record the existing Pages production deployment ID and source
-   configuration for rollback.
-2. Reconfigure the existing Pages project's GitHub source to
-   `Jamula/Jamula-www-Website` on main and output directory to
-   `shortlinks/public`; preserve the custom domains and other settings.
-   If direct repository reassignment is not supported, stop and plan a
-   verified cutover; do not delete the live project or alter DNS.
-3. Verify the production deployment and the initial redirect (do not follow)
+   and owner approval. This merge alone does not authorize cutover. Before
+   changing Cloudflare Pages, require a separate reviewed deployment change
+   with an owner-authorized `workflow_dispatch` on `refs/heads/main`, and
+   verify that production cannot be published by an ordinary Git push.
+2. Record the existing Pages production deployment ID and source
+   configuration for rollback. Configure the production project to publish
+   only through the approved manual workflow while preserving the custom
+   domains and other settings. If the existing project cannot meet that
+   requirement, stop for an owner decision; do not connect it directly to this
+   repository, trigger a production build, delete the live project, or alter
+   DNS.
+3. Use the approved manual workflow to deploy the reviewed `main` commit.
+   Verify the production deployment and the initial redirect (do not follow)
    on `jamula-links.pages.dev`, `s.jamula.net`, and `s.jamula.com`, for both
    paths, expecting the exact destinations from `_redirects` and HTTP 302.
    Confirm that the invitation-only destination still requires authorization.
