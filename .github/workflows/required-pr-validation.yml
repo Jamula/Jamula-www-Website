@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NODE_VERSION: "26.13.0"
-  NPM_VERSION: "12.2.1"
-  NPM_INTEGRITY: "sha512-bKCmFRVT/BB+YPEYbZwQ1XUI3N5t4xKSpU1MxOjo7z3iWzKBJ0ZXRC1xFdEN+TC7N5TdywaBzf2dMXGJq/e2PQ=="
+  NODE_VERSION: "26.15.1"
+  NPM_VERSION: "12.2.3"
+  NPM_INTEGRITY: "sha512-ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q=="
 
 jobs:
   required-pr-validation:
@@ -68,6 +68,10 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: www/package-lock.json
+
+      - name: Test short links
+        working-directory: .
+        run: node --test shortlinks/shortlinks.test.mjs .github/scripts/shortlinks.test.mjs
 
       - name: Install verified npm
         shell: bash
