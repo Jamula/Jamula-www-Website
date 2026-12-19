@@ -58,7 +58,7 @@ Earlier revisions of this document (`2026-11-08` through `2026-11-15`) recorded 
 
 ## 2. Repeatable CI commands and exact-HEAD Cobertura results
 
-In GitHub Actions, [`.github/workflows/required-pr-validation.yml`](../../.github/workflows/required-pr-validation.yml) pins Node.js `26.13.0`, npm `12.2.1` (verified by SHA-512 registry integrity), `.NET SDK 11.0.100` via [`global.json`](../../global.json), and `dotnet-coverage` `18.12.0`, then runs governance validation, full 14-component Cobertura collection, and fail-closed gate evaluation on every pull request:
+At the historical evidence snapshot, [`.github/workflows/required-pr-validation.yml`](../../.github/workflows/required-pr-validation.yml) pinned Node.js `26.13.0`, npm `12.2.1` (verified by SHA-512 registry integrity), `.NET SDK 11.0.100` via [`global.json`](../../global.json), and `dotnet-coverage` `18.12.0`, then ran governance validation, full 14-component Cobertura collection, and fail-closed gate evaluation. Current CI pins Node.js `26.15.1` and npm `12.2.3`; the historical versions above remain evidence provenance:
 
 ```sh
 npm --prefix www ci

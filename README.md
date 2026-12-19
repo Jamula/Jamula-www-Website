@@ -10,13 +10,10 @@ and the client-deployable `.NET 11` Aspire RAG accelerator) records internal
 requirements, evaluations, and approval gates—not shipped features or public
 commitments.
 
-See the [current delivery roadmap](docs/roadmap/current-roadmap.md) and
+See the [product roadmap](docs/roadmap/product-roadmap.md), [current delivery roadmap](docs/roadmap/current-roadmap.md), and
 [current architecture and trust boundaries](docs/architecture/current-architecture.md)
-for the reconciled `M01`–`M05` milestone ledger (`16` of the `25`-issue active
-baseline closed — `21` of `30` total `M01`–`M05` milestone issues including `5`
-earlier `M02` closures — with `M02` and `M05` `100%` closed and `9` remaining
-open external/human gates: `#94`, `#95`, `#120`, `#180`, `#181`, `#186`, `#187`,
-`#193`, `#209`), exact `main` (`4b82e4d`, `2026-12-11 UTC`) and live
+for product outcomes and the live `M01`–`M10` milestone ledger (M02 and M05 closed),
+the implementation baseline on `main` (`4b82e4d`, `2026-12-11 UTC`) and live
 [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
 evidence, and the boundary between live production endpoints, loopback tooling,
 and client-hosted deliverables.
@@ -76,25 +73,21 @@ flowchart TB
   hostname. Website operation must not add paid operating services; free-tier
   quotas and lack of an SLA remain real constraints rather than availability
   guarantees. See [`docs/architecture/two-free-static-apps.md`](docs/architecture/two-free-static-apps.md).
-- **Canonical milestones (`M01`–`M05`; `16` of `25`-issue active baseline closed — `21` of `30` total milestone issues — with `9` open):**
-  - `M01 - Public website launch & buyer trust` (`#182`, `#183`, `#204`, `#205`,
-    and `#206` closed; remaining open gates: [#94](https://github.com/Jamula/Jamula-www-Website/issues/94),
-    [#95](https://github.com/Jamula/Jamula-www-Website/issues/95),
-    [#180](https://github.com/Jamula/Jamula-www-Website/issues/180),
-    [#181](https://github.com/Jamula/Jamula-www-Website/issues/181), and
-    [#209](https://github.com/Jamula/Jamula-www-Website/issues/209)).
-  - `M02 - .NET 11, 95%/90% coverage & CI modernization` (`100%` closed across
-    all `8` issues: `#110`, `#184`, `#185`, `#190`, `#192`, `#109`, `#208`, `#191`).
-  - `M03 - Zero-inference-cost MCP & content-suppressed OTel` (`#108`, `#115`,
-    `#116`, `#119`, and `#207` closed via [`docs/operations/m03-acceptance-matrix.md`](docs/operations/m03-acceptance-matrix.md);
-    [#120](https://github.com/Jamula/Jamula-www-Website/issues/120) human/RAI
-    release gate open).
-  - `M04 - Turnkey business operations (CRM, scheduling & billing)` (readiness
-    packet merged; external gates [#186](https://github.com/Jamula/Jamula-www-Website/issues/186),
-    [#187](https://github.com/Jamula/Jamula-www-Website/issues/187), and
-    [#193](https://github.com/Jamula/Jamula-www-Website/issues/193) open).
-  - `M05 - Client-deployable .NET 11 Aspire RAG accelerator` (`100%` closed:
-    `#189`, `#188`, and `#194` via [`accelerator/RELEASE_READINESS.md`](accelerator/RELEASE_READINESS.md)).
+- **Independent product-outcome milestones (`M01`–`M10`; live issue state is in GitHub):**
+  - `M01 - Visitors understand Jamula and can reach us`: `#180`, `#181`, `#209`, `#254`.
+  - `M02 - Reliable delivery with enforced quality gates`: closed (`8` issues).
+  - `M03 - AI clients can use approved Jamula knowledge safely`: `#120` (loopback; public MCP exposure remains gated; [acceptance matrix](docs/operations/m03-acceptance-matrix.md)).
+  - `M04 - Prospects can book and Jamula can follow up`: `#186`, `#193`, `#256`.
+  - `M05 - Reusable client-owned AI retrieval accelerator`: closed (`3` issues; [release readiness](accelerator/RELEASE_READINESS.md)).
+  - `M06 - Reliable releases and component maintenance`: `#244`, `#245`, `#257`, `#258`.
+  - `M07 - Shareable Jamula-owned short links`: `#249`, `#253`.
+  - `M08 - Clients can receive and pay hosted invoices`: `#187`, `#255`.
+  - `M09 - Visitors can discover Jamula through Google`: `#94`.
+  - `M10 - Inquiry intent is measurable with consent`: `#95`.
+- **Branded short links:** the website repository owns the
+  [`shortlinks/`](shortlinks/) redirect source and manual Cloudflare deployment
+  contract for `s.jamula.net` and `s.jamula.com`; live cutover remains separately
+  owner-authorized.
 - **Operational, MCP, accelerator, and governance tooling (`scripts/`, `accelerator/`, and `Jamula.slnx`):**
   - [`scripts/validation/`](scripts/validation/) — `.NET 11` repository governance,
     relative Markdown link, `.gitignore` parity, and preview-archive validator
@@ -171,8 +164,8 @@ for permissions, verification, retries, and partial-deployment recovery.
 
 CI uses a single root [`global.json`](global.json) (`11.0.100`), shared MSBuild
 settings in [`Directory.Build.props`](Directory.Build.props),
-and the [`Jamula.slnx`](Jamula.slnx) solution alongside Node.js `26.13.0` and
-npm `12.2.1` (all first-party Node automation and tests use ES modules in `.mjs`
+and the [`Jamula.slnx`](Jamula.slnx) solution alongside Node.js `26.15.1` and
+npm `12.2.3` (all first-party Node automation and tests use ES modules in `.mjs`
 or TypeScript in `.ts`). From the repository root:
 
 ```sh
