@@ -1,65 +1,62 @@
 # Jamula branded short links
 
-This independent zero-dependency static component owns the URL redirects for
-`s.jamula.net` and `s.jamula.com`. It is not part of the Azure-hosted
-`www/` production artifact. The owner requested migration from the temporary
-[Spellbook source](https://github.com/Jamula/Spellbook/tree/main/shortlinks)
-to the website repository; track cutover under [#249](https://github.com/Jamula/Jamula-www-Website/issues/249).
+This repository owns the redirect table for `s.jamula.net` and `s.jamula.com`.
+It is independent of the Azure `www/` artifact. The existing `jamula-links`
+Cloudflare Pages project is preserved; no DNS migration or project recreation is
+needed.
 
-| Path | HTTP status | Destination |
-| --- | --- | --- |
-| /spellbook | 302 | Existing Spellbook Pages app |
-| /singapore | 302 | Existing invitation-only Singapore trip site |
+| Path         | Status | Destination                                  |
+| ------------ | ------ | -------------------------------------------- |
+| `/spellbook` | `302`  | Existing Spellbook Pages app                 |
+| `/singapore` | `302`  | Existing invitation-only Singapore trip site |
 
-The shared table intentionally creates both branded domain variants. The root
-index retains only the existing Spellbook link; private-trip access is enforced
-by the destination's sign-in and invitations, not by the redirect. Do not
-place personal information, secrets, or signed URLs in the redirect table.
-The legacy Bitly Spellbook aliases remain retired.
+The root index lists only `/spellbook`. The private trip is not advertised and
+its destination remains responsible for sign-in and invitations. Do not add
+personal data, secrets or signed URLs to this component.
 
-## Build and validation
-
-From the repository root run:
+## Repository validation
 
 ```sh
-node --test shortlinks/shortlinks.test.mjs
+node --test shortlinks/shortlinks.test.mjs .github/scripts/shortlinks.test.mjs
 ```
 
-Cloudflare Pages project `jamula-links` uses a static output directory
-`shortlinks/public`, no package install, and the existing simple build command
-`echo Static short links ready`. A Git-connected Pages project may publish
-commits to its configured production branch automatically, so pointing it at
-this repository's `main` could bypass the owner-authorized manual production
-release policy. This PR moves source and tests only; it does not authorize or
-configure a production deployment. Keep the existing Spellbook production
-source and domains unchanged until a separate reviewed change establishes and
-tests an owner-authorized `workflow_dispatch` deployment from
-`refs/heads/main` and confirms that Git pushes cannot publish to production.
-No Azure deployment, new domain, paid product, or DNS change is needed for
-this source migration.
+The static output is `shortlinks/public`; it has no dependency installation or
+build step. The redirect table is the source of truth for live verification.
 
-## Cutover (not completed until verified)
+## Manual production and rollback
 
-1. Merge the exact reviewed source on protected main, with the required checks
-   and owner approval. This merge alone does not authorize cutover. Before
-   changing Cloudflare Pages, require a separate reviewed deployment change
-   with an owner-authorized `workflow_dispatch` on `refs/heads/main`, and
-   verify that production cannot be published by an ordinary Git push.
-2. Record the existing Pages production deployment ID and source
-   configuration for rollback. Configure the production project to publish
-   only through the approved manual workflow while preserving the custom
-   domains and other settings. If the existing project cannot meet that
-   requirement, stop for an owner decision; do not connect it directly to this
-   repository, trigger a production build, delete the live project, or alter
-   DNS.
-3. Use the approved manual workflow to deploy the reviewed `main` commit.
-   Verify the production deployment and the initial redirect (do not follow)
-   on `jamula-links.pages.dev`, `s.jamula.net`, and `s.jamula.com`, for both
-   paths, expecting the exact destinations from `_redirects` and HTTP 302.
-   Confirm that the invitation-only destination still requires authorization.
-4. If verification fails, restore the prior production deployment/source;
-   preserve existing DNS and custom domains. Once verified, retire the
-   obsolete Spellbook redirect source and regression wiring via reviewed PR.
-   Preserve original Spellbook app and its redirect destination.
+The `Jamula short links` workflow is manual-only on protected `main`. It checks
+the exact current main SHA, the existing Pages project, both custom domains and
+disabled automatic Git deployments before publishing. The Git integration may
+remain connected to Spellbook, but automatic production and preview deployments
+must be disabled; Wrangler uploads the reviewed website-repository source.
 
-No migration status is implied by this source change alone.
+Cyrus must separately configure the GitHub environment `shortlinks-deployment`
+with the intended approval protection and:
+
+- `CLOUDFLARE_API_TOKEN`: a Cloudflare token with Pages Write permission for
+  the existing project/account; never commit it.
+- `CLOUDFLARE_ACCOUNT_ID`: an environment variable or secret containing the
+  account ID for `jamula-links`.
+
+In Cloudflare, preserve the project ID and custom domains. Under **Settings >
+Build > Branch control**, disable automatic production deployments and set
+preview branches to **None**. If the project cannot meet this contract, stop
+for an owner decision; do not reconnect Git directly, recreate the project or
+change DNS to bypass it.
+
+Dispatch `deploy` from `main` only after separate Cyrus authorization. The
+workflow records the prior production deployment UUID, deploys the exact SHA
+with pinned Wrangler `4.173.1`, and verifies HTTP `302` without following
+destinations on `jamula-links.pages.dev`, `s.jamula.net` and `s.jamula.com`.
+For rollback, dispatch `rollback` with a retained successful production UUID.
+An optional expected-current UUID prevents concurrent rollback drift. Rollback
+verification captures `/spellbook` from the selected deployment before rollback
+and compares its SHA-256 digest on live hosts, not the current checkout; `/singapore`
+is not required on an older deployment that predates that route.
+
+Cloudflare retains production deployments for rollback subject to its retention
+rules (older than 30 days except the 100 most recent and current production
+deployment). The workflow persists the SHA, project, environment and prior ID
+in the GitHub run summary before cutover. No live
+Cloudflare mutation is authorized by repository changes, CI or PR merge.

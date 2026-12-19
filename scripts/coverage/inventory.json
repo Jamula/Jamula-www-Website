@@ -84,6 +84,7 @@
       "sources": [
         ".github/scripts/production-deployment.mjs",
         ".github/scripts/release.mjs",
+        ".github/scripts/shortlinks.mjs",
         ".github/scripts/swa-preview.mjs",
         ".github/scripts/uptime-alert.mjs",
         ".github/scripts/verify-preview.mjs",
@@ -92,6 +93,7 @@
       "sourceReports": {
         ".github/scripts/production-deployment.mjs": "automation/cobertura-coverage.xml",
         ".github/scripts/release.mjs": "automation/cobertura-coverage.xml",
+        ".github/scripts/shortlinks.mjs": "automation/cobertura-coverage.xml",
         ".github/scripts/swa-preview.mjs": "automation/cobertura-coverage.xml",
         ".github/scripts/uptime-alert.mjs": "automation/cobertura-coverage.xml",
         ".github/scripts/verify-preview.mjs": "automation/cobertura-coverage.xml",
@@ -117,6 +119,11 @@
           "path": ".github/workflows/required-pr-validation.yml",
           "kind": "github-actions-workflow",
           "reason": "Declarative GitHub Actions workflow YAML verified by release.test.mjs and gate.test.mjs."
+        },
+        {
+          "path": ".github/workflows/shortlinks.yml",
+          "kind": "github-actions-workflow",
+          "reason": "Manual-only Cloudflare workflow; exact-main, project configuration, rollback and live redirect checks are measured in shortlinks.mjs."
         },
         {
           "path": ".github/workflows/uptime-apex-monitor.yml",
@@ -327,6 +334,14 @@
       "reason": "Test-only source; its assertions are not product behavior."
     },
     {
+      "path": ".github/scripts/shortlinks.test.mjs",
+      "reason": "Test-only source; its assertions are not product behavior."
+    },
+    {
+      "path": "shortlinks/shortlinks.test.mjs",
+      "reason": "Static redirect fixture assertions, not shipped website behavior."
+    },
+    {
       "path": ".github/scripts/swa-preview.test.mjs",
       "reason": "Test-only source; its assertions are not product behavior."
     },
@@ -340,10 +355,6 @@
     },
     {
       "path": "scripts/coverage/gate.test.mjs",
-      "reason": "Test-only source; its assertions are not product behavior."
-    },
-    {
-      "path": "shortlinks/shortlinks.test.mjs",
       "reason": "Test-only source; its assertions are not product behavior."
     },
     {
