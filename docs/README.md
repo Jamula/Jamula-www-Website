@@ -6,7 +6,7 @@ dated planning records, not evidence that a control, vendor, phase, professional
 review, or public claim is current or approved. Check each artifact's status and
 source date before relying on it.
 
-The [current delivery roadmap](roadmap/current-roadmap.md) is the single authoritative active issue map, dependency sequence, and release-gate ledger across `M01`–`M10`. As of `2026-12-19 UTC`, 16 issues are open: M01 `4`, M03 `1`, M04 `3`, M06 `2`, M07 `2`, M08 `2`, M09 `1`, M10 `1`; M02 and M05 are closed. The [current architecture and trust boundaries](architecture/current-architecture.md) distinguishes live `v0.1.0` production and implemented repository components on `main` (`4b82e4d`, `2026-12-11 UTC`) from undeployed, client-hosted, or human-gated external boundaries.
+The [product roadmap](roadmap/product-roadmap.md) describes the visitor, prospect and client outcomes and the boundary between delivered, active and future work. The [current delivery roadmap](roadmap/current-roadmap.md) is the authoritative active issue map, dependency sequence, and release-gate ledger across `M01`–`M10`; GitHub holds live issue state and M02/M05 are closed. The [current architecture and trust boundaries](architecture/current-architecture.md) distinguishes live `v0.1.0` production and implemented repository components on `main` (`4b82e4d`, `2026-12-11 UTC`) from undeployed, client-hosted, or human-gated external boundaries.
 
 ## Architecture & milestone topology
 
@@ -36,7 +36,7 @@ flowchart LR
     ACC["M05: 7-Project .NET 11 Aspire + Bicep<br/>Single-Tenant VNet/KV/Entra + Cited RAG (100% Closed)"]
   end
 
-  M06["M06 — Safer/recoverable public releases<br/>#244/#245"]
+  M06["M06 — Reliable releases and component maintenance<br/>#244/#245/#257/#258"]
   M07["M07 — Shareable Jamula short links<br/>#249/#253 · independent manual Cloudflare deployment"]
   M08["M08 — Clients receive and pay hosted invoices<br/>#187/#255 · independent payment gates and rehearsal"]
   M09["M09 — Google discoverability<br/>#94 · independent Search Console evidence"]
@@ -83,13 +83,13 @@ flowchart LR
   and `#181`), alongside [`/tech/`](../www/src/pages/tech/index.astro) technical
   notes, a scoped analytics privacy notice at [`/privacy/`](../www/src/pages/privacy.astro),
   and consent-gated GA4 controls (`#95` open).
-- Work across ten independent product-outcome milestones (16 open issues as of `2026-12-19 UTC`):
+- Work across ten independent product-outcome milestones (live issue state is in GitHub):
   - `M01 - Visitors understand Jamula and can reach us` (`4` open: `#180`, `#181`, `#209`, `#254`; `5` closed)
   - `M02 - Reliable delivery with enforced quality gates` (closed: `8` issues)
   - `M03 - AI clients can use approved Jamula knowledge safely` (`1` open: `#120`; `5` closed)
   - `M04 - Prospects can book and Jamula can follow up` (`3` open: `#186`, `#193`, `#256`)
   - `M05 - Reusable client-owned AI retrieval accelerator` (closed: `3` issues)
-  - `M06 - Public-site releases are safer and recoverable` (`2` open: `#244`, `#245`)
+  - `M06 - Reliable releases and component maintenance` (`#244`, `#245`, `#257`, `#258`)
   - `M07 - Shareable Jamula-owned short links` (`2` open: `#249`, `#253`)
   - `M08 - Clients can receive and pay hosted invoices` (`2` open: `#187`, `#255`)
   - `M09 - Visitors can discover Jamula through Google` (`1` open: `#94`)
@@ -111,9 +111,11 @@ flowchart LR
 <a id="integration-and-governance"></a>
 
 - [Current delivery roadmap](roadmap/current-roadmap.md) —
-  authoritative `M01`–`M10` ledger (16 open issues as of `2026-12-19 UTC`;
-  M02 and M05 closed), `main` (`4b82e4d`, `2026-12-11 UTC`) & live `v0.1.0`
+  authoritative `M01`–`M10` ledger (M02 and M05 closed),
+  `main` (`4b82e4d`, `2026-12-11 UTC`) & live `v0.1.0`
   implementation evidence, and `#208` reference-audit disposition
+- [Product roadmap](roadmap/product-roadmap.md) — shipped, active and future
+  visitor/prospect/client outcomes, with explicit exclusions and owner gates
 - [Current architecture and trust boundaries](architecture/current-architecture.md) —
   live `v0.1.0` hosting, publication-manifest, dual-SWA release/exact-rollback,
   and client-owned M05 `.NET 11` Aspire trust-boundary diagrams
