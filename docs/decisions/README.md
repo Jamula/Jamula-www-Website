@@ -31,6 +31,7 @@ For the reconciled repository topology, active `M01`–`M05` issue map, and live
 | [ADR-004](adr-004-privacy-security-reliability.md) | Privacy, security and reliability | Proposed controls; professional gates and future tests pending |
 | [ADR-005](adr-005-cost-portability-and-lock-in.md) | Cost, portability and lock-in | Proposed method using RWL .3; no score or TCO decision |
 | [ADR-006](adr-006-repository-content-and-legal-gates.md) | Repository, content and legal gates | Proposed controls; no public/founder/legal approval |
+| [ADR-007](adr-007-independent-app-hostnames.md) | Independent app hostnames and aliases | Proposed `.net` app origin with matching `.com` redirect; pending exact-SHA approval |
 
 ## Acceptance rule
 
