@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   fixturePath,
   parseRehearsal,
@@ -10,6 +10,9 @@ import {
   validateRehearsal,
 } from "../scripts/booking-rehearsal.mjs";
 
+const script = fileURLToPath(new URL("../scripts/booking-rehearsal.mjs", import.meta.url));
+const wwwRoot = fileURLToPath(new URL("../", import.meta.url));
+const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const fixture = parseRehearsal(await readFile(fixturePath, "utf8"));
 const clone = () => structuredClone(fixture);
 
@@ -291,17 +294,19 @@ test("CLI runs checked-in fixture and custom input offline; failures are sanitiz
     "usage: node www/scripts/booking-rehearsal.mjs --fixture | --verify <path>",
     "packet: invalid JSON (contents not echoed)",
   ]);
-  const script = resolve("www/scripts/booking-rehearsal.mjs");
-  const output = spawnSync(process.execPath, [script, "--fixture"], {
-    cwd: resolve("."),
-    encoding: "utf8",
-  });
-  assert.equal(output.status, 0, output.stderr);
-  assert.equal(JSON.parse(output.stdout).status, "valid");
-  const failure = spawnSync(process.execPath, [script, "--unknown"], {
-    cwd: resolve("."),
-    encoding: "utf8",
-  });
-  assert.equal(failure.status, 1);
-  assert.match(failure.stderr, /usage:/);
+  for (const [cwd, fixtureArgument] of [
+    [repoRoot, "www/tests/fixtures/m04-booking-rehearsal.json"],
+    [wwwRoot, "tests/fixtures/m04-booking-rehearsal.json"],
+  ]) {
+    const options = { cwd, encoding: "utf8" };
+    const output = spawnSync(process.execPath, [script, "--fixture"], options);
+    assert.equal(output.status, 0, output.stderr);
+    assert.equal(JSON.parse(output.stdout).status, "valid");
+    const custom = spawnSync(process.execPath, [script, "--verify", fixtureArgument], options);
+    assert.equal(custom.status, 0, custom.stderr);
+    assert.equal(JSON.parse(custom.stdout).status, "valid");
+    const failure = spawnSync(process.execPath, [script, "--unknown"], options);
+    assert.equal(failure.status, 1);
+    assert.match(failure.stderr, /usage:/);
+  }
 });

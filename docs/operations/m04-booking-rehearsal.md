@@ -18,6 +18,9 @@ node www/scripts/booking-rehearsal.mjs --verify www/tests/fixtures/m04-booking-r
 node --test www/tests/booking-rehearsal.test.mjs
 ```
 
+The test also runs from `www/` as `node --test tests/booking-rehearsal.test.mjs`,
+matching the website CI working directory.
+
 The first two commands return `status: "valid"` and `liveVerification: "not-performed"`.
 The input is local JSON only; the verifier makes no HTTP calls, connects no provider,
 does not send email, and does not change `www/` runtime or static routes. The checked-in
