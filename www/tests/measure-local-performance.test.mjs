@@ -1981,6 +1981,10 @@ test("SearchConsoleValidator_RejectsInvalidHomepageInspectionAndReportsCanonical
     "Page is not indexed: Blocked by robots.txt",
     "Page is not indexed: Excluded by 'noindex' tag",
     "Page is not indexed: Duplicate, Google chose different canonical than user",
+    "URL is not on Google: Blocked due to access forbidden (403)",
+    "Page is not indexed: Blocked due to unauthorized request (401)",
+    "URL is not on Google: Blocked due to other 4xx issue (4xx)",
+    "Page is not indexed: Duplicate without user-selected canonical",
   ]) {
     const report = await validateSearchConsoleSnapshot(
       createSearchConsoleSnapshot({
@@ -2020,6 +2024,11 @@ test("SearchConsoleValidator_ClassifiesBareHomepageNonIndexedStatuses", async ()
     "Excluded by 'noindex' tag",
     "Duplicate, Google chose different canonical than user",
     "Canonical mismatch",
+    "Blocked due to access forbidden (403)",
+    "Blocked due to unauthorized request (401)",
+    "Blocked due to other 4xx issue (4xx)",
+    "Blocked due to other 4xx issue (429)",
+    "Duplicate without user-selected canonical",
   ];
 
   for (const status of [...nonDefectiveStatuses, ...defectiveStatuses]) {

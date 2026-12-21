@@ -1521,7 +1521,7 @@ function isHealthyAlternateAliasStatus(statusText, protocol) {
 }
 
 function isHomepageCrawlDefect(statusText) {
-  return /\b(?:404|5\d\d|soft 404|server error|blocked by robots\.txt|noindex|canonical mismatch|duplicate, google chose different canonical than user|redirect error|page with redirect)\b/i.test(
+  return /\b(?:404|5\d\d|soft 404|server error|blocked by robots\.txt|blocked due to|noindex|canonical mismatch|duplicate, google chose different canonical than user|duplicate without user-selected canonical|redirect error|page with redirect)\b/i.test(
     statusText
   );
 }
