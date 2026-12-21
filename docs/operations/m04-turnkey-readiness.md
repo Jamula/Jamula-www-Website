@@ -113,13 +113,18 @@ inputs, not equal to CRM operator seats).
   to either scheduler).
 - **Live M01 mailbox & DMARC prerequisite check (`2026-12-10 UTC`):** Read-only
   Exchange Online recipient inspection and public DNS checks confirmed both
-  `spam@jamula.net` and `hello@jamula.net` currently report
+  `spam@jamula.net` and `hello@jamula.net` then reported
   `provisioned = false` in Exchange Online and both `_dmarc.jamula.net` and
-  `_dmarc.jamula.com` TXT records are missing. Provisioning the commercially
-  permitted inquiry/fallback mailbox (`spam@jamula.net` and/or `#181`
-  `hello@jamula.net`), publishing `_dmarc.jamula.net` and `_dmarc.jamula.com`,
-  and verifying live round-trip delivery are mandatory before activating the
-  scheduling/CRM accessible email fallback (`M04-G00`).
+  `_dmarc.jamula.com` TXT records were missing. M01 separately requires the
+  commercially permitted inquiry mailbox (`spam@jamula.net` and/or `#181`
+  `hello@jamula.net`), both Jamula `_dmarc` records, and live round-trip
+  delivery. M04 `M04-G00` independently requires a commercially permitted
+  equal-service fallback: if M04 uses a Jamula address, these M01 observations
+  must be remediated and delivery verified for that address/domain; if Cyrus
+  authorizes an alternative commercial mailbox, M04 must verify that mailbox's
+  applicable domain controls and round-trip delivery instead. M04 may proceed
+  with that separately verified alternative without waiting for M01 closure;
+  no website copy change is authorized here.
 
 ### 1.1 Symmetric CRM and scheduling gate-by-gate matrix
 
@@ -222,10 +227,12 @@ without coupling `www/` to third-party scripts:
      and `hello@jamula.net` currently `provisioned = false` in Exchange Online**
      and **both `_dmarc.jamula.net` and `_dmarc.jamula.com` TXT records
      missing**. Neither address may be relied upon as an active Phase 2
-     scheduling/CRM accessible fallback until Exchange Online mailbox/alias
-     provisioning (under commercially permitted licensing), `_dmarc.jamula.net`
-     and `_dmarc.jamula.com` DNS publication, and owner-verified live
-     inbound/outbound delivery pass.
+     scheduling/CRM accessible fallback until commercially permitted mailbox/alias
+     provisioning, applicable Jamula DMARC publication, and owner-verified live
+     inbound/outbound delivery pass for the address/domain used. M01 retains its
+     separate two-domain remediation; M04 may instead use a Cyrus-authorized
+     commercially permitted alternative with independent delivery/DMARC evidence
+     without waiting for M01 closure.
    - **`hello@jamula.net` cutover gate (`#181` / `M01.05`):** `#186` references
      `hello@jamula.net` as the target executive inquiry/fallback alias, **but**
      `hello@jamula.net` MUST NOT be published in `www/` or external templates

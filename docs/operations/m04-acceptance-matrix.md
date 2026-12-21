@@ -7,8 +7,10 @@
 (`M04.02`, synthetic booking/CRM rehearsal). [#187](https://github.com/Jamula/Jamula-www-Website/issues/187)
 was formerly `M04.02`; it is now independent M08 hosted invoicing (`M08.01`), with `#255` rehearsal.
 The [current milestone map](../roadmap/current-roadmap.md#independent-product-outcome-milestones-2026-12-19-utc) is authoritative: `#193` no longer depends on `#187`, CPA/acquirer/broker gates, or M01 milestone completion. M04 requires its own verified equal-service commercial email fallback, `#256` synthetic rehearsal and an owner-authorized non-customer production-readiness check. The historical combined packet below is retained; its payment rows belong to M08, which requires its own `#255` rehearsal and non-customer readiness check.
-**Checkpoint:** `2026-12-20 UTC`; the historical `2026-12-12 UTC` checkpoint
-and its evidence classifications are retained below.
+**Official-source checkpoint:** `2026-12-20 UTC`; the historical
+`2026-12-12 UTC` checkpoint and its evidence classifications are retained below.
+**Repository reconciliation:** `2026-12-21 UTC`, distinct from the official
+vendor-source reads.
 **Repository baseline:** `main` `0bc71dbc17caf37c53f0ff1a645d8317dd56dfe0`;
 the qualification packet was merged in [#241](https://github.com/Jamula/Jamula-www-Website/pull/241)
 at head `a9a1b2bd249388d7cd0727d631ae33bc7f0d17d0`. The final review raised
@@ -43,7 +45,7 @@ payments.
 
 ## 2. Prerequisite state
 
-As observed on `2026-12-20 UTC`,
+As observed during the `2026-12-21 UTC` repository reconciliation,
 [#186](https://github.com/Jamula/Jamula-www-Website/issues/186),
 [#193](https://github.com/Jamula/Jamula-www-Website/issues/193), and
 [#256](https://github.com/Jamula/Jamula-www-Website/issues/256) are **open**.
@@ -96,23 +98,27 @@ acceptance criteria. `#187` / `#255` are separate M08 issues, not M04 prerequisi
 
 ## 4. Safe current operating posture
 
-Until every gate above is recorded:
+Until the applicable M04 gates (`M04-G00` through `M04-G03`, `M04-G09` and
+`#256` evidence) are recorded:
 
-- keep `www/` static and free of CRM, booking, and payment scripts, iframes,
-  hosted-payment forms, custom middleware, or credential stores;
+- keep `www/` static and free of CRM/booking scripts, iframes, custom middleware,
+  or credential stores; the existing no-payment-code boundary is separate and
+  remains unchanged;
 - before M04 gates `M04-G00` through `M04-G03` and `#256` evidence are
   recorded, do not create or configure production CRM or scheduling accounts
   under this issue; after those gates are recorded, the separately Cyrus-authorized `M04-G09`
   configuration and readiness check may use only synthetic, non-customer data
-  and must keep real customer data disabled; M08 accounts/payments are separate;
-- do not publish a booking or payment URL, accept live client payment, or ingest
-  real client data;
-- do not describe the DPA, privacy, export/deletion, or reconciliation runbooks
-  as approved;
-- do not rely on the current analytics-only `/privacy/` notice for Phase 2-4
-  processing; and
+  and must keep real customer data disabled;
+- do not publish an M04 booking URL or ingest real client data;
+- do not describe the M04 DPA, privacy or export/deletion runbooks as approved;
+- do not rely on the current analytics-only `/privacy/` notice for Phase 2
+  CRM/scheduling processing; and
 - keep the issue and `M04` milestone open until the exact external evidence and
   human decisions exist.
+
+M08 `#187` / `#255` own their separate payment activation, accounting approvals,
+professional gates and `M08-G09`; none is an M04 prerequisite, and M04 does not
+authorize or block M08 activation.
 
 ## 4.1 Dated official-source checkpoint (`2026-12-20 UTC`)
 

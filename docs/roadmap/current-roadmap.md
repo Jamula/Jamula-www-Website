@@ -49,9 +49,12 @@ flowchart TD
   M02DONE --> M03DONE["M03 Closed Baseline (#108, #115, #116, #119, #207)<br/>Manifest · 127.0.0.1 MCP · Quotas/OTel · Hosting Probe · MBR Dry Run"]
   M03DONE --> M03G["M03.99 Open (#120)<br/>Exact-Artifact Human/RAI Gate (Public Hosting Blocked)"]
 
-  M04OPS["M04.01 Open (#186)<br/>CRM/scheduler selection + commercial fallback"] --> M04G["M04.99 Open (#193)<br/>Owner CRM/scheduling gate"]
-  M04REH["M04.02 Open (#256)<br/>Synthetic booking/CRM rehearsal"] --> M04G
-  M08OPS["M08.01 Open (#187)<br/>Independent hosted invoicing"] --> M08REH["M08.02 Open (#255)<br/>Independent synthetic payment rehearsal"]
+  M04OPS["M04.01 Open (#186)<br/>Candidate qualification + commercial fallback"] --> M04REH["M04.02 Open (#256)<br/>Synthetic booking/CRM rehearsal"]
+  M04REH --> M04FINAL["M04.01 Open (#186)<br/>Final selection after evidence"]
+  M04REH --> M04G["M04.99 Open (#193)<br/>Owner CRM/scheduling gate"]
+  M04FINAL --> M04G
+  M08OPS["M08.01 Open (#187)<br/>Candidate qualification + professional gates"] --> M08REH["M08.02 Open (#255)<br/>Independent synthetic payment rehearsal"]
+  M08REH --> M08FINAL["M08.01 Open (#187)<br/>Final selection + owner readiness/activation"]
 
   M02DONE --> M05DONE["M05 Closed (#189, #188, #194)<br/>7-Project .NET 11 Aspire + Bicep/ARM + RAI-04 Dossier (#219)"]
 ```
