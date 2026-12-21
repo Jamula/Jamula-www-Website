@@ -62,8 +62,16 @@ This checkpoint is repository preparation only; it does not close `#187`.
 | Hosted provider and accounting/bank path | **Blocked:** Stripe + QBO Connector are candidates only. Cyrus must select the provider, exact QBO company/edition/seats and bank/settlement account path, and name the operator and independent reviewer. |
 | Commercial terms and DPA/privacy | **Blocked:** public Stripe price and DPA observations are not a dated Jamula quote or approved contract. Record exact products/plan/region, fees, seat/add-on cost, spend ceiling, accounting/bank terms and applicable DPA/privacy dispositions in a restricted evidence record. |
 | Professional gates | **Blocked:** active Washington/multistate CPA, qualified payments/consumer/privacy counsel, acquirer/payment brands or QSA, and Washington-licensed commercial broker when applicable have not recorded dispositions; scope and conditions must be exact. |
-| `#255` synthetic rehearsal | **Separate owner; not duplicated here:** [#255](https://github.com/Jamula/Jamula-www-Website/issues/255) owns invoice/Payment Link -> processor -> ledger -> bank, refunds, disputes, cancellation, replay, and accessible fallback evidence. The assignment is not a pass; sanitized evidence and independent review must be attached to `#187`. |
+| `#255` synthetic rehearsal | **Separate issue; not duplicated here:** [#255](https://github.com/Jamula/Jamula-www-Website/issues/255) owns invoice/Payment Link -> processor -> ledger -> bank, refunds, disputes, cancellation, replay, and accessible fallback evidence. The assignment is not a pass; sanitized evidence and independent review must be attached to `#187`. |
 | Non-customer production readiness and activation | **Blocked:** after applicable gates and `#255` evidence, Cyrus must separately authorize a non-customer check of the exact selected production configuration, with real customers and live funds still disabled. Cyrus then records exact-SHA and separately scoped activation approval before live client payments. |
+
+The repository now also has a deterministic [M08 offline payment rehearsal
+fixture](../../scripts/mbr/README.md#m08-offline-hosted-payment-fixture---verify-payment-rehearsal).
+It checks synthetic payment-link limit/configuration, delayed original-payment
+settlement, repeated event and export behavior, a distinct unpaid cancellation,
+and optional three-way refund/dispute data; it does not perform a provider
+rehearsal or test accessibility. The fixture explicitly records accessibility
+as `not_tested`; the following gates remain separate and open.
 
 The independently assigned `#186` and `#193` work is not duplicated here.
 PR [#266](https://github.com/Jamula/Jamula-www-Website/pull/266) is
@@ -269,13 +277,15 @@ The authoritative operating procedure is
 Run the local-only verifier against sanitized files kept outside Git:
 
 ```powershell
-dotnet run --project scripts\mbr\JamulaMbr.csproj --configuration Release -- --verify-reconciliation scripts\mbr\.local\reconciliation-sample.json
+dotnet run --project scripts\mbr\JamulaMbr.csproj --configuration Release -- --verify-reconciliation .local\reconciliation-sample.json
 ```
 
 The verifier is supporting control code, not proof of source-account or live
 merchant provenance. The reconciler and independent reviewer must verify Stripe
 account/mode, QBO company, bank account, contiguous prior cutoff, and carried
 forward pending/in-transit/open exceptions against the authoritative exports.
+Relative CLI paths are resolved from `scripts/mbr/`; use an absolute path for
+an extract elsewhere.
 
 ## 5. Disposable rehearsal evidence required before activation
 
@@ -308,6 +318,12 @@ non-personal data:
   settlement under the one-currency, contiguous-cutoff rules.
 - [ ] `--verify-reconciliation` exits `0` for a clean sanitized extract and
       emits `SEV-1` without echoing input for a prohibited-data drill.
+- [ ] `--verify-payment-rehearsal` validates the checked-in synthetic fixture;
+      record that as offline control evidence only. Independently verify real
+      provider delivery, the same-invoice original-payment tie, deactivation,
+      second-visit rejection, delayed-payment behavior, and no duplicate export
+      posting in the separately authorized disposable rehearsal. Do not report
+      a passing offline fixture as hosted payment or accessibility evidence.
 - [ ] Full hosted invoice, Payment Link, and portal journeys pass the approved
       keyboard, NVDA/VoiceOver/JAWS, forced-colors, 400% zoom, and 320 CSS
       pixel reflow matrix; a CPA-approved non-card fallback has equal service.
@@ -337,7 +353,7 @@ prerequisites, outcome, conditions, date, expiry, and re-review trigger.
 | `M04-G05` | Qualified payments/consumer/privacy counsel approves Stripe/QBO terms, DPA roles/transfers, recurring assent, cancellation/refund, bearer-link, sanctions/KYC, and privacy notices | **Open — counsel disposition absent** |
 | `M04-G06` | Active Washington/multistate-qualified CPA signs the tax, gross-versus-net, fee, deposit/retainer, revenue-recognition, refund, dispute, and chart-of-accounts memorandum | **Open — CPA disposition and mapping absent** |
 | `M04-G07` | Washington-licensed commercial insurance broker documents applicable cyber/E&O/crime/payment exclusions, limits, and quotes | **Open — broker disposition absent** |
-| `M04-G08` / `#255` | Authorized payment operator and independent reviewer complete the disposable test, direct connector, payout, accessibility, export, zero-PAN, and CLI rehearsal; `#255` owns rehearsal delivery and `#187` records the evidence | **Open — only the offline verifier has repository evidence; no `#255` result recorded** |
+| `M04-G08` / `#255` | Authorized payment operator and independent reviewer complete the disposable test, direct connector, payout, accessibility, export, zero-PAN, and CLI rehearsal; `#255` owns rehearsal delivery and `#187` records the evidence | **Open — offline verifier and synthetic fixture only; no external `#255` result or independent review recorded** |
 | Funding and coverage | Cyrus funds the separated 24x7 payment/accounting/fraud response model and reconciliation labor; current workload cost sensitivities are not approval | **Open** |
 | `M08-G09` readiness / activation (historical alias `M04-G09`) | Cyrus separately authorizes a non-customer production-configuration readiness check, then signs the exact final artifact SHA and records explicit live activation scope only after all prior evidence is complete; current M04 `M04-G09` is not an M08 gate | **Open — no production-readiness or activation approval; live client payments prohibited** |
 

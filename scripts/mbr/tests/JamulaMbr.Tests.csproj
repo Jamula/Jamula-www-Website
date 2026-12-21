@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\JamulaMbr.csproj" />
+    <None Update="payment-rehearsal.fixture.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

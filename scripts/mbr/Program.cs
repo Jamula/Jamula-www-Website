@@ -44,9 +44,14 @@ if (args.Length == 2 && args[0] == "--verify-reconciliation")
     return await OperationsEvidence.RunVerifyReconciliationCliAsync(
         args[1], json, Console.Out, Console.Error, CancellationToken.None);
 }
+if (args.Length == 2 && args[0] == "--verify-payment-rehearsal")
+{
+    return await OperationsEvidence.RunVerifyPaymentRehearsalCliAsync(
+        args[1], json, Console.Out, Console.Error, CancellationToken.None);
+}
 if (args.Length != 0)
 {
-    Console.Error.WriteLine("Usage: dotnet run [-- --snapshot YYYY-MM | --verify-reconciliation <json-path>]");
+    Console.Error.WriteLine("Usage: dotnet run [-- --snapshot YYYY-MM | --verify-reconciliation <json-path> | --verify-payment-rehearsal <json-path>]");
     return 2;
 }
 

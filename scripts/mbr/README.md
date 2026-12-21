@@ -268,22 +268,25 @@ repository-scoped `.local\mcp-ops-YYYY-MM.json` file for the monthly
 ## M04 local-only zero-PAN 3-way payment reconciliation verifier (`--verify-reconciliation`)
 
 To support [#187](https://github.com/Jamula/Jamula-www-Website/issues/187)
-(`M04.02`) and [#193](https://github.com/Jamula/Jamula-www-Website/issues/193)
-(`M04.99`) without adding custom backend or `www/` middleware, `JamulaMbr`
+(`M08.01`; historically `M04.02`) and the historical
+[#193](https://github.com/Jamula/Jamula-www-Website/issues/193) runbook
+without adding custom backend or `www/` middleware, `JamulaMbr`
 provides an offline, local-only operator CLI mode that deterministically
 verifies 3-way processor-to-accounting-to-bank reconciliation extracts. See
 [M04 turnkey operations readiness](../../docs/operations/m04-turnkey-readiness.md)
+and the [M08 Stripe runbook](../../docs/payments/stripe-hosted-billing-runbook.md)
 for governing professional, owner, and operational gates.
 
 From the repository root:
 
 ```powershell
-dotnet run --project scripts\mbr\JamulaMbr.csproj --configuration Release -- --verify-reconciliation scripts\mbr\.local\reconciliation-sample.json
+dotnet run --project scripts\mbr\JamulaMbr.csproj --configuration Release -- --verify-reconciliation .local\reconciliation-sample.json
 ```
 
 Keep real or sandbox extracts strictly inside gitignored local or restricted
 operator storage — **never commit financial exports, customer PII, or payment
-identifiers to Git**.
+identifiers to Git**. `dotnet run --project` resolves relative input paths
+from `scripts/mbr/`; use an absolute path for files elsewhere.
 
 ### Guardrails and exit codes
 
@@ -434,6 +437,55 @@ Synthetic schema example (documentation only, opaque IDs):
   ]
 }
 ```
+
+### M08 offline hosted-payment fixture (`--verify-payment-rehearsal`)
+
+[#255](https://github.com/Jamula/Jamula-www-Website/issues/255) owns the
+synthetic hosted-payment journey; [#187](https://github.com/Jamula/Jamula-www-Website/issues/187)
+owns qualification and gates. The checked-in synthetic
+[payment rehearsal fixture](tests/payment-rehearsal.fixture.json) adds a safe,
+repeatable offline control without connecting Stripe, QuickBooks, a bank, or
+any account. Run from the repository root:
+
+```powershell
+dotnet run --project scripts\mbr\JamulaMbr.csproj --configuration Release -- --verify-payment-rehearsal tests\payment-rehearsal.fixture.json
+```
+
+- This separate command accepts only `test` or `sandbox` top-level mode; `live`
+  is rejected. It applies the same strict JSON and zero-PAN/credential guard
+  recursively, including nested reconciliation input; output never echoes
+  prohibited material. It accepts opaque IDs only; never put a bearer URL,
+  customer data, a credential, or an actual financial export in Git.
+- `paymentLink` requires invoice-specific fixed USD amount, customer scope,
+  private delivery and configured Dashboard limit `1`. `observations` prove
+  checkout completion (distinct from final settlement), deactivation, rejection
+  of a second visit, and settlement of the **original** payment. An explicit
+  `replayOf` references the original checkout event ID and must retain the
+  original payment ID and checkout-time settlement state; repeated copies are
+  ignored and do not increment checkout completions. A second distinct checkout
+  is quarantined, including while the original payment is pending.
+- Optional `cancellation` describes a **distinct unpaid** invoice/link and
+  checks void/inactive states, canceled or not-applicable subscription, zero
+  remaining unpaid invoices and disabled portal replacement payment. It must
+  never void the primary settled invoice; a separate fixture case is required.
+- Optional `fallback` checks a non-card, equal-service route available before
+  payment. `keyboardStatus` and `screenReaderStatus` are strictly
+  `not_tested`, `passed`, or `failed`. The checked-in fixture explicitly uses
+  `not_tested`; operator-reported failure quarantines, and an operator-reported
+  pass is never independent accessibility or WCAG evidence.
+- Optional nested `reconciliation` runs the existing three-way verifier and
+  ties the original payment to exactly one settled processor charge for that
+  invoice. The fixture includes a retained-fee refund, won dispute, payout and
+  synthetic bank deposit; replaying an export row is quarantined rather than
+  double-counted. Missing nested data is reported as absent, not as a pass.
+- Exit `0` means only that supplied offline checks passed; exit `1` means
+  quarantine or input failure. The result explicitly reports
+  `accessibilityEvidenceStatus`, `replayDisposition`, checkout/replay counts
+  and nested reconciliation status when supplied. The offline fixture does
+  **not** verify an actual hosted page, provider configuration, connector,
+  bank path, screen reader, or owner/professional approval. The real rehearsal
+  still requires independently reviewed sanitized evidence in the restricted
+  operator store, attached to [#187](https://github.com/Jamula/Jamula-www-Website/issues/187).
 
 ## Verify offline
 
