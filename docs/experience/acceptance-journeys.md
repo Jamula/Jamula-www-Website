@@ -66,6 +66,10 @@ For every journey:
 - Core meaning and links remain available with JavaScript disabled.
 - Page title, description, canonical, heading, internal links, and structured data accurately match visible content.
 
+The [#254 visitor inquiry evidence packet](visitor-inquiry-evidence.md) records
+the dated exact candidate and automated keyboard/no-JavaScript fixture separately
+from outstanding independent visitor and manual assistive-technology evidence.
+
 ### J-02 — Submit contact inquiry and recover from errors (Phase 1)
 
 **Fixture:** missing required values, malformed email, valid inquiry, simulated network timeout, duplicate activation, anti-spam challenge.

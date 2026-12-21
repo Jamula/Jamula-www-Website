@@ -444,6 +444,10 @@
     {
       "path": "www/tests/verify-wcag-cls.test.mjs",
       "reason": "Test-only source; its assertions are not product behavior."
+    },
+    {
+      "path": "www/tests/visitor-journey.browser.mjs",
+      "reason": "Opt-in loopback Chromium visitor-journey fixture; its assertions are not shipped browser code or manual assistive-technology evidence."
     }
   ]
 }

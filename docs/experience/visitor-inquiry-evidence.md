@@ -1,0 +1,63 @@
+# Visitor comprehension and inquiry evidence (#254)
+
+**Issue:** [#254](https://github.com/Jamula/Jamula-www-Website/issues/254)
+
+**Date:** `2026-12-21 UTC`
+
+**Candidate:** `e017603569d738c48d4da210504c82b55c93ae15` (the source tested here, not an owner approval or a new deployment)
+
+**Scope:** Current owner-approved homepage and direct-email path; J-01 and the applicable current J-02 direct-email path in [acceptance journeys](acceptance-journeys.md). The historical contact-form/anti-spam fixture is out of scope.
+
+## Repository-side evidence
+
+The candidate homepage and publication manifest are byte-identical to live
+[`v0.1.0`](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
+(`e753976bed605d3a59a1d971a57ff6f678e43a37`). The Git blobs are
+`eb8d6b8ed64dd6e8e822d9c751f3d10999b3b861` (`www/src/pages/index.astro`) and
+`7bf45adae310d4d6222edbd701b37ac81c3f1f51` (`www/src/content/publication-manifest.json`).
+The [manifest](../../www/src/content/publication-manifest.json) binds the visible
+link and fallback to `spam@jamula.net`; the link name is `Contact Jamula, Inc.`
+This establishes the tested source and published wording, not mailbox delivery.
+
+The opt-in [Chromium fixture](../../www/tests/visitor-journey.browser.mjs) ran
+against a loopback static server with external browser requests blocked and
+Chromium `160.0.4443.27` (installed Microsoft Edge executable; no manual
+assistive technology). It passed `5/5` Node tests, including:
+
+| Fixture | Observed result |
+| --- | --- |
+| `1280x720` and `320x640` CSS pixels, JavaScript enabled, reduced motion | From a fresh page, the first Tab focused `Skip to main content` with visible outline; Enter targeted `main-content`. In a new navigation, Tab order reached `Contact Jamula, Inc.` after the header links and lower-commitment re-read link; the inquiry had visible focus. Enter activated the expected `mailto:spam@jamula.net` only inside an intercepted click; no mail was sent. |
+| `1280x720` and `320x640` CSS pixels, JavaScript disabled | The `h1` exposed `AI strategy.`, `Custom software.`, and `Cloud consulting.`; the unique named inquiry link and the visible copyable `spam@jamula.net` fallback matched the manifest. The no-script analytics-off notice was visible, consent controls were hidden, and keyboard navigation reached skip/main and the inquiry with visible focus. No horizontal document overflow was observed. |
+| `320` CSS pixels | This is a 400%-equivalent reflow viewport, not an actual browser zoom test. The fixture checks link/fallback visibility, focus, and document overflow; it does not claim full manual reflow or WCAG conformance. |
+
+Run from the repository root after `npm --prefix www ci` and `npm --prefix www run build`:
+
+```powershell
+$env:JAMULA_BROWSER_EGRESS_ISOLATION_ACK = "1"
+node --test www/tests/visitor-journey.browser.mjs
+```
+
+The acknowledgement is for independently enforced browser egress isolation; the
+fixture itself restricts Chromium via a dead proxy, host resolver rules and
+loopback-only Playwright request routing. The existing
+[required PR workflow](../../.github/workflows/required-pr-validation.yml) also
+runs it in its `--network=none` container alongside the existing automated
+WCAG/CLS checks. The related static tests are
+`node --test www/tests/homepage-contact.test.mjs www/tests/verify-wcag-cls.test.mjs`;
+they passed `10/10` on the same candidate. No external email, live account,
+analytics, or personal data was used.
+
+## Outstanding issue gates
+
+| Gate | Status / required action |
+| --- | --- |
+| Independent visitor comprehension | **Not executed.** Have a prospective visitor unfamiliar with the page identify the three offer categories and reach inquiry without instruction; record date, exact SHA, browser/OS, sanitized observations and tester. The automated heading assertion is not visitor comprehension evidence. |
+| Manual screen reader | **Not executed.** Record NVDA/Firefox and VoiceOver/Safari, or explicitly owner-approved named equivalents with rationale. Capture heading/navigation/link name, focus behavior and visible/copyable fallback for each; do not treat Chromium automation as assistive-technology evidence. |
+| Manual zoom/reflow | **Not executed.** Record 400% zoom and/or 320 CSS-pixel equivalent with actual browser/OS, focus/link name, fallback and any loss of content/function. The automated 320 CSS-pixel check alone does not close this gate. |
+| Inquiry delivery | **Separate external gate.** The current inquiry address remains subject to `#181`/`#209`; do not mark delivery passed. The visible link and plain-text address match the publication manifest, but no email send was performed here. |
+| Critical/high/task-blocking findings | **No automated defect found in this fixture; manual status unknown.** Record zero critical/high/task-blocking defects only after applicable manual checks, or link a focused remediation issue and keep `#254` open. No WCAG conformance or public wording change is claimed. |
+
+The fixture and this packet do not replace the independently reviewed manual
+evidence or Cyrus's phase disposition. The existing [production readiness
+record](../operations/production-readiness.md) retains its separate automated
+gate and limitations; do not duplicate it as manual evidence.

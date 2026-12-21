@@ -120,3 +120,30 @@ Rehearsed offline without live Azure calls, secrets, or spend via `node --test .
 - Exercised deterministic release-asset packaging (`packageReleaseAsset` into non-hidden `release-assets/`), end-to-end `.NET` `PreviewArtifactValidator` extraction (`validate-artifact`) proving byte-for-byte restoration of `release.json` and static assets, tampered SHA-256 rejection (`verifyRollbackAsset` and `verify-artifact-digest`), `--source-ref refs/heads/main --source-digest <target_sha>` SLSA attestation binding, missing/expired release-asset and Actions-artifact rejection (`selectRelease`), bounded-retry dual-site + 4-custom-host verification (`verifyProductionSite` and `production-deployment.mjs verify-hosts` / `verifyLiveHostsMetadata`), atomic `material`-only release-asset attachment (`gh release create` without `gh release upload` on immutable releases), and `planDualSiteRecovery` exact-artifact rollback mode (`rollbackArtifactAvailable: true` and `isRollback: true`).
 - Verified `publish` never writes tags or GitHub Releases on partial success (`no-tag-on-partial-success`), also confirmed live on `2026-12-07` across runs `47732477908` (skipped `publish` on `net` verification failure) and `47732869212` (converged dual-site `v0.1.0` publication).
 - Verified orphan-tag fail-closed behavior (`status: "orphan-tag-conflict"` / `Release tag without a published release`), both-apps-failed inspection requirement (`status: "unverified-live-state"`), and forward-retry vs. exact-artifact rollback vs. source-recovery classification.
+
+### Disposable `v0.1.0` source-recovery preparation (#244)
+
+**Observed:** `2026-12-21 UTC`; [#244](https://github.com/Jamula/Jamula-www-Website/issues/244) remains open. This is offline repository preparation, not a reviewed main revert, production dispatch, live verification, or owner decline. It does not satisfy the owner-decline requirement unless Cyrus explicitly records a decline on `#244`.
+
+- Extracted only `www/` and `.github/scripts/release.mjs` from exact source `e753976bed605d3a59a1d971a57ff6f678e43a37` into a disposable directory outside the checkout; no Git branch or worktree was created or changed. The exact release commit was already available locally.
+- `npm --prefix "$recovery/www" ci` installed the historical lockfile (`326` packages). `npm --prefix "$recovery/www" run build` with `PUBLIC_RELEASE_VERSION=0.1.0` rebuilt the exact historical source without live Azure calls or secrets.
+- From `$recovery/www`: `node scripts/test_built_site.mjs` passed `55/55`; `node --test "tests/*.test.mjs"` passed `116/116`. These are historical offline contracts, not manual AT or live delivery.
+- From `$recovery`: `node .github/scripts/release.mjs write www/dist/release.json 0.1.0 e753976bed605d3a59a1d971a57ff6f678e43a37 47732869212 1` followed by `node .github/scripts/release.mjs verify www/dist/release.json 0.1.0 e753976bed605d3a59a1d971a57ff6f678e43a37 47732869212 1` passed. The output was `{"version":"0.1.0","revision":"e753976bed605d3a59a1d971a57ff6f678e43a37","run":"47732869212","attempt":"1"}`. The original run/attempt were replayed as reference values; this offline write did not create a workflow run, prove live identity or recover the original attestation.
+- `gh release view v0.1.0 --repo Jamula/Jamula-www-Website --json tagName,assets,publishedAt` returned `assets: []` and publication `2026-12-07T02:04:13Z`. The original Actions artifact is outside its recorded 5-day expiry (`2026-12-12T02:02:20Z`). No permanent release asset is available and no exact-artifact rollback is claimed. The original attested digest `sha256:b397cfa988c1dc55fc85006834b9fa80bc472de24c686d2fbc09d2c252da4906` is historical evidence only, not a claim that the disposable build or metadata are byte-identical.
+
+Disposable extraction (PowerShell; `$recovery` is an empty directory outside the checkout):
+
+```powershell
+git archive --format=tar e753976bed605d3a59a1d971a57ff6f678e43a37 www .github/scripts/release.mjs |
+  tar -xf - -C $recovery
+```
+
+If Cyrus explicitly declines a material dispatch, `#244` still requires a
+reviewed disposable source-recovery rehearsal and a recorded disposition. The
+operational fallback remains a reviewed `main` revert plus an independently
+owner-authorized `change_type=fix` source rebuild. A later `fix` identifies its
+new deployment SHA/run/attempt and cannot claim the original revision or
+artifact digest. If Cyrus instead authorizes material publication, the
+resulting immutable release must attach both `.zip` and `.sha256`, and all four
+custom hosts must be verified against it. Neither production dispatch nor DNS
+or account mutation was authorized or performed here.
