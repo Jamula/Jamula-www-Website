@@ -61,3 +61,22 @@ The fixture and this packet do not replace the independently reviewed manual
 evidence or Cyrus's phase disposition. The existing [production readiness
 record](../operations/production-readiness.md) retains its separate automated
 gate and limitations; do not duplicate it as manual evidence.
+
+## Direct inquiry navigation gap and remediation
+
+The primary navigation did not expose a direct inquiry route: a visitor had to
+reach the end of the homepage or know the section order. The existing automated
+fixture found the contact only after the header links and the lower-commitment
+re-read link. The focused remediation reuses the already published visible
+label `Contact Jamula, Inc.` as the first primary-navigation link and targets
+the existing `mailto:` link through `/#contact`. The email, plain-text fallback
+and analytics tracking are unchanged. The native fragment focuses the existing
+link without JavaScript; scroll spacing keeps its outline clear of the viewport
+edge at 320 CSS pixels. From another page the header still links to the home
+inquiry target.
+
+The browser fixture now checks the shortcut in Chromium at `1280x720` and
+`320x640` CSS pixels, with JavaScript both enabled and disabled, and verifies
+visible focus on the inquiry after Enter. The email activation remains
+intercepted in the fixture; no email is sent. These checks are not independent
+visitor or manual assistive-technology evidence and do not close `#254`.

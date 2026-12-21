@@ -101,6 +101,7 @@ test("homepage publishes only the approved contact link and exact label", () => 
   assert.equal(contactLinks.length, 1);
   const [link] = contactLinks;
   assert.equal(link.attrs.href, `mailto:${inquiryEmail}`);
+  assert.equal(link.attrs.id, "contact");
   assert.ok("data-analytics-contact" in link.attrs);
   assert.equal(renderedText(link.node).trim(), `Contact ${manifest.baseline.operatorName}`);
   for (const forbidden of ["aria-label", "aria-hidden", "tabindex", "target", "hidden", "style"]) {
@@ -110,6 +111,25 @@ test("homepage publishes only the approved contact link and exact label", () => 
     link.ancestors.some((ancestor) => hasHiddenOrStyleAttr(ancestor.attrs)),
     false
   );
+});
+
+test("homepage primary navigation reaches the inquiry target with the existing approved label", () => {
+  const navigation = renderedElements.find(
+    (entry) => entry.tag === "nav" && entry.attrs["aria-label"] === "Primary navigation"
+  );
+  assert.ok(navigation);
+  const links = renderedElements.filter(
+    (entry) =>
+      entry.tag === "a" &&
+      entry.ancestors.some((ancestor) => ancestor === navigation) &&
+      entry.attrs.href === "/#contact"
+  );
+  assert.equal(links.length, 1);
+  assert.equal(renderedText(links[0].node).trim(), `Contact ${manifest.baseline.operatorName}`);
+  assert.equal(renderedElements.filter((entry) => entry.attrs.id === "contact").length, 1);
+  const [contact] = renderedElements.filter((entry) => entry.attrs.id === "contact");
+  assert.equal(contact.tag, "a");
+  assert.equal(contact.attrs.href, `mailto:${manifest.baseline.inquiryEmail}`);
 });
 
 test("homepage provides a visible copyable address when no mail app opens", () => {

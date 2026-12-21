@@ -37,7 +37,7 @@ async function openHome(browser, origin, options) {
 }
 
 async function visibleInquiry(page) {
-  const inquiry = page.getByRole("link", { name: inquiryName, exact: true });
+  const inquiry = page.getByRole("main").getByRole("link", { name: inquiryName, exact: true });
   assert.equal(await inquiry.count(), 1);
   assert.equal(await inquiry.getAttribute("href"), `mailto:${email}`);
   assert.equal(await inquiry.isVisible(), true);
@@ -57,6 +57,15 @@ async function visibleInquiry(page) {
   assert.equal(await page.getByRole("main").count(), 1);
   assert.equal(await page.getByRole("navigation", { name: "Primary navigation" }).count(), 1);
   return inquiry;
+}
+
+async function navigationInquiry(page) {
+  const navigation = page.getByRole("navigation", { name: "Primary navigation" });
+  const link = navigation.getByRole("link", { name: inquiryName, exact: true });
+  assert.equal(await link.count(), 1);
+  assert.equal(await link.getAttribute("href"), "/#contact");
+  assert.equal(await link.isVisible(), true);
+  return link;
 }
 
 async function focusDetails(locator) {
@@ -140,11 +149,12 @@ test("homepage offers and inquiry are reachable with keyboard, no JavaScript, an
             await page.keyboard.press("Tab");
             const name = await page.evaluate(() => document.activeElement.textContent.trim());
             tabStops.push(name);
-            if (name === inquiryName) break;
+            if (await inquiry.evaluate((element) => element === document.activeElement)) break;
           }
           assert.deepEqual(tabStops, [
             "Skip to main content",
             "Jamula",
+            inquiryName,
             "The engagement",
             "Services",
             "Approach",
@@ -211,6 +221,61 @@ test("homepage offers and inquiry are reachable with keyboard, no JavaScript, an
           await context.close();
         }
       });
+
+      await t.test(
+        `${viewport.width} CSS pixels: primary contact shortcut with and without JavaScript`,
+        async () => {
+          for (const javaScriptEnabled of [true, false]) {
+            const { context, page, external } = await openHome(browser, server.origin, {
+              viewport,
+              javaScriptEnabled,
+              reducedMotion: "reduce",
+            });
+            try {
+              const shortcut = await navigationInquiry(page);
+              const inquiry = await visibleInquiry(page);
+              await page.keyboard.press("Tab");
+              await page.keyboard.press("Tab");
+              await page.keyboard.press("Tab");
+              assertVisibleFocus(await focusDetails(shortcut));
+              await page.keyboard.press("Enter");
+              await page.waitForURL(`${server.origin}/#contact`);
+              await page.waitForFunction(() => document.activeElement.id === "contact");
+              assertVisibleFocus(await focusDetails(inquiry));
+              const fallback = await page.locator(".next__email").boundingBox();
+              assert.ok(fallback?.y >= 0 && fallback.y + fallback.height <= viewport.height);
+              assert.equal(
+                await page.evaluate(
+                  () => document.documentElement.scrollWidth <= window.innerWidth
+                ),
+                true
+              );
+              if (javaScriptEnabled) {
+                const activated = [];
+                await page.exposeFunction("recordInquiryActivation", (href) =>
+                  activated.push(href)
+                );
+                await inquiry.evaluate((element) => {
+                  element.addEventListener("click", (event) => {
+                    event.preventDefault();
+                    window.recordInquiryActivation(element.href);
+                  });
+                });
+                await page.keyboard.press("Enter");
+                assert.deepEqual(activated, [`mailto:${email}`]);
+              }
+              assert.deepEqual(external, []);
+              await page.goto(`${server.origin}/tech/`, { waitUntil: "load" });
+              await (await navigationInquiry(page)).click();
+              await page.waitForURL(`${server.origin}/#contact`);
+              await page.waitForFunction(() => document.activeElement.id === "contact");
+              assertVisibleFocus(await focusDetails(await visibleInquiry(page)));
+            } finally {
+              await context.close();
+            }
+          }
+        }
+      );
     }
   } finally {
     await browser?.close();
