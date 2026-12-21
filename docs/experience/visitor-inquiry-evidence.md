@@ -77,6 +77,9 @@ inquiry target.
 
 The browser fixture now checks the shortcut in Chromium at `1280x720` and
 `320x640` CSS pixels, with JavaScript both enabled and disabled, and verifies
-visible focus on the inquiry after Enter. The email activation remains
-intercepted in the fixture; no email is sent. These checks are not independent
-visitor or manual assistive-technology evidence and do not close `#254`.
+visible focus on the inquiry after Enter. It also starts directly at `/tech/`
+in a fresh browser context and verifies that the same navigation link focuses
+the inquiry after the destination document loads, without relying on prior
+history restoration. The email activation remains intercepted in the fixture;
+no email is sent. These checks are not independent visitor or manual
+assistive-technology evidence and do not close `#254`.

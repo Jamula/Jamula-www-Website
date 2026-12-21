@@ -21,7 +21,7 @@ function executablePath() {
   return undefined;
 }
 
-async function openHome(browser, origin, options) {
+async function openPage(browser, origin, options, path = "/") {
   const context = await browser.newContext(options);
   const external = [];
   await context.route("**/*", (route) => {
@@ -31,7 +31,7 @@ async function openHome(browser, origin, options) {
     return route.abort("blockedbyclient");
   });
   const page = await context.newPage();
-  const response = await page.goto(`${origin}/`, { waitUntil: "load" });
+  const response = await page.goto(`${origin}${path}`, { waitUntil: "load" });
   assert.equal(response.status(), 200);
   return { context, page, external };
 }
@@ -129,7 +129,7 @@ test("homepage offers and inquiry are reachable with keyboard, no JavaScript, an
       { width: 320, height: 640 },
     ]) {
       await t.test(`${viewport.width} CSS pixels: keyboard from initial focus`, async () => {
-        const { context, page, external } = await openHome(browser, server.origin, {
+        const { context, page, external } = await openPage(browser, server.origin, {
           viewport,
           javaScriptEnabled: true,
           reducedMotion: "reduce",
@@ -181,7 +181,7 @@ test("homepage offers and inquiry are reachable with keyboard, no JavaScript, an
       });
 
       await t.test(`${viewport.width} CSS pixels: no-JavaScript fallback and reflow`, async () => {
-        const { context, page, external } = await openHome(browser, server.origin, {
+        const { context, page, external } = await openPage(browser, server.origin, {
           viewport,
           javaScriptEnabled: false,
         });
@@ -226,7 +226,7 @@ test("homepage offers and inquiry are reachable with keyboard, no JavaScript, an
         `${viewport.width} CSS pixels: primary contact shortcut with and without JavaScript`,
         async () => {
           for (const javaScriptEnabled of [true, false]) {
-            const { context, page, external } = await openHome(browser, server.origin, {
+            const { context, page, external } = await openPage(browser, server.origin, {
               viewport,
               javaScriptEnabled,
               reducedMotion: "reduce",
@@ -265,11 +265,25 @@ test("homepage offers and inquiry are reachable with keyboard, no JavaScript, an
                 assert.deepEqual(activated, [`mailto:${email}`]);
               }
               assert.deepEqual(external, []);
-              await page.goto(`${server.origin}/tech/`, { waitUntil: "load" });
-              await (await navigationInquiry(page)).click();
-              await page.waitForURL(`${server.origin}/#contact`);
-              await page.waitForFunction(() => document.activeElement.id === "contact");
-              assertVisibleFocus(await focusDetails(await visibleInquiry(page)));
+              // Start without an earlier /#contact entry that could restore focus from history.
+              const crossDocument = await openPage(
+                browser,
+                server.origin,
+                { viewport, javaScriptEnabled, reducedMotion: "reduce" },
+                "/tech/"
+              );
+              try {
+                await (await navigationInquiry(crossDocument.page)).click();
+                await crossDocument.page.waitForURL(`${server.origin}/#contact`);
+                await crossDocument.page.waitForLoadState("load");
+                await crossDocument.page.waitForFunction(
+                  () => document.activeElement.id === "contact"
+                );
+                assertVisibleFocus(await focusDetails(await visibleInquiry(crossDocument.page)));
+                assert.deepEqual(crossDocument.external, []);
+              } finally {
+                await crossDocument.context.close();
+              }
             } finally {
               await context.close();
             }
