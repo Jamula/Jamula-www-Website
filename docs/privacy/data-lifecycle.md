@@ -244,7 +244,9 @@ records. A later opt-in after stopping requires a clean document reload.
   observe actual GA4 reception with the production account and record the date,
   property, event names and minimized fields. Automated interception cannot
   substitute for either human assistive-technology observation or account
-  evidence.
+  evidence. The [M10 owner evidence capture checklist](../operations/m01-preflight-and-buyer-trust.md#35-m10-manual-accessibility-and-post-activation-reception-evidence-capture)
+  defines the manual environments, observations and post-activation account record;
+  it is not evidence that either gate has passed.
 
 The footer links the public scoped notice at `/privacy/`; this is not a general
 portal/contact/legal notice. Automated checks: build with `cd www && npm run build`,
