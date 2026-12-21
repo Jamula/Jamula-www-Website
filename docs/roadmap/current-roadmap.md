@@ -25,6 +25,13 @@ Milestones describe a value delivered to a visitor, prospect, client, or maintai
 
 **Exit-coverage audit:** `#254` fills the manual visitor-journey gap; `#256` fills booking/CRM end-to-end evidence; `#253` fills the missing manual-only Cloudflare deployment; `#255` fills hosted payment/ledger failure-path rehearsal. M01 no longer duplicates manual work in `#209`; M04 no longer includes M08 professional gates; M07 does not require obsolete Spellbook cleanup; M03 excludes future public `/mcp` hosting and the unmounted advisor seam from local exit. M09 and M10 are separate so Search Console and GA4 can finish independently. PRs `#251` and `#252` must not erase missing owner/account evidence.
 
+**M06 follow-up — [#281](https://github.com/Jamula/Jamula-www-Website/issues/281):**
+Detect branded short-link drift independently of deployment. The
+[monitor runbook](../../shortlinks/README.md#drift-monitoring-and-triage) records
+the cadence, triage owner, and separate recovery authorization. The first
+scheduled run on `main` is operational evidence distinct from implementation;
+this follow-up does not reopen `#253` or change the exit criteria for `#249`.
+
 **Issue aliases:** `#94` (formerly M01.03) is M09; `#95` (formerly M01.02/M09.02) is M10; `#187` (formerly M04.02) is M08; `#244` (formerly M01) and `#245` (formerly unmilestoned) are M06; `#249` (formerly M01.09) is M07. Historical snapshots below retain their original labels. No date commitment or owner authorization is inferred.
 
 ## Historical M01–M05 execution order (2026-12-11 snapshot)

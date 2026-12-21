@@ -83,6 +83,12 @@ field still says pending. The route-inventory PR
 documentation, not a second cutover. See the
 [short-link deployment and rollback runbook](../../shortlinks/README.md).
 
+Ongoing drift detection is tracked in
+[#281](https://github.com/Jamula/Jamula-www-Website/issues/281). The read-only
+monitor is configured to run twice an hour on `main`, independently of
+production deploys and the website uptime monitor. See the
+[monitor triage and recovery runbook](../../shortlinks/README.md#drift-monitoring-and-triage).
+
 ## Proposed routes and app hostnames
 
 `/games/`, `/games/stfc/`, `/games/spellbook/`, `/travel/`, and

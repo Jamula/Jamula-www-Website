@@ -24,6 +24,30 @@ node --test shortlinks/shortlinks.test.mjs .github/scripts/shortlinks.test.mjs
 The static output is `shortlinks/public`; it has no dependency installation or
 build step. The redirect table is the source of truth for live verification.
 
+## Drift monitoring and triage
+
+**Short-link drift monitor** runs at `:17` and `:47` UTC on `main` and can
+also be dispatched from `main` without deploying. GitHub may delay scheduled
+runs. The same check can be run from a reviewed checkout with
+`node .github/scripts/shortlinks.mjs monitor`. It needs no Cloudflare account,
+token, or deployment environment.
+
+The monitor checks the branded index, both `302` destinations, and preservation
+of a synthetic query on `s.jamula.net`, `s.jamula.com`, and the Pages fallback.
+It never follows redirects. A failure marks the Actions check red and identifies
+the affected host and route without including destination URLs or query values.
+
+The release/monitor maintainer owns triage: rerun the read-only check, compare
+the failing host with the Pages fallback, and compare the reviewed redirect
+table with the recorded production deployment. Record the failing host/route
+and Actions run link, not the raw `Location` header. If a known bad Pages
+deployment caused drift, escalate to Cyrus for separately authorized rollback
+or redeploy via the workflow below, then rerun the monitor. If only a custom
+hostname fails, check domain and TLS status read-only before escalating to
+Cyrus; do not change DNS, Cloudflare settings, or trip access as part of triage.
+An intentional rollback to older routes may still fail the monitor against
+`main`; document the expected drift until the intended routes are restored.
+
 ## Manual production and rollback
 
 The `Jamula short links` workflow is manual-only on protected `main`. It checks

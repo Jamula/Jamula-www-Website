@@ -13,6 +13,7 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const ACCOUNT = /^[a-f0-9]{32}$/i;
 const DIGEST = /^[a-f0-9]{64}$/i;
 const WRANGLER = "4.173.1";
+const PROBE_QUERY = "?routing-check=shortlinks%2Bprobe&routing-check=2";
 
 function requireValue(value, label) {
   if (typeof value !== "string" || value.trim() === "")
@@ -130,9 +131,9 @@ export function parseRedirects(text) {
     ) {
       throw new Error(`Invalid or duplicate short-link rule: ${source}`);
     }
-    const url = new URL(destination);
+    const url = URL.parse(destination);
     if (
-      url.protocol !== "https:" ||
+      url?.protocol !== "https:" ||
       !url.hostname ||
       url.username ||
       url.password
@@ -460,7 +461,7 @@ async function getLive(
   fetchImpl,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 ) {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; ; attempt++) {
     try {
       const response = await fetchImpl(url, {
         redirect: "manual",
@@ -468,12 +469,14 @@ async function getLive(
       });
       if (![429, 500, 502, 503, 504].includes(response.status) || attempt === 2)
         return response;
-    } catch (error) {
-      if (attempt === 2) throw error;
+    } catch {
+      if (attempt === 2) {
+        const { hostname, pathname } = new URL(url);
+        throw new Error(`Short-link request failed for ${hostname}${pathname}.`);
+      }
     }
     await sleep(1000 * (attempt + 1));
   }
-  throw new Error(`Live verification exhausted retries for ${url}.`);
 }
 
 export async function verifyLive(
@@ -498,14 +501,18 @@ export async function verifyLive(
     if (mode === "deploy") {
       const root = await getLive(`https://${host}/`, fetchImpl, sleep);
       if (root.status !== 200)
-        throw new Error(`Short-link index did not return 200 on ${host}.`);
-      const html = await root.text();
+        throw new Error(`Short-link index did not return 200 on ${host}/.`);
+      const html = await root.text().catch(() => {
+        throw new Error(`Short-link index could not be read on ${host}/.`);
+      });
       if (
         !/<meta name="robots" content="noindex,nofollow">/i.test(html) ||
-        /href="\/singapore"/i.test(html)
+        !/<title>Jamula short links<\/title>/i.test(html) ||
+        !/<a href="\/spellbook">/i.test(html) ||
+        /\bhref\s*=\s*["']?\/singapore\b/i.test(html)
       ) {
         throw new Error(
-          `Short-link index exposes private content or lacks noindex on ${host}.`,
+          `Unexpected short-link index content on ${host}/.`,
         );
       }
     }
@@ -523,6 +530,25 @@ export async function verifyLive(
           : response.headers.get("location") !== redirects.get(source))
       ) {
         throw new Error(`Unexpected short-link redirect for ${host}${source}.`);
+      }
+      if (mode === "deploy") {
+        const expected = new URL(redirects.get(source));
+        expected.search += expected.search
+          ? `&${PROBE_QUERY.slice(1)}`
+          : PROBE_QUERY;
+        const probe = await getLive(
+          `https://${host}${source}${PROBE_QUERY}`,
+          fetchImpl,
+          sleep,
+        );
+        if (probe.status !== 302)
+          throw new Error(
+            `Unexpected short-link probe status for ${host}${source}.`,
+          );
+        if (probe.headers.get("location") !== expected.href)
+          throw new Error(
+            `Unexpected short-link destination or query preservation for ${host}${source}.`,
+          );
       }
     }
   }
@@ -621,8 +647,10 @@ export async function run(
       sleep,
       rollbackRedirectSha256: env.EXPECTED_ROLLBACK_REDIRECT_SHA256,
     });
+  if (command === "monitor")
+    return verifyLive("deploy", await readRedirects(), { fetchImpl, sleep });
   throw new Error(
-    "Usage: shortlinks.mjs gate|preflight|upload|rollback|verify",
+    "Usage: shortlinks.mjs gate|preflight|upload|rollback|verify|monitor",
   );
 }
 

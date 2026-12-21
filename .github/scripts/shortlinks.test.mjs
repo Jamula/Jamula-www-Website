@@ -135,6 +135,10 @@ test("redirect parser preserves exact destinations and rejects unsafe or duplica
     /Unsafe/,
   );
   assert.throws(
+    () => parseRedirects("/spellbook invalid-fixture-destination 302"),
+    { message: "Unsafe short-link destination: /spellbook" },
+  );
+  assert.throws(
     () => parseRedirects("/spellbook https://example.com 302"),
     /Missing required/,
   );
@@ -479,24 +483,29 @@ test("rollback posts only to the validated target and emits safe output", async 
   }
 });
 
+const healthyIndex =
+  '<title>Jamula short links</title><meta name="robots" content="noindex,nofollow"><a href="/spellbook">Spellbook</a>';
+
+function healthyLiveResponse({ pathname, search }, redirects) {
+  if (pathname === "/") return response(healthyIndex);
+  const location = new URL(redirects.get(pathname));
+  const suffix = location.search && search ? `&${search.slice(1)}` : search;
+  location.search += suffix;
+  return { status: 302, headers: new Headers({ location: location.href }) };
+}
+
 test("live verification checks exact redirects without following and retries only transient failures", async () => {
   const redirects = await readRedirects();
   const calls = [];
   const fetch = async (url, options) => {
     calls.push([url, options.redirect]);
-    const parsed = new URL(url);
-    if (parsed.pathname === "/")
-      return response('<meta name="robots" content="noindex,nofollow">');
-    return {
-      status: 302,
-      headers: new Headers({ location: redirects.get(parsed.pathname) }),
-    };
+    return healthyLiveResponse(new URL(url), redirects);
   };
   await verifyLive("deploy", redirects, {
     fetchImpl: fetch,
     sleep: async () => {},
   });
-  assert.equal(calls.length, 9);
+  assert.equal(calls.length, 15);
   assert.ok(calls.every(([, redirect]) => redirect === "manual"));
   calls.length = 0;
   await verifyLive("rollback", redirects, {
@@ -515,9 +524,10 @@ test("live verification checks exact redirects without following and retries onl
   );
   await assert.rejects(
     verifyLive("deploy", redirects, {
-      fetchImpl: async () => response('<a href="/singapore">private</a>'),
+      fetchImpl: async () =>
+        response(`${healthyIndex}<a href='/singapore'>private</a>`),
     }),
-    /exposes/,
+    /Unexpected short-link index content/,
   );
   await assert.rejects(
     verifyLive("rollback", redirects, {
@@ -563,7 +573,7 @@ test("live verification checks exact redirects without following and retries onl
       sleep: async () => {},
       rollbackRedirectSha256: digest(redirects.get("/spellbook")),
     }),
-    /offline/,
+    { message: `Short-link request failed for ${HOSTS[0]}/spellbook.` },
   );
   assert.equal(attempts, 3);
   attempts = 0;
@@ -581,6 +591,66 @@ test("live verification checks exact redirects without following and retries onl
     rollbackRedirectSha256: digest(redirects.get("/spellbook")),
   });
   assert.equal(attempts, 4);
+});
+
+test("drift verification reports one failing origin without leaking destinations, bodies or query values", async () => {
+  const host = HOSTS.at(-1);
+  const privateLocation = "https://private.example/hidden?invite=fixture-value";
+  const redirects = new Map([
+    ["/spellbook", "https://public.example/"],
+    ["/singapore", privateLocation],
+  ]);
+  const trip = "/singapore";
+  const tripResponse = (location) => ({
+    status: 302,
+    headers: new Headers({ location }),
+  });
+  const cases = [
+    ["/", false, () => response(privateLocation),
+      `Unexpected short-link index content on ${host}/.`],
+    ["/", false, () => ({
+      status: 200,
+      text: async () => { throw new Error(privateLocation); },
+    }), `Short-link index could not be read on ${host}/.`],
+    [trip, false, () => response("", 301),
+      `Unexpected short-link redirect for ${host}${trip}.`],
+    [trip, false, () => tripResponse("https://changed.example/"),
+      `Unexpected short-link redirect for ${host}${trip}.`],
+    [trip, true, () => response("", 404),
+      `Unexpected short-link probe status for ${host}${trip}.`],
+    [trip, true, () => tripResponse(privateLocation),
+      `Unexpected short-link destination or query preservation for ${host}${trip}.`],
+    [trip, true, (url) => { throw new Error(`${url.href} ${privateLocation}`); },
+      `Short-link request failed for ${host}${trip}.`],
+  ];
+  const fetched = [];
+  function verify(fixture) {
+    fetched.length = 0;
+    return verifyLive("deploy", redirects, {
+      fetchImpl: async (url, options) => {
+        const parsed = new URL(url);
+        fetched.push([parsed.hostname, parsed.pathname, options.redirect, parsed.search]);
+        return fixture(parsed);
+      },
+      sleep: async () => {},
+    });
+  }
+  await verify((url) => healthyLiveResponse(url, redirects));
+  assert.deepEqual(
+    fetched.filter(([, , , search]) => search).map(([origin, route]) => [origin, route]),
+    HOSTS.flatMap((origin) => [[origin, "/spellbook"], [origin, trip]]),
+  );
+  for (const [path, useProbe, failure, message] of cases) {
+    await assert.rejects(
+      verify((url) =>
+        url.hostname === host && url.pathname === path && Boolean(url.search) === useProbe
+          ? failure(url)
+          : healthyLiveResponse(url, redirects)),
+      { message },
+    );
+    assert.deepEqual([...new Set(fetched.map(([origin]) => origin))], HOSTS);
+    assert.ok(fetched.every(([, , redirect]) => redirect === "manual"));
+  }
 });
 
 test("rollback verifies the selected deployment destination rather than the current checkout", async () => {
@@ -689,6 +759,22 @@ test("workflow is manual-only and gates live verification on a successful upload
   );
 });
 
+test("monitor is scheduled and manually runnable from main without deployment credentials", async () => {
+  const workflow = await readFile(
+    new URL("../workflows/shortlinks-monitor.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(workflow, /on:\s+schedule:\s+- cron: "[^"]+"\s+workflow_dispatch:/);
+  assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/);
+  assert.match(workflow, /permissions:\s+contents: read/);
+  assert.match(workflow, /persist-credentials: false/);
+  assert.deepEqual(
+    [...workflow.matchAll(/^\s+run: (.+)$/gm)].map(([, command]) => command),
+    ["node .github/scripts/shortlinks.mjs monitor"],
+  );
+  assert.doesNotMatch(workflow, /\b(?:environment|secrets|write|continue-on-error)\b/);
+});
+
 test("CLI routes verification and reports usage failures without contacting external services", async () => {
   const redirects = await readRedirects();
   const fetch = async (url) => {
@@ -707,6 +793,15 @@ test("CLI routes verification and reports usage failures without contacting exte
     fetch,
     async () => {},
   );
+  const origins = new Set();
+  await run(["monitor"], {}, async (url, options) => {
+    const parsed = new URL(url);
+    origins.add(parsed.hostname);
+    assert.equal(options.redirect, "manual");
+    assert.equal(options.headers, undefined);
+    return healthyLiveResponse(parsed, redirects);
+  });
+  assert.deepEqual([...origins], HOSTS);
   const script = new URL("./shortlinks.mjs", import.meta.url);
   const result = spawnSync(process.execPath, [fileURLToPath(script)], {
     encoding: "utf8",
@@ -714,6 +809,6 @@ test("CLI routes verification and reports usage failures without contacting exte
   assert.equal(result.status, 1);
   assert.match(
     result.stderr,
-    /Usage: shortlinks\.mjs gate\|preflight\|upload\|rollback\|verify/,
+    /Usage: shortlinks\.mjs gate\|preflight\|upload\|rollback\|verify\|monitor/,
   );
 });
