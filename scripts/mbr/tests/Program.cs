@@ -792,6 +792,38 @@ static async Task VerifyM08PaymentRehearsalAsync(Action<bool, string> check)
         Has(fixture with { Observations = [checkout, fixture.Observations[1], fixture.Observations[2],
             fixture.Observations[3] with { SettlementState = "settled" }, fixture.Observations[4]] }, "invalid_replay"),
         "M08Rehearsal_ReplayMustMatchOriginalEventPaymentAndState");
+    var invalidReplay = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Observations = [checkout, fixture.Observations[1], fixture.Observations[2], replay,
+            replay with { EventId = "evt_invalid", ReplayOf = "evt_unseen" }, fixture.Observations[4]]
+    }));
+    check(!invalidReplay.OfflineChecksPassed && invalidReplay.ReplayObservations == 2 &&
+        invalidReplay.ReplayDisposition == "invalid_replay_quarantined" &&
+        invalidReplay.QuarantinedExceptions.Single().Code == "invalid_replay",
+        "M08Rehearsal_InvalidReplayAfterValidReplay_NeverReportsSafeIgnore");
+    var wrongScopeReplay = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Observations = [checkout, fixture.Observations[1], fixture.Observations[2],
+            replay with { InvoiceId = "inv_other" }, fixture.Observations[4]]
+    }));
+    check(!wrongScopeReplay.OfflineChecksPassed && wrongScopeReplay.ReplayDisposition == "invalid_replay_quarantined" &&
+        wrongScopeReplay.QuarantinedExceptions.Any(item => item.Code == "invalid_replay") &&
+        wrongScopeReplay.QuarantinedExceptions.Any(item => item.Code == "payment_link_scope"),
+        "M08Rehearsal_ReplayForWrongInvoice_IsInvalidAndQuarantined");
+    var earlyReplay = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Observations = [replay, .. fixture.Observations.Where(item => item.ReplayOf is null)]
+    }));
+    check(!earlyReplay.OfflineChecksPassed && earlyReplay.ReplayDisposition == "invalid_replay_quarantined",
+        "M08Rehearsal_ReplayBeforeCheckout_IsInvalid");
+    var missingReplayState = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Observations = [checkout with { SettlementState = null }, fixture.Observations[1], fixture.Observations[2],
+            replay with { SettlementState = null }, fixture.Observations[4]]
+    }));
+    check(!missingReplayState.OfflineChecksPassed && missingReplayState.ReplayDisposition == "invalid_replay_quarantined" &&
+        missingReplayState.QuarantinedExceptions.Any(item => item.Code == "checkout_evidence"),
+        "M08Rehearsal_ReplayCannotValidateMissingOriginalState");
     var cancellation = fixture.Cancellation!;
     check(Has(fixture with { Cancellation = cancellation with { InvoiceId = fixture.PaymentLink.InvoiceId } }, "cancellation_scope") &&
         Has(fixture with { Cancellation = cancellation with { InvoiceState = "paid" } }, "cancellation_controls") &&
@@ -800,6 +832,12 @@ static async Task VerifyM08PaymentRehearsalAsync(Action<bool, string> check)
         Has(fixture with { Cancellation = cancellation with { PortalCanStartPayment = true } }, "cancellation_controls") &&
         Has(fixture with { Cancellation = cancellation with { SubscriptionState = "paused" } }, "cancellation_controls"),
         "M08Rehearsal_SettledInvoiceOrRemainingPayableShutdownPath_IsQuarantined");
+    check(Has(fixture with { Cancellation = cancellation with { InvoiceStateBeforeCancellation = "paid" } }, "cancellation_unpaid") &&
+        Has(fixture with { Cancellation = cancellation with { InvoiceStateBeforeCancellation = "void" } }, "cancellation_unpaid") &&
+        Has(fixture with { Cancellation = cancellation with { InvoiceStateBeforeCancellation = "draft" } }, "cancellation_unpaid") &&
+        !Has(fixture with { Cancellation = cancellation with { InvoiceStateBeforeCancellation = "uncollectible" } }, "cancellation_unpaid") &&
+        !Has(fixture with { Cancellation = cancellation with { InvoiceStateBeforeCancellation = "unpaid" } }, "cancellation_unpaid"),
+        "M08Rehearsal_CancellationRequiresExplicitUnpaidStartingState");
     var fallback = fixture.Fallback!;
     var failedFallback = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
     {
@@ -870,6 +908,27 @@ static async Task VerifyM08PaymentRehearsalAsync(Action<bool, string> check)
     };
     check(OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with { Reconciliation = otherInvoiceRecords })).OfflineChecksPassed,
         "M08Rehearsal_ChargeForDifferentInvoice_DoesNotCountAsDuplicate");
+    var currentPaidCancellation = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Reconciliation = otherInvoiceRecords, Cancellation = cancellation with { InvoiceId = "inv_other" }
+    }));
+    check(!currentPaidCancellation.OfflineChecksPassed && currentPaidCancellation.Reconciliation!.Reconciled &&
+        currentPaidCancellation.QuarantinedExceptions.Single().Code == "cancellation_paid_invoice",
+        "M08Rehearsal_CancellationInvoiceWithCurrentSettledCharge_IsQuarantinedEvenWhenThreeWayReconciles");
+    var priorPaidCancellation = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Reconciliation = records with { PriorSettledCharges = [new PriorSettledCharge("ch_prior_cancel",
+            cancellation.InvoiceId, "USD", 10.00m, PriorRefundedTotal: 10.00m)] }
+    }));
+    check(!priorPaidCancellation.OfflineChecksPassed && priorPaidCancellation.Reconciliation!.Reconciled &&
+        priorPaidCancellation.QuarantinedExceptions.Single().Code == "cancellation_paid_invoice",
+        "M08Rehearsal_CancellationInvoiceWithPriorSettledCharge_IsQuarantinedEvenIfRefunded");
+    var unrelatedPrior = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Reconciliation = records with { PriorSettledCharges = [new PriorSettledCharge("ch_prior_other", "inv_other", "USD", 10.00m)] }
+    }));
+    check(unrelatedPrior.OfflineChecksPassed && unrelatedPrior.Reconciliation!.Reconciled,
+        "M08Rehearsal_PriorSettledChargeForDifferentInvoice_DoesNotBlockCancellation");
     var withoutReconciliation = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with { Reconciliation = null }));
     check(withoutReconciliation.OfflineChecksPassed && withoutReconciliation.Reconciliation is null,
         "M08Rehearsal_AbsentThreeWayIsNotClaimed");
@@ -913,6 +972,8 @@ static async Task VerifyM08PaymentRehearsalAsync(Action<bool, string> check)
         Json(fixture with { Cancellation = cancellation with { InvoiceId = "bad id" } }),
         Json(fixture with { Cancellation = cancellation with { LinkId = "bad id" } }),
         Json(fixture with { Cancellation = cancellation with { RemainingUnpaidInvoices = -1 } }),
+        Json(fixture with { Cancellation = cancellation with { InvoiceStateBeforeCancellation = "unknown" } }),
+        raw.Replace("\"invoiceStateBeforeCancellation\": \"open\",", ""),
         Json(fixture with { Fallback = fallback with { Method = "card" } }),
         Json(fixture with { Fallback = fallback with { KeyboardStatus = "other" } }),
         Json(fixture with { Fallback = fallback with { ScreenReaderStatus = "other" } }),

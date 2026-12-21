@@ -49,6 +49,7 @@
   "cancellation": {
     "invoiceId": "inv_fixture_cancel",
     "linkId": "link_fixture_cancel",
+    "invoiceStateBeforeCancellation": "open",
     "invoiceState": "void",
     "linkState": "inactive",
     "subscriptionState": "canceled",

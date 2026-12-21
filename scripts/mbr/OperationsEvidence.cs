@@ -322,7 +322,7 @@ public sealed record PaymentLinkObservation(
     string? SettlementState = null, string? ReplayOf = null);
 
 public sealed record PaymentCancellationFixture(
-    string InvoiceId, string LinkId, string InvoiceState, string LinkState,
+    string InvoiceId, string LinkId, string InvoiceStateBeforeCancellation, string InvoiceState, string LinkState,
     string SubscriptionState, int RemainingUnpaidInvoices, bool PortalCanStartPayment);
 
 public sealed record PaymentFallbackFixture(
@@ -367,6 +367,7 @@ internal static class HostedPaymentRehearsal
         if (import.Cancellation is not null &&
             (!PaymentReconciliation.IsValidOpaqueId(import.Cancellation.InvoiceId) ||
              !PaymentReconciliation.IsValidOpaqueId(import.Cancellation.LinkId) ||
+             import.Cancellation.InvoiceStateBeforeCancellation is not ("open" or "uncollectible" or "unpaid" or "paid" or "void" or "draft") ||
              import.Cancellation.RemainingUnpaidInvoices < 0))
         {
             throw new JsonException("Invalid M08 cancellation identifiers or remaining invoice count.");
@@ -396,6 +397,7 @@ internal static class HostedPaymentRehearsal
         var paymentPending = false;
         var paymentSettled = false;
         var replayCount = 0;
+        var invalidReplay = false;
         var checkoutCount = 0;
         var replacementCheckout = false;
         var eventIds = new HashSet<string>(StringComparer.Ordinal);
@@ -409,10 +411,12 @@ internal static class HostedPaymentRehearsal
             Check(sameLink, "payment_link_scope", item.LinkId, "Observation does not match the invoice-specific link.");
             if (item.ReplayOf is not null)
             {
-                Check(item.Kind == "checkout_completed" && item.ReplayOf == originalEvent &&
-                    item.PaymentId == originalPayment && item.SettlementState == originalSettlementState &&
-                    item.EventId is not null,
+                var validReplay = sameLink && item.Kind == "checkout_completed" && item.ReplayOf == originalEvent &&
+                    item.PaymentId == originalPayment && item.SettlementState is "pending" or "settled" &&
+                    item.SettlementState == originalSettlementState && item.EventId is not null;
+                Check(validReplay,
                     "invalid_replay", item.LinkId, "Replay must reference the previously observed checkout and original payment.");
+                invalidReplay |= !validReplay;
                 replayCount++;
                 continue;
             }
@@ -470,6 +474,8 @@ internal static class HostedPaymentRehearsal
         {
             Check(cancellation.InvoiceId != link.InvoiceId && cancellation.LinkId != link.LinkId,
                 "cancellation_scope", cancellation.InvoiceId, "Cancellation must use a distinct unpaid invoice/link; never void a settled invoice.");
+            Check(cancellation.InvoiceStateBeforeCancellation is "open" or "uncollectible" or "unpaid",
+                "cancellation_unpaid", cancellation.InvoiceId, "The distinct invoice must be explicitly open, uncollectible or unpaid before cancellation; never void a paid invoice.");
             Check(cancellation.InvoiceState == "void" && cancellation.LinkState == "inactive" &&
                 cancellation.SubscriptionState is "canceled" or "not_applicable" &&
                 cancellation.RemainingUnpaidInvoices == 0 && !cancellation.PortalCanStartPayment,
@@ -493,6 +499,14 @@ internal static class HostedPaymentRehearsal
             }
             reconciliation = PaymentReconciliation.EvaluateImport(records);
             exceptions.AddRange(reconciliation.QuarantinedExceptions);
+            if (import.Cancellation is { } reconciledCancellation)
+            {
+                Check(!records.ProcessorItems.Any(item => item.InvoiceId == reconciledCancellation.InvoiceId &&
+                    item.Kind == "charge" && item.Status == "settled") &&
+                    records.PriorSettledCharges?.Any(item => item.InvoiceId == reconciledCancellation.InvoiceId) != true,
+                    "cancellation_paid_invoice", reconciledCancellation.InvoiceId,
+                    "Cancellation invoice has a current or prior settled processor charge; never void a paid invoice.");
+            }
             var invoiceCharges = records.ProcessorItems.Where(item => item.InvoiceId == link.InvoiceId &&
                 item.Kind == "charge" && item.Status is "pending" or "settled").ToList();
             Check(invoiceCharges.Count == 1 && invoiceCharges[0].TransactionId == originalPayment &&
@@ -506,7 +520,7 @@ internal static class HostedPaymentRehearsal
                 ? "operator_reported_failed" : "not_tested";
         var passed = exceptions.Count == 0;
         return new(import.Repo, import.Environment, passed, passed ? "offline_checks_passed" : "quarantined",
-            external, replacementCheckout ? "replacement_checkout_quarantined" :
+            external, invalidReplay ? "invalid_replay_quarantined" : replacementCheckout ? "replacement_checkout_quarantined" :
                 replayCount > 0 ? "replay_ignored_no_second_payment" : "no_replay_observed",
             checkoutCount, replayCount, exceptions, reconciliation);
     }

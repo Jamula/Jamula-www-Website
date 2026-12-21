@@ -311,6 +311,9 @@ non-personal data:
       invoices become non-payable, affected subscriptions stop generating and
       retrying invoices, and inactive Payment Links cannot start a new
       payment while the void/cancellation/accounting audit trail is retained.
+      The offline fixture requires an explicit unpaid starting state and rejects
+      current or prior settled processor charges for the cancellation invoice
+      when supplied; absent reconciliation is not proof that an invoice is unpaid.
 - [ ] Stripe Connector by QuickBooks imports each synthetic transaction
   exactly once; QuickBooks categorization, credit-memo pairing, retained-fee
   treatment, and bank-feed match are reviewed by the CPA.

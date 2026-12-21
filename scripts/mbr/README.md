@@ -463,11 +463,18 @@ dotnet run --project scripts\mbr\JamulaMbr.csproj --configuration Release -- --v
   `replayOf` references the original checkout event ID and must retain the
   original payment ID and checkout-time settlement state; repeated copies are
   ignored and do not increment checkout completions. A second distinct checkout
-  is quarantined, including while the original payment is pending.
+  is quarantined, including while the original payment is pending. Replay
+  attempts are counted, but any invalid replay produces
+  `invalid_replay_quarantined` rather than a safe-ignore disposition.
 - Optional `cancellation` describes a **distinct unpaid** invoice/link and
-  checks void/inactive states, canceled or not-applicable subscription, zero
-  remaining unpaid invoices and disabled portal replacement payment. It must
-  never void the primary settled invoice; a separate fixture case is required.
+  requires `invoiceStateBeforeCancellation` to be `open`, `uncollectible`,
+  or `unpaid`; `paid`, `void`, or `draft` are quarantined. It checks final
+  void/inactive states, canceled or not-applicable subscription, zero remaining
+  unpaid invoices and disabled portal replacement payment. When supplied,
+  reconciliation also quarantines current or prior settled processor charges
+  for that invoice; prior anchors are not proof of an unpaid invoice, even
+  when fully refunded. It must never void the primary settled invoice; a
+  separate fixture case is required.
 - Optional `fallback` checks a non-card, equal-service route available before
   payment. `keyboardStatus` and `screenReaderStatus` are strictly
   `not_tested`, `passed`, or `failed`. The checked-in fixture explicitly uses
