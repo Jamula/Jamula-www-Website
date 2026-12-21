@@ -213,7 +213,14 @@ records. A later opt-in after stopping requires a clean document reload.
   effective.
   The administrator must also document aggregate-report review, export and
   deletion; standard aggregate reports are outside the user/event retention
-  setting.
+  setting. The [administrator checklist](../operations/m01-preflight-and-buyer-trust.md#33-ga4-administrator-saved-setting-capture-checklist-both-properties--account)
+  was rechecked against Google's public UI documentation on `2026-12-21 UTC`:
+  fixed Google-tag page views cannot be disabled in the account UI; optional
+  automatic detection and secondary destinations are separately evidenced.
+  The current public retention steps show `Event data retention` and do not
+  show a separate user-retention field; capture what the account actually
+  displays rather than inventing a setting. Public documentation is not
+  evidence of Jamula's account state.
 - The designated vendor/privacy owners must record the Google contracting
   entity, service and role, terms/DPA version and actual acceptance status,
   actual processing regions, subprocessors and onward transfers, and applicable
@@ -269,6 +276,9 @@ or legal compliance. Recheck at activation and on vendor behavior changes.
 - Google, [GA4 configuration reference](https://developers.google.com/analytics/devguides/collection/ga4/reference/config):
   manual pageviews, location/referrer/title overrides, Signals/personalization,
   cookie prefix, host-only `cookie_domain: none` and session `cookie_expires: 0`.
+  Rechecked `2026-12-21 UTC`: Google now labels `gtag('config')` deprecated
+  but explicitly states existing implementations continue to work and do not
+  require retagging; no runtime migration is implied by this documentation.
 - Google, [Manage privacy settings](https://developers.google.com/tag-platform/security/guides/privacy):
   `ga-disable-<ID>` and advertising suppression controls.
 - Google, [Data retention](https://support.google.com/analytics/answer/7667196?hl=en):
