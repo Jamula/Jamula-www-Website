@@ -1845,7 +1845,7 @@ test("SearchConsoleValidator_ReportsAdditionalIndexedUrlsWithoutWeakeningCanonic
     })
   );
   assert.equal(missing.ok, false);
-  assert.ok(missing.indexing.missingCanonicalUrls.includes("https://jamula.net/"));
+  assert.deepEqual(missing.indexing.missingCanonicalUrls, ["https://jamula.net/"]);
 
   const conflictPages = createHealthyIndexingPages({ allIndexed: true });
   conflictPages[0].googleSelectedCanonical = "https://jamula.com/";
