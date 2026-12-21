@@ -217,11 +217,13 @@ async function collectAll(reportsDir) {
     "--all",
     "--reporter=cobertura",
     `--reports-dir=${path.join(reportsDir, "website-scripts")}`,
+    "--include=www/scripts/booking-rehearsal.mjs",
     "--include=www/scripts/measure-local-performance.mjs",
     "--include=www/scripts/verify-wcag-cls.mjs",
     "--exclude=www/tests/**",
     process.execPath,
     "--test",
+    "www/tests/booking-rehearsal.test.mjs",
     "www/tests/measure-local-performance.test.mjs",
     "www/tests/verify-wcag-cls.test.mjs",
   ]);

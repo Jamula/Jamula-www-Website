@@ -7,6 +7,9 @@
 (`M04.02`, synthetic booking/CRM rehearsal). [#187](https://github.com/Jamula/Jamula-www-Website/issues/187)
 was formerly `M04.02`; it is now independent M08 hosted invoicing (`M08.01`), with `#255` rehearsal.
 The [current milestone map](../roadmap/current-roadmap.md#independent-product-outcome-milestones-2026-12-19-utc) is authoritative: `#193` no longer depends on `#187`, CPA/acquirer/broker gates, or M01 milestone completion. M04 requires its own verified equal-service commercial email fallback, `#256` synthetic rehearsal and an owner-authorized non-customer production-readiness check. The historical combined packet below is retained; its payment rows belong to M08, which requires its own `#255` rehearsal and non-customer readiness check.
+The [M04 offline booking/CRM rehearsal](m04-booking-rehearsal.md) provides an executable
+synthetic consistency fixture; it does not replace live `#256` evidence, vendor selection,
+or the `#193` owner gate.
 **Official-source checkpoint:** `2026-12-20 UTC`; the historical
 `2026-12-12 UTC` checkpoint and its evidence classifications are retained below.
 **Repository reconciliation:** `2026-12-21 UTC`, distinct from the official
@@ -26,7 +29,7 @@ human or licensed-professional decision.
 | Issue | Current boundary and evidence | Remaining disposition |
 | --- | --- | --- |
 | [#186](https://github.com/Jamula/Jamula-www-Website/issues/186) | Qualification and selection; merged [#241](https://github.com/Jamula/Jamula-www-Website/pull/241) contains official-source research and a no-middleware configuration blueprint. No vendor is selected. | Cyrus: commercial entitlement or written Microsoft confirmation, current US quote/plan and named data owner; qualified counsel: DPA/region/transfer and control disposition. Candidate approval for disposable testing is distinct from final selection/activation. |
-| [#256](https://github.com/Jamula/Jamula-www-Website/issues/256) | Separately owned synthetic booking/CRM/follow-up rehearsal; [#266](https://github.com/Jamula/Jamula-www-Website/pull/266) reviewed preparation but did not change its runbook or execute its live rehearsal. | Named operator and owner-authorized disposable account, commercially permitted and verified equal-service fallback, synthetic booking/reschedule/cancel/conflict, CRM/export/delete and accessibility evidence. Reference that issue; no duplicate rehearsal is claimed here. |
+| [#256](https://github.com/Jamula/Jamula-www-Website/issues/256) | Separately owned synthetic booking/CRM/follow-up rehearsal; [#266](https://github.com/Jamula/Jamula-www-Website/pull/266) reviewed preparation but did not change its runbook or execute its live rehearsal. The [offline verifier](m04-booking-rehearsal.md) checks synthetic consistency only. | Named operator and owner-authorized disposable account, commercially permitted and verified equal-service fallback, synthetic booking/reschedule/cancel/conflict, CRM/export/delete and accessibility evidence. Reference that issue; no duplicate or live rehearsal is claimed here. |
 | [#193](https://github.com/Jamula/Jamula-www-Website/issues/193) | Parent human gate: depends on `#186` and `#256` plus a separately authorized non-customer production-readiness check. M01 completion, M03, M08, M09 and M10 are not prerequisites. | Cyrus: exact final PR head/affected Git blob OIDs, selected vendors/accounts, DPA/privacy/export-deletion approvals, named operators, staffing and explicit activation scope. No live customer data is authorized. |
 
 ## 1. Issue #193 acceptance criterion
