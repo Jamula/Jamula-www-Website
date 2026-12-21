@@ -1658,6 +1658,19 @@ test("SearchConsoleValidator_ClassifiesZeroAndLowImpressionsAsInsufficientEviden
   assert.equal(zeroReport.indexing.indexedCanonicalCount, 1);
   assert.equal(zeroReport.indexing.unindexedCanonicalCount, 3);
   assert.equal(zeroReport.sitemap.discoveredPages, EXPECTED_CANONICAL_SITEMAP_URLS.length);
+  assert.deepEqual(zeroReport.homepageInspection, {
+    provided: false,
+    url: null,
+    inspectedOn: null,
+    indexed: null,
+    status: null,
+    googleSelectedCanonical: null,
+  });
+  assert.ok(
+    zeroReport.limitations.some((item) =>
+      item.includes("Homepage URL Inspection evidence is missing")
+    )
+  );
   assert.deepEqual(zeroReport.performanceCoverage, {
     queries: { rowCount: 0, source: "metadata" },
     pages: { rowCount: 0, source: "metadata" },
@@ -1763,6 +1776,7 @@ test("SearchConsoleValidator_RecordsBaselineAboveThresholdWithoutRankingClaims",
     assert.equal(jsonReport.performance.averagePosition, 3.4);
     assert.equal(jsonReport.indexing.indexedCanonicalCount, 4);
     assert.equal(jsonReport.indexing.unindexedCanonicalCount, 0);
+    assert.ok(jsonReport.limitations.some((item) => item.includes("do not claim discoverability")));
 
     const summaryCsvPath = join(root, "Performance.csv");
     await writeFile(summaryCsvPath, 'Clicks,Impressions,CTR,Position\n"1,200","24,000",5%,2.75\n');
@@ -1807,6 +1821,395 @@ test("SearchConsoleValidator_RecordsBaselineAboveThresholdWithoutRankingClaims",
     assert.equal(zeroCsvReport.status, "insufficient-evidence");
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("SearchConsoleValidator_DistinguishesDatedHomepageInspectionFromPageReport", async () => {
+  const inspection = {
+    url: "https://jamula.net/",
+    inspectedOn: "2026-12-11",
+    indexed: true,
+    status: "URL is on Google",
+    googleSelectedCanonical: "Inspected URL",
+  };
+  const snapshot = createSearchConsoleSnapshot({
+    homepageInspection: inspection,
+    pages: createHealthyIndexingPages({ allIndexed: true }),
+  });
+  const indexed = await validateSearchConsoleSnapshot(snapshot);
+  assert.equal(indexed.ok, true, JSON.stringify(indexed.errors));
+  assert.deepEqual(indexed.homepageInspection, {
+    ...inspection,
+    provided: true,
+    googleSelectedCanonical: "https://jamula.net/",
+  });
+  assert.equal(
+    indexed.limitations.some((item) => item.includes("do not claim discoverability")),
+    false
+  );
+
+  const pendingInspection = {
+    ...inspection,
+    indexed: false,
+    status: "URL is not on Google: Discovered - currently not indexed",
+    googleSelectedCanonical: null,
+  };
+  const pending = await validateSearchConsoleSnapshot({
+    ...snapshot,
+    homepageInspection: pendingInspection,
+  });
+  assert.equal(pending.ok, true, JSON.stringify(pending.errors));
+  assert.equal(pending.homepageInspection.indexed, false);
+  assert.equal(pending.homepageInspection.googleSelectedCanonical, null);
+  assert.equal(pending.indexing.indexedCanonicalCount, 4);
+  assert.ok(pending.limitations.some((item) => item.includes("homepage was not indexed")));
+
+  const barePending = await validateSearchConsoleSnapshot({
+    ...snapshot,
+    homepageInspection: { ...pendingInspection, status: "URL is not on Google" },
+  });
+  assert.equal(barePending.ok, true, JSON.stringify(barePending.errors));
+  assert.equal(barePending.homepageInspection.indexed, false);
+
+  const root = await mkdtemp(join(tmpdir(), "jamula-gsc-inspection-"));
+  try {
+    const { pages, performance, ...metadata } = snapshot;
+    await writeFile(join(root, "metadata.json"), JSON.stringify({ ...metadata, performance }));
+    await writeFile(
+      join(root, "Indexing.csv"),
+      "URL,Status,GoogleCanonical\n" +
+        pages.map((page) => `${page.url},${page.status},${page.googleSelectedCanonical}`).join("\n")
+    );
+    const fromDirectory = await validateSearchConsoleSnapshot(root);
+    assert.equal(fromDirectory.ok, true, JSON.stringify(fromDirectory.errors));
+    assert.deepEqual(fromDirectory.homepageInspection, indexed.homepageInspection);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("SearchConsoleValidator_RejectsInspectedUrlAliasForUnindexedHomepage", async () => {
+  const inspection = {
+    url: "https://jamula.net/",
+    inspectedOn: "2026-12-12",
+    indexed: false,
+    status: "Discovered - currently not indexed",
+  };
+  for (const googleSelectedCanonical of ["Inspected URL", " inspected url "]) {
+    const report = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        homepageInspection: { ...inspection, googleSelectedCanonical },
+      })
+    );
+    assert.equal(report.ok, false);
+    assert.equal(report.homepageInspection.googleSelectedCanonical, null);
+    assert.deepEqual(report.errors, [
+      "Unindexed homepage URL Inspection must not use 'Inspected URL' as googleSelectedCanonical; provide an explicit Google-selected URL or omit it.",
+    ]);
+    assert.deepEqual(report.technicalDefects, []);
+  }
+
+  for (const [googleSelectedCanonical, expectedCanonical] of [
+    [null, null],
+    ["", null],
+    ["https://jamula.net/", "https://jamula.net/"],
+  ]) {
+    const report = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        homepageInspection: { ...inspection, googleSelectedCanonical },
+      })
+    );
+    assert.equal(report.ok, true, JSON.stringify(report.errors));
+    assert.equal(report.homepageInspection.googleSelectedCanonical, expectedCanonical);
+  }
+});
+
+test("SearchConsoleValidator_RejectsInvalidHomepageInspectionAndReportsCanonicalDefect", async () => {
+  const validInspection = {
+    url: "https://jamula.net/",
+    inspectedOn: "2026-12-12",
+    indexed: true,
+    status: "Page is indexed",
+    googleSelectedCanonical: "https://jamula.net/",
+  };
+  for (const [inspection, expectedError] of [
+    [null, /must be an object/],
+    [{ ...validInspection, url: "https://jamula.com/" }, /must identify 'https:\/\/jamula\.net\/'/],
+    [{ ...validInspection, inspectedOn: "2026-02-30" }, /Invalid homepage URL Inspection date/],
+    [{ ...validInspection, inspectedOn: "2026-12-13" }, /date is after capture date/],
+    [{ ...validInspection, indexed: "false" }, /indexed must be a boolean/],
+    [{ ...validInspection, status: "" }, /status must be non-empty/],
+    [{ ...validInspection, status: "URL is not on Google" }, /conflicts with status/],
+    [{ ...validInspection, indexed: false, status: "URL is on Google" }, /conflicts with status/],
+    [
+      { ...validInspection, googleSelectedCanonical: true },
+      /googleSelectedCanonical must be a string/,
+    ],
+    [{ ...validInspection, googleSelectedCanonical: "" }, /must include googleSelectedCanonical/],
+  ]) {
+    const report = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({ homepageInspection: inspection })
+    );
+    assert.equal(report.ok, false, JSON.stringify(report));
+    assert.ok(
+      report.errors.some((error) => expectedError.test(error)),
+      JSON.stringify(report)
+    );
+  }
+
+  for (const indexed of [true, false]) {
+    const report = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        homepageInspection: {
+          ...validInspection,
+          indexed,
+          status: indexed ? "URL is on Google" : "Discovered - currently not indexed",
+          googleSelectedCanonical: "https://jamula.com/",
+        },
+      })
+    );
+    assert.equal(report.ok, false);
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.technicalDefects, [
+      "Homepage URL Inspection selected a non-canonical URL: 'https://jamula.com/'.",
+    ]);
+  }
+
+  for (const status of [
+    "URL is not on Google: Not found (404)",
+    "Page is not indexed: Server error (5xx)",
+    "Page is not indexed: Blocked by robots.txt",
+    "Page is not indexed: Excluded by 'noindex' tag",
+    "Page is not indexed: Duplicate, Google chose different canonical than user",
+    "URL is not on Google: Blocked due to access forbidden (403)",
+    "Page is not indexed: Blocked due to unauthorized request (401)",
+    "URL is not on Google: Blocked due to other 4xx issue (4xx)",
+    "Page is not indexed: Duplicate without user-selected canonical",
+  ]) {
+    const report = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        homepageInspection: {
+          ...validInspection,
+          indexed: false,
+          status,
+          googleSelectedCanonical: null,
+        },
+      })
+    );
+    assert.equal(report.ok, false);
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.technicalDefects, [
+      `Homepage URL Inspection reported a crawl/indexing defect: '${status}'.`,
+    ]);
+  }
+});
+
+test("SearchConsoleValidator_RejectsUnknownOrContradictoryHomepageStatuses", async () => {
+  const inspection = {
+    url: "https://jamula.net/",
+    inspectedOn: "2026-12-12",
+    googleSelectedCanonical: "https://jamula.net/",
+  };
+  const snapshot = createSearchConsoleSnapshot({
+    performance: { clicks: 2, impressions: 40, ctr: "5%", position: 3.1 },
+    pages: createHealthyIndexingPages({ allIndexed: true }),
+  });
+
+  for (const status of [
+    "Submitted and indexed",
+    "Indexed",
+    "Page is indexed",
+    "URL is on Google",
+  ]) {
+    const report = await validateSearchConsoleSnapshot({
+      ...snapshot,
+      homepageInspection: { ...inspection, indexed: true, status },
+    });
+    assert.equal(report.ok, true, JSON.stringify(report));
+    assert.equal(report.status, "baseline-recorded", status);
+  }
+
+  for (const status of [
+    "garbled",
+    "URL is not on Google: garbled",
+    "Page is not indexed: garbled",
+    "URL is on Google: garbled",
+    "URL is not on Google: 404 garbled",
+    "URL is not on Google:",
+  ]) {
+    for (const indexed of [true, false]) {
+      const report = await validateSearchConsoleSnapshot({
+        ...snapshot,
+        homepageInspection: { ...inspection, indexed, status },
+      });
+      assert.equal(report.ok, false, status);
+      assert.equal(report.status, "failed", status);
+      assert.deepEqual(
+        report.errors,
+        [`Homepage URL Inspection status is unrecognized: '${status}'.`],
+        status
+      );
+      assert.deepEqual(report.technicalDefects, [], status);
+    }
+  }
+
+  for (const status of [
+    "URL is not on Google: Page is indexed",
+    "Page is not indexed: URL is on Google",
+  ]) {
+    for (const indexed of [true, false]) {
+      const report = await validateSearchConsoleSnapshot({
+        ...snapshot,
+        homepageInspection: { ...inspection, indexed, status },
+      });
+      assert.equal(report.ok, false, status);
+      assert.equal(report.status, "failed", status);
+      assert.deepEqual(
+        report.errors,
+        [`Homepage URL Inspection indexed value conflicts with status '${status}'.`],
+        status
+      );
+      assert.deepEqual(report.technicalDefects, [], status);
+    }
+  }
+
+  const unindexed = await validateSearchConsoleSnapshot({
+    ...snapshot,
+    homepageInspection: {
+      ...inspection,
+      indexed: false,
+      status: "Page is not indexed: URL is unknown to Google",
+    },
+  });
+  assert.equal(unindexed.ok, true, JSON.stringify(unindexed));
+  assert.equal(unindexed.status, "baseline-recorded");
+  assert.ok(unindexed.limitations.some((item) => item.includes("homepage was not indexed")));
+});
+
+test("SearchConsoleValidator_ClassifiesBareHomepageNonIndexedStatuses", async () => {
+  const inspection = {
+    url: "https://jamula.net/",
+    inspectedOn: "2026-12-12",
+    googleSelectedCanonical: "https://jamula.net/",
+  };
+  const nonDefectiveStatuses = [
+    "Discovered - currently not indexed",
+    "Crawled - currently not indexed",
+    "URL is unknown to Google",
+    "Alternate page with proper canonical tag",
+  ];
+  const defectiveStatuses = [
+    "Not found (404)",
+    "Soft 404",
+    "Server error (5xx)",
+    "Blocked by robots.txt",
+    "Excluded by 'noindex' tag",
+    "Duplicate, Google chose different canonical than user",
+    "Canonical mismatch",
+    "Blocked due to access forbidden (403)",
+    "Blocked due to unauthorized request (401)",
+    "Blocked due to other 4xx issue (4xx)",
+    "Blocked due to other 4xx issue (429)",
+    "Duplicate without user-selected canonical",
+  ];
+
+  for (const status of [...nonDefectiveStatuses, ...defectiveStatuses]) {
+    const contradictory = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        pages: createHealthyIndexingPages({ allIndexed: true }),
+        homepageInspection: { ...inspection, indexed: true, status },
+      })
+    );
+    assert.equal(contradictory.ok, false, status);
+    assert.deepEqual(
+      contradictory.errors,
+      [`Homepage URL Inspection indexed value conflicts with status '${status}'.`],
+      status
+    );
+    assert.deepEqual(contradictory.technicalDefects, [], status);
+
+    const unindexed = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        pages: createHealthyIndexingPages({ allIndexed: true }),
+        homepageInspection: {
+          ...inspection,
+          indexed: false,
+          status,
+          googleSelectedCanonical: null,
+        },
+      })
+    );
+    assert.deepEqual(unindexed.errors, [], status);
+    assert.equal(unindexed.homepageInspection.indexed, false, status);
+    assert.ok(
+      unindexed.limitations.some((item) => item.includes("homepage was not indexed")),
+      status
+    );
+    if (nonDefectiveStatuses.includes(status)) {
+      assert.equal(unindexed.ok, true, status);
+      assert.equal(unindexed.status, "insufficient-evidence", status);
+      assert.deepEqual(unindexed.technicalDefects, [], status);
+    } else {
+      assert.equal(unindexed.ok, false, status);
+      assert.deepEqual(
+        unindexed.technicalDefects,
+        [`Homepage URL Inspection reported a crawl/indexing defect: '${status}'.`],
+        status
+      );
+    }
+  }
+});
+
+test("SearchConsoleValidator_ReportsHomepageRedirectDefects", async () => {
+  for (const status of [
+    "Redirect error",
+    "Page with redirect",
+    "URL is not on Google: Redirect error",
+    "URL is not on Google: Page with redirect",
+    "Page is not indexed: Redirect error",
+    "Page is not indexed: Page with redirect",
+  ]) {
+    const inspection = {
+      url: "https://jamula.net/",
+      inspectedOn: "2026-12-12",
+      indexed: false,
+      status,
+    };
+    const report = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        pages: createHealthyIndexingPages({ allIndexed: true }),
+        homepageInspection: inspection,
+      })
+    );
+    assert.equal(report.ok, false, status);
+    assert.equal(report.status, "failed", status);
+    assert.deepEqual(report.errors, [], status);
+    assert.deepEqual(
+      report.technicalDefects,
+      [`Homepage URL Inspection reported a crawl/indexing defect: '${status}'.`],
+      status
+    );
+    assert.ok(
+      report.limitations.some((item) => item.includes("homepage was not indexed")),
+      status
+    );
+
+    const contradictory = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        pages: createHealthyIndexingPages({ allIndexed: true }),
+        homepageInspection: {
+          ...inspection,
+          indexed: true,
+          googleSelectedCanonical: "https://jamula.net/",
+        },
+      })
+    );
+    assert.equal(contradictory.ok, false, status);
+    assert.deepEqual(
+      contradictory.errors,
+      [`Homepage URL Inspection indexed value conflicts with status '${status}'.`],
+      status
+    );
   }
 });
 

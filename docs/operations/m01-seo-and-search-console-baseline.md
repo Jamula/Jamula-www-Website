@@ -33,13 +33,13 @@ Read-only DNS `TXT` queries against the authoritative Microsoft 365 nameserver `
 
 ### 1.3 Acceptance-evidence checkpoint (`2026-12-18 UTC`)
 
-| `#94` requirement | Recorded evidence | Current disposition |
-| --- | --- | --- |
-| Authorized verified property | Cyrus owner confirmation on `2026-11-02` for `sc-domain:jamula.net` and `sc-domain:jamula.com`; authoritative verification TXT records rechecked `2026-12-11 UTC`. | **Satisfied for the account-ownership gate.** This is owner-confirmed account evidence, not repository or public-DNS proof of ingestion. |
-| Canonical sitemap reachable and recognized | Owner-confirmed `Success` for `https://jamula.net/sitemap-index.xml` on `2026-11-02`; public `v0.1.0` checks on `2026-12-07` and `2026-12-12 UTC` returned HTTP `200` and `4` canonical page URLs in `sitemap-0.xml`. | **Partial; post-release owner confirmation pending.** Public reachability alone does not prove Search Console recognition after the sitemap expansion. |
-| Dated Page Indexing status | No owner-supplied export or snapshot contains the post-`v0.1.0` per-page status, Google-selected canonical, or capture date. | **Blocked on owner evidence.** No indexing result is inferred from ownership, sitemap `Success`, or public HTTP responses. |
-| Initial Search results Performance baseline | No owner-supplied export or snapshot contains a post-`v0.1.0` date window, clicks, impressions, CTR, average position, and query/page coverage. | **Blocked on owner evidence.** Zero or low data must be recorded as `insufficient-evidence`, not as a failure or a traffic/ranking claim. |
-| Concrete site defects and follow-up | The public/repository checks in §§2–3 found no sitemap, canonical, robots, route, or asset-budget defect. | **No defect issue required from current evidence.** Link a separate scoped implementation issue if a snapshot identifies a concrete technical defect; incomplete exports or insufficient data alone do not establish one. |
+| `#94` requirement                           | Recorded evidence                                                                                                                                                                                                     | Current disposition                                                                                                                                                                                                       |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Authorized verified property                | Cyrus owner confirmation on `2026-11-02` for `sc-domain:jamula.net` and `sc-domain:jamula.com`; authoritative verification TXT records rechecked `2026-12-11 UTC`.                                                    | **Satisfied for the account-ownership gate.** This is owner-confirmed account evidence, not repository or public-DNS proof of ingestion.                                                                                  |
+| Canonical sitemap reachable and recognized  | Owner-confirmed `Success` for `https://jamula.net/sitemap-index.xml` on `2026-11-02`; public `v0.1.0` checks on `2026-12-07` and `2026-12-12 UTC` returned HTTP `200` and `4` canonical page URLs in `sitemap-0.xml`. | **Partial; post-release owner confirmation pending.** Public reachability alone does not prove Search Console recognition after the sitemap expansion.                                                                    |
+| Dated Page Indexing status                  | No owner-supplied export or snapshot contains the post-`v0.1.0` per-page status, Google-selected canonical, or capture date.                                                                                          | **Blocked on owner evidence.** No indexing result is inferred from ownership, sitemap `Success`, or public HTTP responses.                                                                                                |
+| Initial Search results Performance baseline | No owner-supplied export or snapshot contains a post-`v0.1.0` date window, clicks, impressions, CTR, average position, and query/page coverage.                                                                       | **Blocked on owner evidence.** Zero or low data must be recorded as `insufficient-evidence`, not as a failure or a traffic/ranking claim.                                                                                 |
+| Concrete site defects and follow-up         | The public/repository checks in §§2–3 found no sitemap, canonical, robots, route, or asset-budget defect.                                                                                                             | **No defect issue required from current evidence.** Link a separate scoped implementation issue if a snapshot identifies a concrete technical defect; incomplete exports or insufficient data alone do not establish one. |
 
 This checkpoint intentionally does not mark `#94` complete. Section 4 is the remaining owner action and repository-side validation path; only sanitized evidence should be posted to the issue, and raw account exports should remain untracked.
 
@@ -103,7 +103,7 @@ To close the final owner-only checkbox on [#94](https://github.com/Jamula/Jamula
 
 2. **Export Page Indexing status and record Sitemap metadata in `artifacts/gsc-baseline/`:**
    - In `sc-domain:jamula.net`, open **Indexing -> Sitemaps** and confirm `https://jamula.net/sitemap-index.xml` shows status `Success` (`4` discovered URLs).
-   - Inspect the canonical homepage using **URL Inspection** and record the inspection date, indexed status, and Google-selected canonical in sanitized evidence for `#94`. This owner observation is separate from the offline validator.
+   - Inspect the canonical homepage using **URL Inspection** and record the inspection date, indexed status, and Google-selected canonical in sanitized evidence for `#94`. Add these owner observations to `metadata.json.homepageInspection` as shown below; they are distinct from the `Indexing.csv` page report and must not be inferred from it.
    - Open **Indexing -> Pages** (and, as needed, URL Inspection for the `4` canonical routes) and save `artifacts/gsc-baseline/Indexing.csv` plus `artifacts/gsc-baseline/metadata.json`:
 
    ```csv
@@ -121,11 +121,18 @@ To close the final owner-only checkbox on [#94](https://github.com/Jamula/Jamula
      "searchType": "Web",
      "sitemapUrl": "https://jamula.net/sitemap-index.xml",
      "sitemapStatus": "Success",
-     "sitemapDiscoveredPages": 4
+     "sitemapDiscoveredPages": 4,
+     "homepageInspection": {
+       "url": "https://jamula.net/",
+       "inspectedOn": "YYYY-MM-DD",
+       "indexed": true,
+       "status": "URL is on Google",
+       "googleSelectedCanonical": "Inspected URL"
+     }
    }
    ```
 
-   Replace each indexing row's `Status` and `GoogleCanonical` with the exact values shown in Search Console and replace `YYYY-MM-DD` with the capture date. Never edit clicks, impressions, CTR, position, or the exported query/page rows. If Search Console omits an empty zero-data table, add only its missing count to `metadata.json`, for example `"performanceCoverage": {"queryRowCount": 0, "pageRowCount": 0}`. When a corresponding CSV is present, its count is authoritative and any supplied metadata count must agree. The validator emits counts, not raw query/page values, in its JSON summary.
+   Replace each indexing row's `Status` and `GoogleCanonical` and the homepage inspection fields with the exact values shown in Search Console; replace `YYYY-MM-DD` with the capture or inspection date. The `homepageInspection.indexed` boolean must match the displayed status; it is `false` for `URL is not on Google`. Use `null` or an empty string for `googleSelectedCanonical` when Google supplies none for an unindexed homepage; an indexed homepage requires a selected canonical. `Inspected URL` resolves to the homepage URL only for an indexed homepage; an unindexed homepage must supply an explicit Google-selected URL when one is displayed or omit it otherwise. A homepage inspection date cannot follow the capture date. Never edit clicks, impressions, CTR, position, or the exported query/page rows. If Search Console omits an empty zero-data table, add only its missing count to `metadata.json`, for example `"performanceCoverage": {"queryRowCount": 0, "pageRowCount": 0}`. When a corresponding CSV is present, its count is authoritative and any supplied metadata count must agree. The validator emits counts, not raw query/page values, in its JSON summary.
 
 3. **Run the offline validator, post the JSON output to `#94`, and remove scratch files:**
    - From the repository root, run:
@@ -137,5 +144,6 @@ To close the final owner-only checkbox on [#94](https://github.com/Jamula/Jamula
    - **Expected outcome:**
      - Exit code `0` with `"status": "insufficient-evidence"` when `impressions < 30` and zero technical crawl/canonical defects exist (or `"status": "baseline-recorded"` once `impressions >= 30`), with `"rankingClaimPermitted": false`.
      - The JSON summary records `capturedOn`, `searchType`, `sitemap.discoveredPages`, and `performanceCoverage.queries` / `.pages` row counts. Query/page export rows are raw owner data and remain untracked.
+     - `homepageInspection.provided` is `false` when the owner has not supplied a dated URL Inspection, even if `Indexing.csv` says the homepage is indexed. An explicitly unindexed homepage is reported separately; neither case permits a discoverability claim. If the homepage is not indexable or an actionable defect is identified, link and resolve a separate scoped issue before claiming discoverability. An incomplete, unrecognized, or contradictory supplied inspection fails validation; a non-canonical Google-selected homepage URL or a reported crawl/indexing defect (such as `404`, `5xx`, `robots.txt`, `noindex`, `Redirect error`, `Page with redirect`, `Blocked due to ...` 4xx statuses, or `Duplicate without user-selected canonical`) is reported as a `technicalDefects` entry. Bare and prefixed negative statuses must agree with `indexed: false`; a negative prefix followed by a positive status is contradictory for either boolean value.
      - Exit code `1` with `"status": "failed"` if evidence metadata, coverage, property, date window, sitemap discovery/status, or any canonical URL is incomplete or exhibits a concrete crawl/canonical error (`404`, `5xx`, `robots.txt` block, `noindex`, or canonical mismatch) — file a separate scoped fix issue for any reported `technicalDefects` entry.
    - Paste the validator's JSON summary and the sanitized homepage URL Inspection evidence into [#94](https://github.com/Jamula/Jamula-www-Website/issues/94) to record the dated post-`v0.1.0` baseline, then delete `artifacts/gsc-baseline` before running `git status`.
