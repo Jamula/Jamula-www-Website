@@ -699,7 +699,7 @@ test("CoverageGate_ValidatesDeclarativeAstroAndWorkflowSourcesAndRejectsMutation
         !manifest.excludedSources.some((excluded) => excluded.path === source),
     ),
   );
-  assert.equal(automation.validatedDeclarative.length, 6);
+  assert.equal(automation.validatedDeclarative.length, 7);
   assert.ok(
     automation.validatedDeclarative.every(
       (entry) =>
