@@ -90,7 +90,31 @@ test("booking rejects non-UTC dates, invalid schemas and duplicate event IDs wit
   assert.throws(() => validateRehearsal({}), /schemaVersion: missing field/);
   invalid((p) => {
     p.secret = "do-not-echo@example.com";
-  }, /packet.secret: unknown field/);
+  }, /packet: unknown field/);
+});
+
+test("unknown field names are sanitized at root and nested paths and in CLI errors", async () => {
+  for (const [path, add] of [
+    ["packet", (packet, key) => (packet[key] = "private")],
+    ["booking.events[0]", (packet, key) => (packet.booking.events[0][key] = "private")],
+  ]) {
+    const key = "do-not-echo@example.test";
+    const packet = clone();
+    add(packet, key);
+    const message = `${path}: unknown field (do not include personal data)`;
+    assert.throws(() => validateRehearsal(packet), { message });
+    const errors = [];
+    assert.equal(
+      await runRehearsalCli(["--fixture"], {
+        stdout: () => assert.fail("invalid packet must not produce stdout"),
+        stderr: (line) => errors.push(line),
+        read: async () => JSON.stringify(packet),
+      }),
+      1
+    );
+    assert.deepEqual(errors, [message]);
+    assert.equal(errors[0].includes(key), false);
+  }
 });
 
 test("booking enforces overlap, FIFO winner, and correct reschedule/cancel transitions", () => {
@@ -110,10 +134,6 @@ test("booking enforces overlap, FIFO winner, and correct reschedule/cancel trans
     p.booking.events[3].slotStart = p.booking.events[0].slotStart;
     p.booking.events[3].slotEnd = p.booking.events[0].slotEnd;
   }, /reschedule must change slot/);
-  invalid((p) => {
-    p.booking.events[3].slotStart = "2026-12-23T10:15:00Z";
-    p.booking.events[3].slotEnd = "2026-12-23T10:45:00Z";
-  }, /overlapping own active slot/);
   invalid((p) => {
     p.booking.events[3].kind = "book";
   }, /already has a booking/);
@@ -157,6 +177,31 @@ test("booking enforces overlap, FIFO winner, and correct reschedule/cancel trans
     decision: "confirmed",
   });
   assert.equal(validateRehearsal(packet).status, "valid");
+});
+
+test("rescheduling may overlap its own slot but must retain it when another subject conflicts", () => {
+  const packet = clone();
+  packet.booking.events[3].slotStart = "2026-12-23T10:15:00Z";
+  packet.booking.events[3].slotEnd = "2026-12-23T10:45:00Z";
+  packet.booking.events[4].receivedAt = "2026-12-23T10:10:00Z";
+  packet.booking.events[4].slotStart = packet.booking.events[3].slotStart;
+  packet.booking.events[4].slotEnd = packet.booking.events[3].slotEnd;
+  assert.equal(validateRehearsal(packet).status, "valid");
+
+  const conflict = clone();
+  conflict.booking.events[3].slotStart = "2026-12-23T10:15:00Z";
+  conflict.booking.events[3].slotEnd = "2026-12-23T11:15:00Z";
+  assert.throws(() => validateRehearsal(conflict), /slot is already occupied/);
+  conflict.booking.events[3].decision = "conflict";
+  conflict.booking.events.splice(4, 0, {
+    ...conflict.booking.events[3],
+    id: "retry-reschedule",
+    receivedAt: "2026-12-22T09:00:00Z",
+    slotStart: "2026-12-23T12:00:00Z",
+    slotEnd: "2026-12-23T12:30:00Z",
+    decision: "confirmed",
+  });
+  assert.equal(validateRehearsal(conflict).status, "valid");
 });
 
 test("CRM detects missing or changed export fields, reimport and cross-subject deletion failures", () => {

@@ -30,7 +30,7 @@ published as an operational fallback. Keep vendor snapshots and real evidence ou
 the repository; if supplying a local live-sandbox packet, reference sanitized opaque
 evidence IDs instead of raw provider data, tokens, names or real addresses.
 
-The verifier rejects unknown fields, non-UTC or invalid timestamps, non-FIFO event order,
+The verifier rejects unknown fields without echoing their names, non-UTC or invalid timestamps, non-FIFO event order,
 duplicate event IDs, booking lead times under 24 hours, overlapping confirmed slots,
 conflicts without an earlier confirmed booking, mismatched cancellations, missing
 booking/reschedule/cancel/conflict scenarios, follow-up predating confirmation, incomplete or changed CRM export/reimport
@@ -43,7 +43,9 @@ or provider purge. Live-sandbox mode requires named **candidates**, not a final 
 
 The fixture demonstrates an earlier email winning a shared slot over a later web
 request, a different confirmed slot, email rescheduling, and cancellation shortly before
-the meeting. The cancellation does not require a new 24-hour lead time. The fixture
+the meeting. A reschedule may overlap the subject's own active slot, but not another
+subject's slot; a conflict leaves the old reservation active. The cancellation does not
+require a new 24-hour lead time. The fixture
 also verifies that a second subject survives single-subject deletion and that a
 shared mailbox is preserved. The existing [homepage contact fixture](../../www/tests/homepage-contact.test.mjs)
 is separate: it tests the approved static email link/copyable fallback, not live delivery.

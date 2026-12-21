@@ -37,8 +37,7 @@ function object(value, path) {
 function keys(value, expected, path) {
   object(value, path);
   for (const key of Object.keys(value)) {
-    if (!expected.includes(key))
-      fail(`${path}.${key}`, "unknown field (do not include personal data)");
+    if (!expected.includes(key)) fail(path, "unknown field (do not include personal data)");
   }
   for (const key of expected) {
     if (!Object.hasOwn(value, key)) fail(`${path}.${key}`, "missing field");
@@ -148,10 +147,9 @@ function validateBookings(value) {
       kinds.add("cancel");
       continue;
     }
-    const occupied = [...slots.values()].find((slot) => start < slot.end && end > slot.start);
-    if (occupied && occupied.subject === event.subject) {
-      fail(`${path}.slotStart`, "overlapping own active slot");
-    }
+    const occupied = [...slots.values()].find(
+      (slot) => slot !== current && start < slot.end && end > slot.start
+    );
     if (event.decision === "conflict") {
       if (!occupied) fail(`${path}.decision`, "conflict must have an earlier confirmed slot");
       kinds.add("conflict");
