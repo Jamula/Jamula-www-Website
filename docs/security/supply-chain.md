@@ -113,6 +113,18 @@ do not claim the alerts resolved. Sources: [npm Astro](https://www.npmjs.com/pac
 [npm css-select 7.0.0](https://www.npmjs.com/package/css-select/v/7.0.0),
 and [npm css-what 8.1.0](https://www.npmjs.com/package/css-what/v/8.1.0).
 
+This is a **blocked/deferred residual-risk record**, not an accepted exception or
+release approval. The proposed record has the following review and closure terms:
+
+| Field | Record |
+|---|---|
+| Accountable owner / approvers | Quality & Reliability Engineering is the accountable security owner; Cyrus is the accountable sponsor. Cyrus plus Platform and Security must explicitly approve any risk acceptance. The role names are not evidence of approval; no approval is recorded here. |
+| Evidence / counterevidence | npm's published parent ranges and the GitHub advisories establish a vulnerable transitive version. The static-build path, lack of untrusted selector input, and absence of external SVG fetching limit demonstrated exposure; these do not prove absence of risk or remove the alerts. |
+| Exposure / compensation | `css-what` is a build-time dependency, not browser JavaScript; no first-party untrusted-selector path was found. Preserve reviewed source inputs, keep lockfile-based installs and no cross-major override, and do not add untrusted selectors or external SVG fetching. If exposure changes, stop the affected release and re-triage. |
+| Monitoring / cadence | The owner records upstream range and GitHub alert checks in #245 at least weekly and before each proposed release; recheck immediately on a parent release or changed advisory/exposure. Record dates and results in #245. |
+| Remediation / closure | Use a published parent/range that accepts patched `css-what@8.1.0` without downgrading Astro; verify the dependency tree and that Dependabot #45/#46/#47 are fixed after protected `main` integration. Close #245 only under its milestone criteria. |
+| Expiry / release condition | Proposed review deadline: **2027-03-21 UTC** (90 days from 2026-12-21); this is not an approved risk-acceptance expiry. If still unresolved at that deadline or before a proposed release, re-record evidence and obtain explicit Cyrus plus Platform/Security approval for any new disposition within 90 days; otherwise leave the risk blocked/deferred and do not authorize release based on this record. |
+
 ## Dependency and action intake
 
 New or materially changed component/action review records purpose, owner, exact source/version/SHA/digest, publisher/maintainer, transitive graph, install scripts/binaries/network behavior, release/signing/provenance, vulnerability history, update cadence, license/notices, alternatives, data/secret access, cost, exit path and approval. Prefer standard-library or existing approved capability when it materially reduces risk and maintenance.
