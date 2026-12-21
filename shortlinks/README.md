@@ -3,7 +3,8 @@
 This repository owns the redirect table for `s.jamula.net` and `s.jamula.com`.
 It is independent of the Azure `www/` artifact. The existing `jamula-links`
 Cloudflare Pages project is preserved; no DNS migration or project recreation is
-needed.
+needed. See the [URL routing inventory](../docs/operations/url-routing.md) for
+dated live cutover evidence, host behavior, and observed fallback routes.
 
 | Path         | Status | Destination                                  |
 | ------------ | ------ | -------------------------------------------- |

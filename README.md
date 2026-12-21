@@ -80,14 +80,15 @@ flowchart TB
   - `M04 - Prospects can book and Jamula can follow up`: `#186`, `#193`, `#256`.
   - `M05 - Reusable client-owned AI retrieval accelerator`: closed (`3` issues; [release readiness](accelerator/RELEASE_READINESS.md)).
   - `M06 - Reliable releases and component maintenance`: `#244`, `#245`, `#257`, `#258`.
-  - `M07 - Shareable Jamula-owned short links`: `#249`, `#253`.
+  - `M07 - Shareable Jamula-owned short links`: `#249` open; `#253` closed.
   - `M08 - Clients can receive and pay hosted invoices`: `#187`, `#255`.
   - `M09 - Visitors can discover Jamula through Google`: `#94`.
   - `M10 - Inquiry intent is measurable with consent`: `#95`.
 - **Branded short links:** the website repository owns the
   [`shortlinks/`](shortlinks/) redirect source and manual Cloudflare deployment
-  contract for `s.jamula.net` and `s.jamula.com`; live cutover remains separately
-  owner-authorized.
+  contract for `s.jamula.net` and `s.jamula.com`. The live cutover and observed
+  routes are recorded in the [URL routing inventory](docs/operations/url-routing.md);
+  `#249` remains open for evidence and tracking.
 - **Operational, MCP, accelerator, and governance tooling (`scripts/`, `accelerator/`, and `Jamula.slnx`):**
   - [`scripts/validation/`](scripts/validation/) — `.NET 11` repository governance,
     relative Markdown link, `.gitignore` parity, and preview-archive validator
