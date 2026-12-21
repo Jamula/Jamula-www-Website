@@ -2004,6 +2004,88 @@ test("SearchConsoleValidator_RejectsInvalidHomepageInspectionAndReportsCanonical
   }
 });
 
+test("SearchConsoleValidator_RejectsUnknownOrContradictoryHomepageStatuses", async () => {
+  const inspection = {
+    url: "https://jamula.net/",
+    inspectedOn: "2026-12-12",
+    googleSelectedCanonical: "https://jamula.net/",
+  };
+  const snapshot = createSearchConsoleSnapshot({
+    performance: { clicks: 2, impressions: 40, ctr: "5%", position: 3.1 },
+    pages: createHealthyIndexingPages({ allIndexed: true }),
+  });
+
+  for (const status of [
+    "Submitted and indexed",
+    "Indexed",
+    "Page is indexed",
+    "URL is on Google",
+  ]) {
+    const report = await validateSearchConsoleSnapshot({
+      ...snapshot,
+      homepageInspection: { ...inspection, indexed: true, status },
+    });
+    assert.equal(report.ok, true, JSON.stringify(report));
+    assert.equal(report.status, "baseline-recorded", status);
+  }
+
+  for (const status of [
+    "garbled",
+    "URL is not on Google: garbled",
+    "Page is not indexed: garbled",
+    "URL is on Google: garbled",
+    "URL is not on Google: 404 garbled",
+    "URL is not on Google:",
+  ]) {
+    for (const indexed of [true, false]) {
+      const report = await validateSearchConsoleSnapshot({
+        ...snapshot,
+        homepageInspection: { ...inspection, indexed, status },
+      });
+      assert.equal(report.ok, false, status);
+      assert.equal(report.status, "failed", status);
+      assert.deepEqual(
+        report.errors,
+        [`Homepage URL Inspection status is unrecognized: '${status}'.`],
+        status
+      );
+      assert.deepEqual(report.technicalDefects, [], status);
+    }
+  }
+
+  for (const status of [
+    "URL is not on Google: Page is indexed",
+    "Page is not indexed: URL is on Google",
+  ]) {
+    for (const indexed of [true, false]) {
+      const report = await validateSearchConsoleSnapshot({
+        ...snapshot,
+        homepageInspection: { ...inspection, indexed, status },
+      });
+      assert.equal(report.ok, false, status);
+      assert.equal(report.status, "failed", status);
+      assert.deepEqual(
+        report.errors,
+        [`Homepage URL Inspection indexed value conflicts with status '${status}'.`],
+        status
+      );
+      assert.deepEqual(report.technicalDefects, [], status);
+    }
+  }
+
+  const unindexed = await validateSearchConsoleSnapshot({
+    ...snapshot,
+    homepageInspection: {
+      ...inspection,
+      indexed: false,
+      status: "Page is not indexed: URL is unknown to Google",
+    },
+  });
+  assert.equal(unindexed.ok, true, JSON.stringify(unindexed));
+  assert.equal(unindexed.status, "baseline-recorded");
+  assert.ok(unindexed.limitations.some((item) => item.includes("homepage was not indexed")));
+});
+
 test("SearchConsoleValidator_ClassifiesBareHomepageNonIndexedStatuses", async () => {
   const inspection = {
     url: "https://jamula.net/",

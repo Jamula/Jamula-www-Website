@@ -1521,14 +1521,30 @@ function isHealthyAlternateAliasStatus(statusText, protocol) {
 }
 
 function isHomepageCrawlDefect(statusText) {
-  return /\b(?:404|5\d\d|soft 404|server error|blocked by robots\.txt|blocked due to|noindex|canonical mismatch|duplicate, google chose different canonical than user|duplicate without user-selected canonical|redirect error|page with redirect)\b/i.test(
-    statusText
-  );
+  return [
+    /^(?:not found \(404\)|404|soft 404)$/i,
+    /^(?:server error(?: \((?:5xx|5\d\d)\))?|5\d\d)$/i,
+    /^blocked by robots\.txt$/i,
+    /^blocked due to (?:access forbidden(?: \(403\))?|unauthorized request(?: \(401\))?|other 4xx issue(?: \((?:4xx|4\d\d)\))?)$/i,
+    /^(?:excluded by ['"‘’“”]noindex['"‘’“”] tag|noindex)$/i,
+    /^(?:canonical mismatch|duplicate, google chose different canonical than user|duplicate without user-selected canonical|redirect error|page with redirect)$/i,
+  ].some((pattern) => pattern.test(statusText.trim()));
 }
 
 function isNonIndexedStatus(statusText) {
+  const prefix = /^(?:page is not indexed|url is not on google)(?::\s*(.*))?$/i.exec(
+    statusText.trim()
+  );
+  if (prefix) {
+    if (prefix[1] === undefined) {
+      return true;
+    }
+    if (!prefix[1] || /^(?:page is not indexed|url is not on google)(?::|$)/i.test(prefix[1])) {
+      return false;
+    }
+    statusText = prefix[1];
+  }
   return (
-    /^(?:page is not indexed|url is not on google)(?::|$)/i.test(statusText.trim()) ||
     isHealthyPendingDiscoveryStatus(statusText) ||
     isAlternateCanonicalStatus(statusText) ||
     isHomepageCrawlDefect(statusText)
@@ -1586,13 +1602,21 @@ function summarizeHomepageInspection(rawInspection, capturedOn, errors, technica
   if (!status) {
     errors.push("Homepage URL Inspection status must be non-empty.");
   }
-  if (
-    (indexed === true && isNonIndexedStatus(status)) ||
-    (indexed === false && isHealthyIndexedStatus(status))
-  ) {
-    errors.push(`Homepage URL Inspection indexed value conflicts with status '${status}'.`);
+  if (status) {
+    const indexedStatus = isHealthyIndexedStatus(status);
+    const nonIndexedStatus = isNonIndexedStatus(status);
+    const statusReason = normalizeNonIndexedStatus(status);
+    if (
+      (indexed === true && nonIndexedStatus) ||
+      (indexed === false && indexedStatus) ||
+      (statusReason !== status && isHealthyIndexedStatus(statusReason))
+    ) {
+      errors.push(`Homepage URL Inspection indexed value conflicts with status '${status}'.`);
+    } else if (!indexedStatus && !nonIndexedStatus) {
+      errors.push(`Homepage URL Inspection status is unrecognized: '${status}'.`);
+    }
   }
-  if (indexed === false && isHomepageCrawlDefect(status)) {
+  if (indexed === false && isHomepageCrawlDefect(normalizeNonIndexedStatus(status))) {
     technicalDefects.push(`Homepage URL Inspection reported a crawl/indexing defect: '${status}'.`);
   }
   if (
