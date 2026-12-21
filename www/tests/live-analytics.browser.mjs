@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect as connectSocket } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 import { chromium } from "playwright";
 
 const ACKNOWLEDGEMENT = "JAMULA_LIVE_ANALYTICS_ACK";
@@ -19,10 +21,12 @@ const ORIGINS = new Map([
 ]);
 const SENSITIVE_QUERY = "private=jamula-test%40example.invalid";
 const SENSITIVE_FRAGMENT = "jamula-fragment-secret";
-const EXPECTED_RELEASE = "0.1.0";
-const EXPECTED_REVISION = "e753976bed605d3a59a1d971a57ff6f678e43a37";
-const EXPECTED_RUN = "47732869212";
-const EXPECTED_ATTEMPT = "1";
+const RELEASE_FIELDS = {
+  version: [/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/, "X.Y.Z without a v prefix"],
+  revision: [/^[a-f0-9]{40}$/, "a full lowercase Git SHA"],
+  run: [/^[1-9]\d*$/, "a positive decimal workflow run ID"],
+  attempt: [/^[1-9]\d*$/, "a positive decimal workflow run attempt"],
+};
 const APPROVED_HOSTS = new Set([...ORIGINS.keys()].map((origin) => new URL(origin).hostname));
 const PROXY_PROBE_AUTHORITY = "jamula-live-probe.invalid:443";
 
@@ -119,21 +123,86 @@ async function verifyProxyRejectsNonAllowlistedHost(proxy) {
   assert.deepEqual(proxy.blockedAuthorities, [authority]);
 }
 
-async function verifyReleaseIdentity(origin) {
-  const response = await fetch(`${origin}/release.json`, {
-    headers: { accept: "application/json" },
+async function verifyReleaseOrigin(origin, expected, fetchRelease) {
+  const url = new URL(`${origin}/release.json`);
+  url.searchParams.set("run", `${expected.run}-${expected.attempt}`);
+  url.searchParams.set("check", randomUUID());
+  const response = await fetchRelease(url, {
+    cache: "no-store",
+    headers: { accept: "application/json", "Cache-Control": "no-cache" },
     redirect: "error",
     signal: AbortSignal.timeout(15000),
   });
-  assert.equal(response.status, 200, `${origin}/release.json returned ${response.status}.`);
-  const identity = await response.json();
-  assert.deepEqual(identity, {
-    version: EXPECTED_RELEASE,
-    revision: EXPECTED_REVISION,
-    run: EXPECTED_RUN,
-    attempt: EXPECTED_ATTEMPT,
-  });
-  return identity;
+  assert.equal(response.status, 200, `HTTP ${response.status}`);
+  if (!isDeepStrictEqual(await response.json(), expected)) {
+    throw new Error(
+      "metadata does not exactly match the approved version, revision, run and attempt"
+    );
+  }
+}
+
+export async function preflightRelease(env, fetchRelease = fetch) {
+  if (env[ACKNOWLEDGEMENT] !== "1") {
+    throw new Error(
+      `Set ${ACKNOWLEDGEMENT}=1 only for an operator-approved live check of all four Jamula origins.`
+    );
+  }
+  if (env.JAMULA_LIVE_ANALYTICS_ORIGIN) {
+    throw new Error("Unset JAMULA_LIVE_ANALYTICS_ORIGIN; the verifier requires all four origins.");
+  }
+  const expected = Object.fromEntries(
+    Object.entries(RELEASE_FIELDS).map(([field, [pattern, format]]) => {
+      const name = `JAMULA_LIVE_ANALYTICS_${field.toUpperCase()}`;
+      const value = env[name];
+      if (typeof value !== "string" || value.trim() !== value || !pattern.test(value)) {
+        throw new Error(`Set ${name} to ${format} from approved release evidence.`);
+      }
+      return [field, value];
+    })
+  );
+
+  for (const origin of ORIGINS.keys()) {
+    try {
+      await verifyReleaseOrigin(origin, expected, fetchRelease);
+    } catch (error) {
+      throw new Error(`Release preflight failed for ${origin}/release.json`, { cause: error });
+    }
+  }
+  return expected;
+}
+
+export async function verifyOriginScenarios(origin, identity, scenarios, fetchRelease = fetch) {
+  try {
+    await verifyReleaseOrigin(origin, identity, fetchRelease);
+  } catch (error) {
+    throw new Error(`Release identity revalidation failed before scenarios for ${origin}`, {
+      cause: error,
+    });
+  }
+
+  const failures = [];
+  try {
+    await scenarios();
+  } catch (error) {
+    failures.push(error);
+  }
+
+  try {
+    await verifyReleaseOrigin(origin, identity, fetchRelease);
+  } catch (error) {
+    failures.push(
+      new Error(`Release identity revalidation failed after scenarios for ${origin}`, {
+        cause: error,
+      })
+    );
+  }
+  if (failures.length > 1) {
+    throw new AggregateError(
+      failures,
+      `Scenarios and release identity revalidation failed for ${origin}`
+    );
+  }
+  if (failures.length === 1) throw failures[0];
 }
 
 function collectionSummary(request) {
@@ -162,6 +231,7 @@ function assertMinimizedQueue(
   snapshot,
   origin,
   measurementId,
+  releaseVersion,
   safePath,
   pageTitle,
   { contact = "forbidden" } = {}
@@ -204,14 +274,14 @@ function assertMinimizedQueue(
   const pageView = [
     "event",
     "page_view",
-    { send_to: measurementId, release_version: EXPECTED_RELEASE },
+    { send_to: measurementId, release_version: releaseVersion },
   ];
   const contactClick = [
     "event",
     "contact_click",
     {
       send_to: measurementId,
-      release_version: EXPECTED_RELEASE,
+      release_version: releaseVersion,
       contact_method: "email",
     },
   ];
@@ -237,12 +307,8 @@ async function createScenario(
   origin,
   { gpc = false, blockedStorage = false, blockTag = false, unmodifiableWithdrawal = false } = {}
 ) {
-  assert.equal(
-    process.env[ACKNOWLEDGEMENT],
-    "1",
-    `Set ${ACKNOWLEDGEMENT}=1 to run live verification.`
-  );
   const context = await browser.newContext({
+    serviceWorkers: "block",
     viewport: { width: 1365, height: 768 },
   });
   if (gpc) {
@@ -313,7 +379,13 @@ async function createScenario(
     collections: [],
     unexpectedExternal: [],
   };
-  await context.route("**/*", async (route) => {
+  await context.route("**/*", interceptTraffic(origin, traffic, blockTag));
+
+  return { context, traffic };
+}
+
+export function interceptTraffic(origin, traffic, blockTag = false) {
+  return async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin === origin) {
@@ -339,9 +411,7 @@ async function createScenario(
     }
     traffic.unexpectedExternal.push(url.href);
     await route.abort("blockedbyclient");
-  });
-
-  return { context, traffic };
+  };
 }
 
 async function openPage(context, origin, path = `/?${SENSITIVE_QUERY}#${SENSITIVE_FRAGMENT}`) {
@@ -429,12 +499,12 @@ async function waitForTagRequests(traffic, count) {
   assert.ok(traffic.tagRequests.length >= count, "Expected Google tag request was not attempted.");
 }
 
-async function verifyDefaultOffAndControls(origin, measurementId) {
+async function verifyDefaultOffAndControls(origin, measurementId, releaseVersion) {
   const { context, traffic } = await createScenario(origin);
   try {
     const page = await openPage(context, origin);
     const initial = await state(page, measurementId);
-    assert.equal(initial.releaseVersion, EXPECTED_RELEASE);
+    assert.equal(initial.releaseVersion, releaseVersion);
     assert.equal(initial.panelHidden, false);
     assert.equal(initial.receipt, null);
     assert.equal(initial.gaDisabled, true);
@@ -495,7 +565,7 @@ async function verifyDefaultOffAndControls(origin, measurementId) {
   }
 }
 
-async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId) {
+async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId, releaseVersion) {
   const { context, traffic } = await createScenario(origin);
   try {
     const page = await openPage(context, origin);
@@ -508,7 +578,7 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
     assert.equal(active.receipt.host, new URL(origin).hostname);
     assert.equal(active.gaDisabled, false);
     assert.equal(active.panelHidden, true);
-    assert.equal(active.releaseVersion, EXPECTED_RELEASE);
+    assert.equal(active.releaseVersion, releaseVersion);
     assert.deepEqual(traffic.tagRequests, [
       `https://www.googletagmanager.com/gtag/js?id=${measurementId}`,
     ]);
@@ -518,11 +588,11 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
         .filter((src) => src.includes(measurementId)).length,
       1
     );
-    assertMinimizedQueue(active, origin, measurementId, "/", "Jamula home");
+    assertMinimizedQueue(active, origin, measurementId, releaseVersion, "/", "Jamula home");
 
     await clickContact(page);
     const optedIn = await state(page, measurementId);
-    assertMinimizedQueue(optedIn, origin, measurementId, "/", "Jamula home", {
+    assertMinimizedQueue(optedIn, origin, measurementId, releaseVersion, "/", "Jamula home", {
       contact: "required",
     });
     assert.doesNotMatch(
@@ -542,13 +612,14 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
       historyState,
       origin,
       measurementId,
+      releaseVersion,
       "/privacy/",
       "Website analytics privacy"
     );
 
     await page.goBack({ waitUntil: "domcontentloaded" });
     historyState = await state(page, measurementId);
-    assertMinimizedQueue(historyState, origin, measurementId, "/", "Jamula home", {
+    assertMinimizedQueue(historyState, origin, measurementId, releaseVersion, "/", "Jamula home", {
       contact: "optional",
     });
 
@@ -558,6 +629,7 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
       historyState,
       origin,
       measurementId,
+      releaseVersion,
       "/privacy/",
       "Website analytics privacy"
     );
@@ -566,7 +638,14 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
     await navigateSameOrigin(page, "/tech/evidence-gated-static-delivery/");
     await waitForTagRequests(traffic, requestsBeforeNavigation + 1);
     historyState = await state(page, measurementId);
-    assertMinimizedQueue(historyState, origin, measurementId, "/tech/", "Technical note");
+    assertMinimizedQueue(
+      historyState,
+      origin,
+      measurementId,
+      releaseVersion,
+      "/tech/",
+      "Technical note"
+    );
 
     requestsBeforeNavigation = traffic.tagRequests.length;
     await navigateSameOrigin(
@@ -575,7 +654,14 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
     );
     await waitForTagRequests(traffic, requestsBeforeNavigation + 1);
     historyState = await state(page, measurementId);
-    assertMinimizedQueue(historyState, origin, measurementId, "/404", "Page not found");
+    assertMinimizedQueue(
+      historyState,
+      origin,
+      measurementId,
+      releaseVersion,
+      "/404",
+      "Page not found"
+    );
     assert.doesNotMatch(
       JSON.stringify(historyState.commands),
       /private-jamula-test|example\.invalid|jamula-fragment-secret/
@@ -588,7 +674,7 @@ async function verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId
     const revisitState = await state(revisited, measurementId);
     assert.equal(revisitState.panelHidden, true);
     assert.equal(revisitState.receipt.granted, true);
-    assertMinimizedQueue(revisitState, origin, measurementId, "/", "Jamula home");
+    assertMinimizedQueue(revisitState, origin, measurementId, releaseVersion, "/", "Jamula home");
 
     await revisited.evaluate(
       ({ id }) => {
@@ -759,11 +845,12 @@ async function verifyCrossTabWithdrawal(origin, measurementId) {
 }
 
 async function main() {
-  assert.equal(
-    process.env[ACKNOWLEDGEMENT],
-    "1",
-    `This opt-in verifier contacts all four live Jamula origins. Set ${ACKNOWLEDGEMENT}=1 to acknowledge the bounded live test; Google tag and collection requests are intercepted locally by Playwright and no analytics traffic reaches Google.`
-  );
+  const identity = await preflightRelease(process.env);
+  for (const origin of ORIGINS.keys()) {
+    console.log(
+      `ARTIFACT ${origin} ${identity.version} ${identity.revision} run=${identity.run} attempt=${identity.attempt}`
+    );
+  }
   allowlistProxy = await startAllowlistProxy();
   await verifyProxyRejectsNonAllowlistedHost(allowlistProxy);
   browser = await chromium.launch({
@@ -772,32 +859,23 @@ async function main() {
     args: [
       "--disable-background-networking",
       "--disable-component-update",
+      "--disable-quic",
       "--disable-sync",
       `--proxy-server=${allowlistProxy.origin}`,
       "--proxy-bypass-list=<-loopback>",
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     ],
   });
+  console.log(`BROWSER Chromium ${browser.version()}`);
 
-  const requestedOrigin = process.env.JAMULA_LIVE_ANALYTICS_ORIGIN;
-  const selectedOrigins = requestedOrigin
-    ? [...ORIGINS].filter(([origin]) => origin === requestedOrigin)
-    : [...ORIGINS];
-  assert.ok(
-    selectedOrigins.length > 0,
-    `Unknown ${requestedOrigin} requested by JAMULA_LIVE_ANALYTICS_ORIGIN.`
-  );
-
-  for (const [origin, measurementId] of selectedOrigins) {
+  for (const [origin, measurementId] of ORIGINS) {
     try {
-      const identity = await verifyReleaseIdentity(origin);
-      console.log(
-        `ARTIFACT ${origin} ${identity.version} ${identity.revision} run=${identity.run} attempt=${identity.attempt}`
-      );
-      await verifyDefaultOffAndControls(origin, measurementId);
-      await verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId);
-      await verifyGpcAndFailureModes(origin, measurementId);
-      await verifyCrossTabWithdrawal(origin, measurementId);
+      await verifyOriginScenarios(origin, identity, async () => {
+        await verifyDefaultOffAndControls(origin, measurementId, identity.version);
+        await verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId, identity.version);
+        await verifyGpcAndFailureModes(origin, measurementId);
+        await verifyCrossTabWithdrawal(origin, measurementId);
+      });
       console.log(`PASS ${origin}`);
     } catch (error) {
       console.error(`FAIL ${origin}\n${error?.stack ?? error}`);
@@ -805,20 +883,24 @@ async function main() {
     }
   }
   assert.deepEqual(allowlistProxy.blockedAuthorities, [PROXY_PROBE_AUTHORITY]);
+  console.log(
+    "PASS outbound allowlist: only the deliberate denial probe was blocked; Google traffic stayed local."
+  );
 }
 
-let exitCode = 0;
-try {
-  await main();
-} catch (error) {
-  console.error(error?.stack ?? error);
-  exitCode = 1;
-} finally {
-  await Promise.race([
-    browser?.close().catch(() => {}),
-    new Promise((resolve) => setTimeout(resolve, 3000)),
-  ]);
-  await allowlistProxy?.close();
+if (import.meta.main) {
+  let exitCode = 0;
+  try {
+    await main();
+  } catch (error) {
+    console.error(error);
+    exitCode = 1;
+  } finally {
+    await Promise.race([
+      browser?.close().catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 3000)),
+    ]);
+    await allowlistProxy?.close();
+  }
+  process.exit(exitCode);
 }
-
-process.exit(exitCode);

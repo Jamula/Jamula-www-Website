@@ -32,6 +32,8 @@ the cadence, triage owner, and separate recovery authorization. The first
 scheduled run on `main` is operational evidence distinct from implementation;
 this follow-up does not reopen `#253` or change the exit criteria for `#249`.
 
+**M10 verifier follow-up:** [#283](https://github.com/Jamula/Jamula-www-Website/issues/283) makes the intercepted browser matrix reusable with an independently sourced release identity checked on all four origins before consent scenarios. Offline tests cover fail-closed identity checks and local interception. The verification maintainer uses the [operator-approved runbook](../operations/m01-preflight-and-buyer-trust.md#312-operator-approved-post-release-rerun-283) for any live rerun and redacted receipt. This does not satisfy or change `#95`'s administrator, privacy, accessibility, activation, or reception gates.
+
 **Issue aliases:** `#94` (formerly M01.03) is M09; `#95` (formerly M01.02/M09.02) is M10; `#187` (formerly M04.02) is M08; `#244` (formerly M01) and `#245` (formerly unmilestoned) are M06; `#249` (formerly M01.09) is M07. Historical snapshots below retain their original labels. No date commitment or owner authorization is inferred.
 
 ## Historical M01–M05 execution order (2026-12-11 snapshot)

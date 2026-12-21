@@ -429,6 +429,10 @@
       "reason": "Opt-in live-production verification runner; Google tag and collection requests are intercepted locally, and its assertions are not shipped website behavior."
     },
     {
+      "path": "www/tests/live-analytics.test.mjs",
+      "reason": "Offline release preflight and interception tests; their assertions are not shipped website behavior."
+    },
+    {
       "path": "www/tests/homepage-contact.test.mjs",
       "reason": "Test-only source; its assertions are not product behavior."
     },
