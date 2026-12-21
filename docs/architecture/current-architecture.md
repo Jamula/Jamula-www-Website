@@ -1,6 +1,6 @@
 # Current Architecture and Trust Boundaries
 
-**Status:** Authoritative repository architecture and trust-boundary reference reconciled against `main` (`4b82e4d`, `2026-12-11 UTC`, including live [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0) at `e753976` and merged PRs [#217](https://github.com/Jamula/Jamula-www-Website/pull/217)–[#228](https://github.com/Jamula/Jamula-www-Website/pull/228), [#230](https://github.com/Jamula/Jamula-www-Website/pull/230), and [#234](https://github.com/Jamula/Jamula-www-Website/pull/234)). Distinguishes **live production & implemented repository components** (solid nodes/edges) from **undeployed, client-hosted, or human-gated external boundaries** (dashed edges and explicit status notes). This document does not authorize cloud spend, vendor selection, analytics activation, or production deployment; see the [product roadmap](../roadmap/product-roadmap.md) and [live delivery ledger](../roadmap/current-roadmap.md) for current outcomes and [Two Free Static Web Apps](two-free-static-apps.md) for the approved domain/hosting contract.
+**Status:** Repository and trust-boundary snapshot for `2026-12-21 UTC`. Protected `main` was at `16d031a53986748f32d9882c01e599c7ec8518e2`; the four production origins reported [v0.1.1](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.1) at `45d9c74d206d79a1256998d2b90e7745d3b36c73`, [run 50703568222](https://github.com/Jamula/Jamula-www-Website/actions/runs/50703568222), attempt `1`. Solid edges describe implemented paths; dashed edges and status notes identify undeployed, client-hosted or human-gated boundaries. This document does not authorize cloud spend, vendor selection, analytics activation or production deployment. See the [delivery ledger](../roadmap/current-roadmap.md) for remaining outcomes and [Two Free Static Web Apps](two-free-static-apps.md) for the approved hosting contract.
 
 ## 1. Repository components, quality gate, and live hosting topology
 
@@ -8,7 +8,7 @@ All `14` first-party executable components in [`scripts/coverage/inventory.json`
 
 ```mermaid
 flowchart LR
-  subgraph MAIN["Protected GitHub main (Implemented & CI-Verified — 4b82e4d)"]
+  subgraph MAIN["Protected GitHub main (repository implementation)"]
     MAN["www/src/content/publication-manifest.json<br/>Owner-Approved Public Corpus (#207 Closed)"]
     WWW["www/ — Astro 7 Static Site<br/>Woven Plane · /tech/ · /llms.txt · analytics-consent.js"]
     GHA[".github/workflows + .github/scripts/*.mjs<br/>Release, .westus2.3 Preview, CSP, Exact Rollback & Alert Verifiers"]
@@ -27,22 +27,24 @@ flowchart LR
   end
 
   subgraph LIVE["Live Production & External Boundaries"]
-    SWA1["swa-jamula-web-prod (Free, West US 2)<br/>LIVE v0.1.0: jamula.net (canonical) · www.jamula.net"]
-    SWA2["swa-jamula-com-prod (Free, West US 2)<br/>LIVE v0.1.0: jamula.com · www.jamula.com"]
-    GA4["USA-Only GA4<br/>Consent-Gated (#95 Open)"]
-    MCPLIVE["Caller-Funded Loopback MCP Client<br/>(Public Hosting Blocked — #120 Open)"]
+    SWA1["swa-jamula-web-prod (Free, West US 2)<br/>LIVE v0.1.1: jamula.net (canonical) · www.jamula.net"]
+    SWA2["swa-jamula-com-prod (Free, West US 2)<br/>LIVE v0.1.1: jamula.com · www.jamula.com"]
+    LINKS["Cloudflare Pages jamula-links<br/>s.jamula.net · s.jamula.com"]
+    GA4["USA-Only GA4<br/>Consent Controls Implemented; Activation Not Established (#95)"]
+    MCPLIVE["Caller-Funded Loopback MCP Client<br/>Exact-Artifact Acceptance Open (#120); No Public Hosting"]
     CLIENT["Client-Owned Azure Subscription & Entra Tenant<br/>(Zero Jamula Custody — External Client Handoff)"]
   end
 
   WWW --> GHA
   GHA -->|"Authorized workflow_dispatch (material | fix | rollback)"| SWA1 & SWA2
-  MON -->|"Scheduled probes (>80h 0-failure window; #204 closed) + --audit-readiness"| SWA1 & SWA2
+  GHA -->|"Separate manual short-link workflow"| LINKS
+  MON -->|"Scheduled probes + --audit-readiness"| SWA1 & SWA2
   WWW -.->|"Opt-in consent + GPC check + #95 disposition"| GA4
   MCP -->|"127.0.0.1 HTTP /mcp"| MCPLIVE
   ACC -.->|"Client-side deployment per DEPLOYMENT_PLAYBOOK.md"| CLIENT
 ```
 
-- **Implemented vs. live status:** No server-side CMS, public contact-form backend, or Jamula-hosted customer portal exists. Both Free Azure Static Web Apps in `rg-jamula-web-prod` (`7faa7eb7-9d9c-4629-bda5-06116254506b`, West US 2) actively serve [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0) (`e753976bed605d3a59a1d971a57ff6f678e43a37`, run [#47732869212](https://github.com/Jamula/Jamula-www-Website/actions/runs/47732869212)) with HTTP `200` across all four custom HTTPS hostnames and `>80` elapsed hours of passing `uptime-apex-monitor.yml` runs (`10` consecutive passes, `0` failures; `#182`, `#183`, `#204`, `#205`, `#206` closed; scheduled cron throttling caveats, Exchange Online inquiry-mailbox provisioning, and `_dmarc` TXT tracked under open [#209](https://github.com/Jamula/Jamula-www-Website/issues/209) / [#181](https://github.com/Jamula/Jamula-www-Website/issues/181) / [#180](https://github.com/Jamula/Jamula-www-Website/issues/180) Checkpoint B). `JamulaMbr` and `JamulaMcp` bind strictly to `127.0.0.1`.
+- **Implemented vs. live status:** No server-side CMS, public contact-form backend or Jamula-hosted customer portal exists. Both Free Azure Static Web Apps remain in `rg-jamula-web-prod` (West US 2). The direct inquiry navigation fix in [#278](https://github.com/Jamula/Jamula-www-Website/pull/278) is on `main`, not in the live `v0.1.1` artifact. Visitor and assisted-use evidence remains in [#254](https://github.com/Jamula/Jamula-www-Website/issues/254); mailbox delivery and public `_dmarc` evidence remain with [#180](https://github.com/Jamula/Jamula-www-Website/issues/180) after repository issues `#181` and `#209` closed. `JamulaMbr` and `JamulaMcp` bind to `127.0.0.1`. The independent Cloudflare Pages short-link cutover is documented in the [URL routing inventory](../operations/url-routing.md).
 
 ## 2. Publication-manifest and zero-inference-cost MCP boundary (`#207`, `#115`, `#116`)
 
@@ -68,7 +70,7 @@ flowchart TD
 ```
 
 - **Enforced invariants:** Missing `ownerApproval`, non-`approved` status on a published entry, `draft: true` frontmatter mismatch, normalized LF UTF-8 SHA-256 mismatch, or directory reparse points fail closed in both TypeScript and C#. `www/src/pages/privacy.astro` renders hardcoded notice copy governed separately under [#95](https://github.com/Jamula/Jamula-www-Website/issues/95) (the manifest records only `/privacy/` core-page URL and summary metadata, not a source digest).
-- **Hosting boundary:** `JamulaMcp` incurs `$0` server inference spend (caller supplies any `IChatClient` locally), includes an offline loopback hosting-boundary probe (`scripts/mcp/HostingBoundaryProbe.cs`, `--probe-hosting-boundary`), and configures no remote telemetry exporter. While `#108`, `#115`, `#116`, `#119`, and `#207` are closed via PR [#223](https://github.com/Jamula/Jamula-www-Website/pull/223), public non-loopback hosting remains explicitly blocked behind [#120](https://github.com/Jamula/Jamula-www-Website/issues/120) until a cloud platform proves an account-enforced `$0` paid-overflow cap (see [`m03-acceptance-matrix.md`](../operations/m03-acceptance-matrix.md) and [`mcp-telemetry-runbook.md`](../operations/mcp-telemetry-runbook.md)).
+- **Hosting boundary:** `JamulaMcp` incurs `$0` server inference spend (caller supplies any `IChatClient` locally), includes `--probe-hosting-boundary` and configures no remote telemetry exporter. [#120](https://github.com/Jamula/Jamula-www-Website/issues/120) requires independent Data review and explicit Cyrus acceptance of the exact loopback artifact and live static discovery. Neither a public `/mcp` endpoint nor the unmounted advisor seam is required. Public non-loopback hosting is a separate decision and still requires proof of an account-enforced `$0` paid-overflow cap. See the [acceptance matrix](../operations/m03-acceptance-matrix.md) and [telemetry runbook](../operations/mcp-telemetry-runbook.md).
 
 ## 3. Isolated PR preview vs. dual-SWA production release and exact-artifact rollback (`#183`, `#205`, `#206`, `#209`)
 
@@ -95,7 +97,7 @@ flowchart TD
     DEPCOM["deploy-com -> swa-jamula-com-prod<br/>jamula.com · www.jamula.com + verifyProductionSite"]
     BOTH{"Both Apps Verified?"}
     PUBLISH["publish Job (verify-hosts across 6 URLs)<br/>Create Immutable vX.Y.Z + .zip/.sha256 Assets (material)<br/>or Preserve Locked Release (fix / rollback)"]
-    OBS["Scheduled Monitor (>80h Green; #204 Closed)<br/>+ JamulaMonitor --audit-readiness (#209 / #180)"]
+    OBS["Scheduled Monitor + JamulaMonitor --audit-readiness<br/>Operational evidence for #180"]
     RECOVER["No Tag Created on App Failure<br/>planDualSiteRecovery Classification:<br/>partial-drift | unverified-live-state"]
     PUBREC["Inspect Tags & Releases Before Any Retry<br/>planDualSiteRecovery Classification:<br/>publish-state-unknown | published-with-post-check-failure |<br/>orphan-tag-conflict | publish-interrupted"]
 
@@ -103,7 +105,7 @@ flowchart TD
     BUILD --> DEPNET & DEPCOM --> BOTH
     BOTH -->|"Yes"| PUBLISH
     BOTH -->|"No (1 or 2 apps failed)"| RECOVER
-    PUBLISH -->|"Succeeded (v0.1.0 converged)"| OBS
+    PUBLISH -->|"Succeeded; v0.1.1 converged and assets published"| OBS
     PUBLISH -.->|"Failed / Interrupted"| PUBREC
   end
 ```
@@ -159,5 +161,5 @@ flowchart LR
 
 ## 5. Infrastructure, DNS, and M04 SaaS boundaries
 
-- **DNS and mail isolation:** Microsoft 365 (`ns1.bdm.microsoftonline.com`) remains the authoritative DNS and mail boundary (`MX`, `SPF`, `selector1`/`selector2` `DKIM`, `google-site-verification` active; Exchange Online inquiry-alias provisioning for `spam@jamula.net` / `hello@jamula.net` and `_dmarc` TXT publication tracked in [`production-readiness.md`](../operations/production-readiness.md) under `#209` and `#181`). Azure Static Web Apps uses scoped custom-domain `TXT`, `A`, and `CNAME` records ([`two-free-static-apps.md`](two-free-static-apps.md)). No wildcard records or subdomain delegation are authorized; future app hostnames require individual approval and provider-specific validation under [proposed ADR-007](../decisions/adr-007-independent-app-hostnames.md). Preserve all existing mail/service records.
-- **M04/M08 turnkey SaaS boundary:** CRM and M365 Bookings scheduling (`#186`, `#193`, `#256`) are separate from Stripe Hosted Invoicing / Payment Links (`#187`, `#255`). Both use external processor/SaaS boundaries with zero custom Jamula middleware or cardholder-data custody ([`m04-turnkey-readiness.md`](../operations/m04-turnkey-readiness.md), PR [#218](https://github.com/Jamula/Jamula-www-Website/pull/218)); each has its own professional, owner and activation gates.
+- **DNS and mail isolation:** Microsoft 365 (`ns1.bdm.microsoftonline.com`) remains the authoritative DNS and mail boundary; MX visibility does not prove inquiry delivery. The [M01 release gate](../operations/m01-release-gate-status.md) owns remaining delivery, authentication and `_dmarc` evidence. Azure Static Web Apps uses scoped custom-domain `TXT`, `A` and `CNAME` records ([Two Free Static Web Apps](two-free-static-apps.md)). No wildcard records or subdomain delegation are authorized; future app hostnames require individual approval and provider-specific validation under [proposed ADR-007](../decisions/adr-007-independent-app-hostnames.md).
+- **M04/M08 turnkey SaaS boundary:** [CRM and M365 Bookings](../operations/m04-acceptance-matrix.md) are separate from [Stripe Hosted Invoicing and Payment Links](../payments/stripe-hosted-billing-runbook.md). The repository has an [offline booking/CRM rehearsal](../operations/m04-booking-rehearsal.md) and offline hosted payment reconciliation checks. Neither establishes vendor account configuration, live accessibility, delivery, settlement or activation. Both proposed flows avoid custom Jamula middleware; hosted payments keep cardholder data in the processor boundary.

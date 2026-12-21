@@ -17,9 +17,10 @@ an unsupported performance claim. See [PRODUCT.md](../../PRODUCT.md).
 
 | Outcome | Current boundary |
 | --- | --- |
-| Public website | The Astro static site is live at `v0.1.0` across all four approved HTTPS hostnames; `jamula.net` is canonical. The homepage explains the three disciplines and has a direct email path. |
+| Public website | The Astro static site is live at `v0.1.1` across all four approved HTTPS hostnames; `jamula.net` is canonical. The homepage explains the three disciplines and has a direct email path. The newer navigation fix on `main` and evidence of actual inquiry delivery are separate from that release. |
 | Reliable delivery | M02 closed: `.NET 11`, enforced `95%` line / `90%` branch coverage, offline accessibility checks, provenance and governance. |
 | Client-owned AI accelerator | M05 closed: reusable `.NET 11` Aspire reference with cited read-only RAG and connector adapters. It is a repository deliverable, not a deployed Jamula-hosted customer portal or live client rollout. |
+| Branded short links | M07 implementation and cutover issues are closed. Website-owned rules publish manually to Cloudflare Pages; branded redirects were verified. |
 
 ## Active product outcomes
 
@@ -28,16 +29,15 @@ an unsupported performance claim. See [PRODUCT.md](../../PRODUCT.md).
 | [M01](https://github.com/Jamula/Jamula-www-Website/milestone/1) | Visitors understand Jamula and can reach us | Verified inquiry delivery/DMARC, owner-approved buyer-trust copy and manual visitor/accessibility evidence. |
 | [M03](https://github.com/Jamula/Jamula-www-Website/milestone/3) | AI clients can use approved Jamula knowledge safely | Independently accepted loopback MCP plus public static LLM discovery. Public `/mcp` hosting is a separate future decision. |
 | [M04](https://github.com/Jamula/Jamula-www-Website/milestone/4) | Prospects can book and Jamula can follow up | Selected commercial CRM/scheduler, synthetic end-to-end rehearsal, independently verified equal-service fallback and owner/professional gates. |
-| [M06](https://github.com/Jamula/Jamula-www-Website/milestone/6) | Reliable releases and component maintenance | Recoverable release evidence and compatible dependency remediation; tracked connector pagination cleanup must not silently truncate catalogs. |
-| [M07](https://github.com/Jamula/Jamula-www-Website/milestone/7) | Shareable Jamula-owned short links | Reviewed source, manual-only Cloudflare publication and verified branded redirects. No DNS migration or trip-permission change. |
+| [M06](https://github.com/Jamula/Jamula-www-Website/milestone/6) | Reliable releases and component maintenance | Permanent rollback assets and connector pagination fixes are delivered; compatible dependency remediation and ongoing short-link verification remain. |
 | [M08](https://github.com/Jamula/Jamula-www-Website/milestone/8) | Clients can receive and pay hosted invoices | Qualified hosted processor, synthetic payment-to-ledger-to-bank rehearsal and separate professional/owner gates; no raw card custody. |
-| [M09](https://github.com/Jamula/Jamula-www-Website/milestone/9) | Visitors can discover Jamula through Google | Dated Search Console/indexing baseline and actionable defect handling; no ranking claim from insufficient data. |
+| [M09](https://github.com/Jamula/Jamula-www-Website/milestone/9) | Visitors can discover Jamula through Google | Original baseline issue closed; dated post-release account verification remains a separate follow-up. No ranking claim from insufficient data. |
 | [M10](https://github.com/Jamula/Jamula-www-Website/milestone/10) | Inquiry intent is measurable with consent | Administrator/privacy disposition, manual accessibility, separate activation approval and account reception evidence. A click is intent, not a sent or qualified inquiry. |
 
-M01, M03, M04, M06–M10 are independently deliverable outcomes. Shared evidence
-does not create a milestone dependency. M04 may use an independently verified
-commercial email fallback; M08 does not wait for M04; M09 and M10 can finish
-independently. M02 and M05 remain closed.
+M01, M03, M04, M06 and M08–M10 are independently deliverable outcomes. Shared
+evidence does not create a milestone dependency. M04 may use an independently
+verified commercial email fallback; M08 does not wait for M04, and M10 does not
+depend on Search Console.
 
 ## Future, owner-gated product scope
 

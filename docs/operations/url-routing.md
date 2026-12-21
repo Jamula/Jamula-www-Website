@@ -66,8 +66,10 @@ prerequisite.
 The existing Spellbook Git integration remains attached, with automatic
 production and preview deployments disabled; the Pages project and custom
 domains are preserved. [#249](https://github.com/Jamula/Jamula-www-Website/issues/249)
-remains open; the recorded manual dispatch is evidence of the owner-triggered
-cutover, not a separate exact-SHA approval record. The source/workflow delivery
+is closed after the owner's [separate recorded confirmation](https://github.com/Jamula/Jamula-www-Website/issues/249#issuecomment-7904582084)
+for the reviewed delivery head below. The cutover run is deployment evidence,
+not an approval record. [#281](https://github.com/Jamula/Jamula-www-Website/issues/281)
+tracks ongoing verification independent of deployments. The source/workflow delivery
 was [#259](https://github.com/Jamula/Jamula-www-Website/pull/259), whose final
 reviewed head `80f0a3705aea53999a8ad7e3904a4704523778a1` merged as
 `c5d5007cb024b69171bb04e8ec4f75f978896db5`. It closed implementation

@@ -43,7 +43,7 @@ M04 and M01 milestone completion are not prerequisites for M08 qualification.
 
 ### 1.1 Current #187 acceptance checkpoint (2026-12-21 UTC)
 
-The reviewed baseline is current `main` at
+The qualification checkpoint was reviewed at
 `0bc71dbc17caf37c53f0ff1a645d8317dd56dfe0`, including merged PR
 [#236](https://github.com/Jamula/Jamula-www-Website/pull/236) (head
 `1910219a137addc6bce921a45e09d48ef06f73f0`, merge
@@ -65,7 +65,7 @@ This checkpoint is repository preparation only; it does not close `#187`.
 | `#255` synthetic rehearsal | **Separate issue; not duplicated here:** [#255](https://github.com/Jamula/Jamula-www-Website/issues/255) owns invoice/Payment Link -> processor -> ledger -> bank, refunds, disputes, cancellation, replay, and accessible fallback evidence. The assignment is not a pass; sanitized evidence and independent review must be attached to `#187`. |
 | Non-customer production readiness and activation | **Blocked:** after applicable gates and `#255` evidence, Cyrus must separately authorize a non-customer check of the exact selected production configuration, with real customers and live funds still disabled. Cyrus then records exact-SHA and separately scoped activation approval before live client payments. |
 
-The repository now also has a deterministic [M08 offline payment rehearsal
+Merged [PR #280](https://github.com/Jamula/Jamula-www-Website/pull/280) also added a deterministic [M08 offline payment rehearsal
 fixture](../../scripts/mbr/README.md#m08-offline-hosted-payment-fixture---verify-payment-rehearsal).
 It checks synthetic payment-link limit/configuration, delayed original-payment
 settlement, repeated event and export behavior, a distinct unpaid cancellation,
