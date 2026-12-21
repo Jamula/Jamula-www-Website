@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Net;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using JamulaAccelerator.Authorization;
 using JamulaAccelerator.Connectors;
 using Microsoft.AspNetCore.Authentication;
@@ -39,6 +41,22 @@ async Task ExpectThrowsAsync<T>(Func<Task> action, string message) where T : Exc
     }
 
     throw new InvalidOperationException($"Expected {typeof(T).Name}: {message}");
+}
+
+async Task ExpectCatalogFailureAsync(Func<Task> action, string expected)
+{
+    try
+    {
+        await action();
+    }
+    catch (InvalidOperationException exception)
+    {
+        Check(exception.Message.Contains(expected, StringComparison.Ordinal), $"Expected catalog failure '{expected}': {exception.Message}");
+        Check(!exception.Message.Contains("private-marker", StringComparison.Ordinal), "Catalog failure must not expose provider values.");
+        return;
+    }
+
+    throw new InvalidOperationException($"Expected a catalog failure: {expected}");
 }
 
 const string scheme = "client-entra";
@@ -706,15 +724,277 @@ Check(drivePage2Doc is not null && drivePage2Doc.Content.Contains("col1,col2", S
 Check(await driveConnector.ReadAuthorizedContentAsync(context, driveConn, "gd-drift", "9") is null,
     "Google Drive X-Drive-Revision header mismatch must fail closed.");
 
-// Google Drive pagination loop detection stops cleanly.
-var loopDriveHandler = new StubHttpHandler(new Dictionary<string, StubResponse>
+// Graph and Drive continuation contracts: no partial success or provider values in errors/logs.
+var catalogTrace = new CatalogTraceListener();
+Trace.Listeners.Add(catalogTrace);
+try
 {
-    [driveCatalogBase] = new(HttpStatusCode.OK, """{"nextPageToken":"loop-tok","files":[]}"""),
-    [$"{driveCatalogBase}&pageToken=loop-tok"] = new(HttpStatusCode.OK, """{"nextPageToken":"loop-tok","files":[]}""")
-});
-using var loopDriveClient = new HttpClient(loopDriveHandler) { BaseAddress = new Uri("https://www.googleapis.com") };
-Check((await new GoogleDriveConnector(drivePolicy, authorizer, loopDriveClient, clock).ListAuthorizedSourcesAsync(context, driveConn)).Count == 0,
-    "Google Drive repeated nextPageToken loop must terminate safely.");
+    var graphCatalogPath = $"/v1.0/drives/{escapedDrive}/root/children";
+    var graphFolderPath = $"/v1.0/drives/{escapedDrive}/items/{escapedFolder}/children";
+    var graphOrigin = "https://graph.microsoft.com";
+    var graphNext = $"{graphCatalogPath}?$skiptoken=page%2B2&$top=50";
+    var graphRequests = new List<string>();
+    var graphPages = new StubHttpHandler(new Dictionary<string, StubResponse>
+    {
+        [graphCatalogPath] = new(HttpStatusCode.OK, CatalogPage("graph", ["sp-page-1"], "@odata.nextLink", $"{graphOrigin}{graphNext}")),
+        [graphNext] = new(HttpStatusCode.OK, CatalogPage("graph", ["sp-page-2", "sp-page-3"])),
+        [graphFolderPath] = new(HttpStatusCode.OK, CatalogPage("graph", [], "@odata.nextLink", $"{graphFolderPath}?$skiptoken=subfolder")),
+        [$"{graphFolderPath}?$skiptoken=subfolder"] = new(HttpStatusCode.OK, CatalogPage("graph", ["sp-page-4"]))
+    }, request => graphRequests.Add(request.RequestUri!.AbsoluteUri));
+    foreach (var id in new[] { "sp-page-1", "sp-page-2", "sp-page-3", "sp-page-4" })
+    {
+        acls.Upsert(new ResourceAclEntry(tenantId, MicrosoftGraphConnector.DefaultProviderId, id, "1", [userId], [], false, now, now.AddHours(1)));
+    }
+
+    using var graphPageClient = new HttpClient(graphPages) { BaseAddress = new Uri(graphOrigin) };
+    var pagedGraph = new MicrosoftGraphConnector(graphPolicy, authorizer, graphPageClient, clock, driveId);
+    var graphPageSources = await pagedGraph.ListAuthorizedSourcesAsync(context, graphConn);
+    Check(graphPageSources.Select(source => source.SourceId).SequenceEqual(["sp-page-1", "sp-page-2", "sp-page-3"]),
+        "Graph must follow continuation in order and preserve all authorized items.");
+    Check(graphRequests.SequenceEqual([$"{graphOrigin}{graphCatalogPath}", $"{graphOrigin}{graphNext}"]),
+        "Graph must request each continuation exactly once and preserve its query.");
+    var pagedGraphFolder = new MicrosoftGraphConnector(graphPolicy, authorizer, graphPageClient, clock, driveId, subFolderId);
+    Check((await pagedGraphFolder.ListAuthorizedSourcesAsync(context, graphConn)).Single().SourceId == "sp-page-4",
+        "Graph must support a relative continuation for the exact configured subfolder path.");
+
+    var invalidGraphLinks = new object?[]
+    {
+        $"https://evil.example{graphCatalogPath}?private-marker",
+        $"http://graph.microsoft.com{graphCatalogPath}?private-marker",
+        $"https://graph.microsoft.com:444{graphCatalogPath}?private-marker",
+        $"https://graph.microsoft.com.evil.example{graphCatalogPath}?private-marker",
+        $"https://private-marker@graph.microsoft.com{graphCatalogPath}",
+        $"https://graph.microsoft.com/v1.0/drives/private-marker/root/children",
+        $"https://graph.microsoft.com{graphCatalogPath}/private-marker",
+        $"https://graph.microsoft.com{graphCatalogPath}#private-marker",
+        $"//evil.example{graphCatalogPath}?private-marker",
+        $"https://graph.microsoft.com{graphCatalogPath}?token=private-marker with space",
+        $"https://graph.microsoft.com{graphCatalogPath}\\private-marker",
+        "private-marker",
+        " ",
+        123,
+        null
+    };
+    foreach (var invalid in invalidGraphLinks)
+    {
+        var requests = new List<string>();
+        var handler = new StubHttpHandler(new Dictionary<string, StubResponse>
+        {
+            [graphCatalogPath] = new(HttpStatusCode.OK, CatalogPage("graph", ["sp-page-1"], "@odata.nextLink", invalid))
+        }, request => requests.Add(request.RequestUri!.AbsoluteUri));
+        using var client = new HttpClient(handler) { BaseAddress = new Uri(graphOrigin) };
+        var connector = new MicrosoftGraphConnector(graphPolicy, authorizer, client, clock, driveId);
+        await ExpectCatalogFailureAsync(() => connector.ListAuthorizedSourcesAsync(context, graphConn).AsTask(), "continuation URL is invalid");
+        Check(requests.Count == 1 && requests[0] == $"{graphOrigin}{graphCatalogPath}",
+            "Graph must reject invalid/foreign continuation before issuing another request.");
+    }
+
+    var graphRepeatRequests = new List<string>();
+    var graphRepeatHandler = new StubHttpHandler(new Dictionary<string, StubResponse>
+    {
+        [graphCatalogPath] = new(HttpStatusCode.OK, CatalogPage("graph", ["sp-page-1"], "@odata.nextLink", $"{graphOrigin}{graphCatalogPath}?token=private-marker")),
+        [$"{graphCatalogPath}?token=private-marker"] = new(HttpStatusCode.OK, CatalogPage("graph", ["sp-page-2"], "@odata.nextLink", $"{graphOrigin}{graphCatalogPath}?token=private-marker"))
+    }, request => graphRepeatRequests.Add(request.RequestUri!.AbsoluteUri));
+    using var graphRepeatClient = new HttpClient(graphRepeatHandler) { BaseAddress = new Uri(graphOrigin) };
+    await ExpectCatalogFailureAsync(() => new MicrosoftGraphConnector(graphPolicy, authorizer, graphRepeatClient, clock, driveId)
+        .ListAuthorizedSourcesAsync(context, graphConn).AsTask(), "continuation URL repeated");
+    Check(graphRepeatRequests.Count == 2, "Graph must never fetch a repeated continuation twice.");
+
+    var graphInitialRepeatHandler = new StubHttpHandler(new Dictionary<string, StubResponse>
+    {
+        [graphCatalogPath] = new(HttpStatusCode.OK, CatalogPage("graph", [], "@odata.nextLink", $"{graphOrigin}{graphCatalogPath}"))
+    });
+    using var graphInitialRepeatClient = new HttpClient(graphInitialRepeatHandler) { BaseAddress = new Uri(graphOrigin) };
+    await ExpectCatalogFailureAsync(() => new MicrosoftGraphConnector(graphPolicy, authorizer, graphInitialRepeatClient, clock, driveId)
+        .ListAuthorizedSourcesAsync(context, graphConn).AsTask(), "continuation URL repeated");
+
+    var emptyCatalogGraphHandler = new StubHttpHandler(new Dictionary<string, StubResponse>
+    {
+        [graphCatalogPath] = new(HttpStatusCode.OK, CatalogPage("graph", []))
+    });
+    using var emptyCatalogGraphClient = new HttpClient(emptyCatalogGraphHandler) { BaseAddress = new Uri(graphOrigin) };
+    Check((await new MicrosoftGraphConnector(graphPolicy, authorizer, emptyCatalogGraphClient, clock, driveId)
+        .ListAuthorizedSourcesAsync(context, graphConn)).Count == 0, "Graph empty one-page catalog must stay empty.");
+
+    using var missingGraphOriginClient = new HttpClient(emptyCatalogGraphHandler);
+    await ExpectCatalogFailureAsync(() => new MicrosoftGraphConnector(graphPolicy, authorizer, missingGraphOriginClient, clock, driveId)
+        .ListAuthorizedSourcesAsync(context, graphConn).AsTask(), "configured origin is invalid");
+    using var insecureGraphOriginClient = new HttpClient(emptyCatalogGraphHandler) { BaseAddress = new Uri("http://graph.microsoft.com") };
+    await ExpectCatalogFailureAsync(() => new MicrosoftGraphConnector(graphPolicy, authorizer, insecureGraphOriginClient, clock, driveId)
+        .ListAuthorizedSourcesAsync(context, graphConn).AsTask(), "configured origin is invalid");
+
+    var graphCapRoutes = new Dictionary<string, StubResponse>();
+    var graphCapRequests = new List<string>();
+    for (var page = 1; page <= MicrosoftGraphConnector.MaxCatalogPages; page++)
+    {
+        var id = $"sp-cap-{page}";
+        acls.Upsert(new ResourceAclEntry(tenantId, MicrosoftGraphConnector.DefaultProviderId, id, "1", [userId], [], false, now, now.AddHours(1)));
+        var requestPath = page == 1 ? graphCatalogPath : $"{graphCatalogPath}?page={page}";
+        var next = page == MicrosoftGraphConnector.MaxCatalogPages
+            ? null
+            : $"{graphOrigin}{graphCatalogPath}?page={page + 1}";
+        graphCapRoutes[requestPath] = new(HttpStatusCode.OK, next is null
+            ? CatalogPage("graph", [id])
+            : CatalogPage("graph", [id], "@odata.nextLink", next));
+    }
+    var graphCapHandler = new StubHttpHandler(graphCapRoutes, request => graphCapRequests.Add(request.RequestUri!.PathAndQuery));
+    using var graphCapClient = new HttpClient(graphCapHandler) { BaseAddress = new Uri(graphOrigin) };
+    var graphCapConnector = new MicrosoftGraphConnector(graphPolicy, authorizer, graphCapClient, clock, driveId);
+    var graphCapSources = await graphCapConnector.ListAuthorizedSourcesAsync(context, graphConn);
+    Check(graphCapSources.Select(source => source.SourceId).SequenceEqual(Enumerable.Range(1, MicrosoftGraphConnector.MaxCatalogPages).Select(page => $"sp-cap-{page}"))
+        && graphCapRequests.Count == MicrosoftGraphConnector.MaxCatalogPages,
+        "Graph must accept exactly 20 complete pages and preserve order.");
+    graphCapRequests.Clear();
+    var graphLast = $"{graphCatalogPath}?page={MicrosoftGraphConnector.MaxCatalogPages}";
+    graphCapRoutes[graphLast] = new(HttpStatusCode.OK, CatalogPage("graph", ["sp-page-1"], "@odata.nextLink",
+        $"{graphOrigin}{graphCatalogPath}?page={MicrosoftGraphConnector.MaxCatalogPages + 1}"));
+    graphCapRoutes[$"{graphCatalogPath}?page={MicrosoftGraphConnector.MaxCatalogPages + 1}"] =
+        new(HttpStatusCode.OK, CatalogPage("graph", []));
+    await ExpectCatalogFailureAsync(() => graphCapConnector.ListAuthorizedSourcesAsync(context, graphConn).AsTask(), "page limit of 20 exceeded");
+    Check(graphCapRequests.Count == MicrosoftGraphConnector.MaxCatalogPages && !graphCapRequests.Contains($"{graphCatalogPath}?page=21"),
+        "Graph must fail at page 20 without fetching page 21 or returning a partial result.");
+
+    var badGraphContinuation = new StubHttpHandler(new Dictionary<string, StubResponse>
+    {
+        [graphCatalogPath] = new(HttpStatusCode.OK, CatalogPage("graph", ["sp-page-1"], "@odata.nextLink", $"{graphOrigin}{graphCatalogPath}?page=2")),
+        [$"{graphCatalogPath}?page=2"] = new(HttpStatusCode.OK, "{}")
+    });
+    using var badGraphClient = new HttpClient(badGraphContinuation) { BaseAddress = new Uri(graphOrigin) };
+    await ExpectCatalogFailureAsync(() => new MicrosoftGraphConnector(graphPolicy, authorizer, badGraphClient, clock, driveId)
+        .ListAuthorizedSourcesAsync(context, graphConn).AsTask(), "page response missing value array");
+
+    var unavailableGraphContinuation = new StubHttpHandler(new Dictionary<string, StubResponse>
+    {
+        [graphCatalogPath] = new(HttpStatusCode.OK, CatalogPage("graph", ["sp-page-1"], "@odata.nextLink", $"{graphOrigin}{graphCatalogPath}?page=2")),
+        [$"{graphCatalogPath}?page=2"] = new(HttpStatusCode.ServiceUnavailable, "")
+    });
+    using var unavailableGraphClient = new HttpClient(unavailableGraphContinuation) { BaseAddress = new Uri(graphOrigin) };
+    await ExpectCatalogFailureAsync(() => new MicrosoftGraphConnector(graphPolicy, authorizer, unavailableGraphClient, clock, driveId)
+        .ListAuthorizedSourcesAsync(context, graphConn).AsTask(), "page response unavailable");
+
+    var malformedGraphContinuation = new StubHttpHandler(new Dictionary<string, StubResponse>
+    {
+        [graphCatalogPath] = new(HttpStatusCode.OK, CatalogPage("graph", [], "@odata.nextLink", $"{graphOrigin}{graphCatalogPath}?page=2")),
+        [$"{graphCatalogPath}?page=2"] = new(HttpStatusCode.OK, """{"value":[],"private-marker":}""")
+    });
+    using var malformedGraphClient = new HttpClient(malformedGraphContinuation) { BaseAddress = new Uri(graphOrigin) };
+    await ExpectCatalogFailureAsync(() => new MicrosoftGraphConnector(graphPolicy, authorizer, malformedGraphClient, clock, driveId)
+        .ListAuthorizedSourcesAsync(context, graphConn).AsTask(), "page response is invalid");
+
+    var driveRequests = new List<string>();
+    var loopDriveHandler = new StubHttpHandler(new Dictionary<string, StubResponse>
+    {
+        [driveCatalogBase] = new(HttpStatusCode.OK, CatalogPage("drive", [], "nextPageToken", "private-marker-loop")),
+        [$"{driveCatalogBase}&pageToken=private-marker-loop"] = new(HttpStatusCode.OK, CatalogPage("drive", [], "nextPageToken", "private-marker-loop"))
+    }, request => driveRequests.Add(request.RequestUri!.PathAndQuery));
+    using var loopDriveClient = new HttpClient(loopDriveHandler) { BaseAddress = new Uri("https://www.googleapis.com") };
+    await ExpectCatalogFailureAsync(() => new GoogleDriveConnector(drivePolicy, authorizer, loopDriveClient, clock)
+        .ListAuthorizedSourcesAsync(context, driveConn).AsTask(), "continuation token repeated");
+    Check(driveRequests.Count == 2, "Drive repeated continuation must fail without fetching it twice.");
+
+    var driveCycleHandler = new StubHttpHandler(new Dictionary<string, StubResponse>
+    {
+        [driveCatalogBase] = new(HttpStatusCode.OK, CatalogPage("drive", [], "nextPageToken", "private-marker-a")),
+        [$"{driveCatalogBase}&pageToken=private-marker-a"] = new(HttpStatusCode.OK, CatalogPage("drive", [], "nextPageToken", "private-marker-b")),
+        [$"{driveCatalogBase}&pageToken=private-marker-b"] = new(HttpStatusCode.OK, CatalogPage("drive", [], "nextPageToken", "private-marker-a"))
+    });
+    using var driveCycleClient = new HttpClient(driveCycleHandler) { BaseAddress = new Uri("https://www.googleapis.com") };
+    await ExpectCatalogFailureAsync(() => new GoogleDriveConnector(drivePolicy, authorizer, driveCycleClient, clock)
+        .ListAuthorizedSourcesAsync(context, driveConn).AsTask(), "continuation token repeated");
+
+    foreach (var invalid in new object?[] { null, "", " ", "private-marker with spaces", "private-marker\n", 123, new[] { "private-marker" } })
+    {
+        var requests = new List<string>();
+        var handler = new StubHttpHandler(new Dictionary<string, StubResponse>
+        {
+            [driveCatalogBase] = new(HttpStatusCode.OK, CatalogPage("drive", [], "nextPageToken", invalid))
+        }, request => requests.Add(request.RequestUri!.PathAndQuery));
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("https://www.googleapis.com") };
+        await ExpectCatalogFailureAsync(() => new GoogleDriveConnector(drivePolicy, authorizer, client, clock)
+            .ListAuthorizedSourcesAsync(context, driveConn).AsTask(), "continuation token is invalid");
+        Check(requests.Count == 1, "Drive malformed continuation must fail before a second request.");
+    }
+
+    var escapedToken = "private-marker+/=\U0001F600";
+    var escapedDriveHandler = new StubHttpHandler(new Dictionary<string, StubResponse>
+    {
+        [driveCatalogBase] = new(HttpStatusCode.OK, CatalogPage("drive", [], "nextPageToken", escapedToken)),
+        [$"{driveCatalogBase}&pageToken={Uri.EscapeDataString(escapedToken)}"] = new(HttpStatusCode.OK, CatalogPage("drive", []))
+    });
+    using var escapedDriveClient = new HttpClient(escapedDriveHandler) { BaseAddress = new Uri("https://www.googleapis.com") };
+    Check((await new GoogleDriveConnector(drivePolicy, authorizer, escapedDriveClient, clock)
+        .ListAuthorizedSourcesAsync(context, driveConn)).Count == 0, "Drive opaque continuation tokens must be escaped as a single query value.");
+
+    var driveCapRoutes = new Dictionary<string, StubResponse>();
+    var driveCapRequests = new List<string>();
+    for (var page = 1; page <= GoogleDriveConnector.MaxCatalogPages; page++)
+    {
+        var id = $"gd-page-{page}";
+        acls.Upsert(new ResourceAclEntry(tenantId, GoogleDriveConnector.DefaultProviderId, id, "1", [userId], [], false, now, now.AddHours(1)));
+        var requestPath = page == 1 ? driveCatalogBase : $"{driveCatalogBase}&pageToken=page-{page}";
+        driveCapRoutes[requestPath] = new(HttpStatusCode.OK, page == GoogleDriveConnector.MaxCatalogPages
+            ? CatalogPage("drive", [id])
+            : CatalogPage("drive", [id], "nextPageToken", $"page-{page + 1}"));
+    }
+    var driveCapHandler = new StubHttpHandler(driveCapRoutes, request => driveCapRequests.Add(request.RequestUri!.PathAndQuery));
+    using var driveCapClient = new HttpClient(driveCapHandler) { BaseAddress = new Uri("https://www.googleapis.com") };
+    var driveCapConnector = new GoogleDriveConnector(drivePolicy, authorizer, driveCapClient, clock);
+    var driveCapSources = await driveCapConnector.ListAuthorizedSourcesAsync(context, driveConn);
+    Check(driveCapSources.Count == GoogleDriveConnector.MaxCatalogPages
+        && driveCapSources.Select(source => source.SourceId).SequenceEqual(Enumerable.Range(1, GoogleDriveConnector.MaxCatalogPages).Select(page => $"gd-page-{page}")),
+        "Drive must accept exactly 20 complete pages in order.");
+    driveCapRequests.Clear();
+    var driveLast = $"{driveCatalogBase}&pageToken=page-{GoogleDriveConnector.MaxCatalogPages}";
+    driveCapRoutes[driveLast] = new(HttpStatusCode.OK, CatalogPage("drive", ["gd-page-20"], "nextPageToken", "private-marker-page-21"));
+    driveCapRoutes[$"{driveCatalogBase}&pageToken=private-marker-page-21"] = new(HttpStatusCode.OK, CatalogPage("drive", []));
+    await ExpectCatalogFailureAsync(() => driveCapConnector.ListAuthorizedSourcesAsync(context, driveConn).AsTask(), "page limit of 20 exceeded");
+    Check(driveCapRequests.Count == GoogleDriveConnector.MaxCatalogPages
+        && !driveCapRequests.Contains($"{driveCatalogBase}&pageToken=private-marker-page-21"),
+        "Drive must fail at page 20 without fetching page 21 or returning partial results.");
+
+    var badDriveContinuation = new StubHttpHandler(new Dictionary<string, StubResponse>
+    {
+        [driveCatalogBase] = new(HttpStatusCode.OK, CatalogPage("drive", ["gd-1"], "nextPageToken", "page-2")),
+        [$"{driveCatalogBase}&pageToken=page-2"] = new(HttpStatusCode.ServiceUnavailable, "")
+    });
+    using var badDriveClient = new HttpClient(badDriveContinuation) { BaseAddress = new Uri("https://www.googleapis.com") };
+    await ExpectCatalogFailureAsync(() => new GoogleDriveConnector(drivePolicy, authorizer, badDriveClient, clock)
+        .ListAuthorizedSourcesAsync(context, driveConn).AsTask(), "page response unavailable");
+
+    var missingDriveContinuation = new StubHttpHandler(new Dictionary<string, StubResponse>
+    {
+        [driveCatalogBase] = new(HttpStatusCode.OK, CatalogPage("drive", ["gd-1"], "nextPageToken", "page-2")),
+        [$"{driveCatalogBase}&pageToken=page-2"] = new(HttpStatusCode.OK, "{}")
+    });
+    using var missingDriveClient = new HttpClient(missingDriveContinuation) { BaseAddress = new Uri("https://www.googleapis.com") };
+    await ExpectCatalogFailureAsync(() => new GoogleDriveConnector(drivePolicy, authorizer, missingDriveClient, clock)
+        .ListAuthorizedSourcesAsync(context, driveConn).AsTask(), "page response missing files array");
+
+    var malformedDriveContinuation = new StubHttpHandler(new Dictionary<string, StubResponse>
+    {
+        [driveCatalogBase] = new(HttpStatusCode.OK, CatalogPage("drive", [], "nextPageToken", "page-2")),
+        [$"{driveCatalogBase}&pageToken=page-2"] = new(HttpStatusCode.OK, "[]")
+    });
+    using var malformedDriveClient = new HttpClient(malformedDriveContinuation) { BaseAddress = new Uri("https://www.googleapis.com") };
+    await ExpectCatalogFailureAsync(() => new GoogleDriveConnector(drivePolicy, authorizer, malformedDriveClient, clock)
+        .ListAuthorizedSourcesAsync(context, driveConn).AsTask(), "page response is invalid");
+
+    var singleDriveHandler = new StubHttpHandler(new Dictionary<string, StubResponse>
+    {
+        [driveCatalogBase] = new(HttpStatusCode.OK, CatalogPage("drive", []))
+    });
+    using var singleDriveClient = new HttpClient(singleDriveHandler) { BaseAddress = new Uri("https://www.googleapis.com") };
+    Check((await new GoogleDriveConnector(drivePolicy, authorizer, singleDriveClient, clock)
+        .ListAuthorizedSourcesAsync(context, driveConn)).Count == 0, "Drive empty one-page catalog must stay empty.");
+    Check(catalogTrace.Messages.Any(message => message.Contains("m365-graph", StringComparison.Ordinal))
+        && catalogTrace.Messages.Any(message => message.Contains("google-drive", StringComparison.Ordinal))
+        && catalogTrace.Messages.All(message => !message.Contains("private-marker", StringComparison.Ordinal)),
+        "Catalog warnings must identify provider and sanitized diagnostics without provider values.");
+}
+finally
+{
+    Trace.Listeners.Remove(catalogTrace);
+}
 
 // Box realistic contract: no mime_type, shared_link: null, CanonicalUri derived from id, Content-Type enforcement.
 var boxSources = await boxConnector.ListAuthorizedSourcesAsync(context, boxConn);
@@ -934,6 +1214,37 @@ ExpectThrows<InvalidOperationException>(() => OAuthPkceGuard.ValidateTokenExchan
     "Expired context ValidateTokenExchangeResult must fail.");
 
 Console.WriteLine("Connector RFC 9700 PKCE, Graph/Drive/Box read-only adapters, and ACL revalidation tests passed.");
+
+static string CatalogPage(string provider, string[] ids, string? continuationProperty = null, object? continuation = null)
+{
+    var items = ids.Select(id => provider == "graph"
+        ? (object)new { id, name = $"{id}.txt", eTag = "1", webUrl = $"https://files.example/{id}", size = 1, file = new { mimeType = "text/plain" } }
+        : new { id, name = $"{id}.txt", version = "1", webViewLink = $"https://files.example/{id}", size = "1", mimeType = "text/plain" });
+    var page = new Dictionary<string, object?> { [provider == "graph" ? "value" : "files"] = items };
+    if (continuationProperty is not null)
+    {
+        page[continuationProperty] = continuation;
+    }
+
+    return JsonSerializer.Serialize(page);
+}
+
+internal sealed class CatalogTraceListener : TraceListener
+{
+    public List<string> Messages { get; } = [];
+
+    public override void Write(string? message) { }
+
+    public override void WriteLine(string? message) { }
+
+    public override void TraceEvent(TraceEventCache? eventCache, string source, TraceEventType eventType, int id, string? message)
+    {
+        if (message is not null)
+        {
+            Messages.Add(message);
+        }
+    }
+}
 
 internal sealed class FixedClock(DateTimeOffset now) : TimeProvider
 {
