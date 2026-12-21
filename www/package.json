@@ -37,14 +37,8 @@
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
   "overrides": {
-    "css-select": {
-      "css-what": "8.1.0"
-    },
     "glob": "14.0.8",
-    "minimatch": "11.0.10",
-    "svgo": {
-      "css-what": "8.1.0"
-    }
+    "minimatch": "11.0.10"
   },
   "allowScripts": {}
 }

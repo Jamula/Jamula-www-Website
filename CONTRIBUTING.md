@@ -36,13 +36,15 @@ and consent markup. They intercept tag insertion rather than contacting Google;
 account-side settings and release checks remain in
 [`docs/privacy/data-lifecycle.md`](docs/privacy/data-lifecycle.md#public-website-analytics-implementation-and-activation-gate).
 
-The website's scoped npm overrides pin `css-what` to `8.1.0` for SVGO and
-`css-select` only. SVGO `4.1.0` and `css-select` `6.0.0` still publish `^7.0.0`
-ranges; their ESM and CommonJS imports use unchanged parser exports and token
-types, verified by `www/tests/css-what-security.test.mjs`. The parser's Node
-`>=20.19.0` requirement is satisfied by the website's `^24.15.0 || >=26.0.0`.
-Keep the overrides until both parents publish compatible patched ranges; do not
-downgrade Astro.
+The website's `css-what` dependency remains at `7.0.0`: SVGO `4.1.0` and
+`css-select` `6.0.0` both declare `^7.0.0`. The latest `css-select` `7.0.0`
+accepts `css-what` `^8.0.0` but is outside SVGO's `^6.0.0` range. Do not
+override either parent across a major version or downgrade Astro to hide the
+remaining alerts; see the [residual-risk record](docs/security/supply-chain.md#website-css-what-dependency-risk)
+for tracking and mitigations. `www/tests/css-what-security.test.mjs` checks the
+shared parser API and baseline selectors, SVGO in ESM and CommonJS, and
+`css-select` in ESM and CommonJS; it does not demonstrate vulnerability
+remediation.
 
 HTML checks use parse5's HTML5 parser rather than stripping markup with regular
 expressions. Contrast checks use PostCSS to apply `:root` custom properties in

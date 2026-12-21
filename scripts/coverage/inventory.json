@@ -439,7 +439,7 @@
     },
     {
       "path": "www/tests/css-what-security.test.mjs",
-      "reason": "Offline dependency-regression assertions for css-what, css-select, and SVGO; not shipped website behavior."
+      "reason": "Offline baseline parser and selector compatibility for css-what, css-select, and SVGO; not security remediation or shipped website behavior."
     },
     {
       "path": "www/tests/tech-and-llms.test.mjs",

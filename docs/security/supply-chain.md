@@ -83,6 +83,36 @@ Before release:
 - License and notice checks support, but do not replace, Legal researcher/qualified legal review. Unknown/incompatible licensing blocks distribution.
 - On new high-impact advisory, triage inventory within 4 hours for Critical/known exploited and 1 business day for High; containment/patch SLO is set by exposure and incident severity, not CVSS alone.
 
+### Website `css-what` dependency risk
+
+Verified against npm on 2026-12-21 UTC: Astro `7.5.1` declares `svgo: ^4.1.0`;
+latest SVGO `4.1.0` declares `css-select: ^6.0.0` and `css-what: ^7.0.0`;
+latest matching `css-select` `6.0.0` also declares `css-what: ^7.0.0`.
+Latest `css-select` `7.0.0` accepts `css-what: ^8.0.0`, but falls outside SVGO's
+range. The lockfile therefore retains `css-what` `7.0.0` (below patched
+`8.1.0`) with no cross-major override or Astro downgrade. The existing
+`glob` and `minimatch` overrides are unrelated and unchanged.
+
+Dependabot [#45](https://github.com/Jamula/Jamula-www-Website/security/dependabot/45),
+[#46](https://github.com/Jamula/Jamula-www-Website/security/dependabot/46), and
+[#47](https://github.com/Jamula/Jamula-www-Website/security/dependabot/47) remain
+open; this is residual risk, not remediation or a false-positive dismissal.
+Track [#245](https://github.com/Jamula/Jamula-www-Website/issues/245),
+[#261](https://github.com/Jamula/Jamula-www-Website/issues/261),
+[#262](https://github.com/Jamula/Jamula-www-Website/issues/262), and
+[#263](https://github.com/Jamula/Jamula-www-Website/issues/263). The parser
+is used by the Astro/SVGO static build toolchain and is not shipped as browser
+JavaScript; first-party source has no selector input from untrusted users or
+external content, and the static build does not fetch external SVGs or
+selectors. Until a published compatible parent/range exists, maintain reviewed
+source inputs and recheck the upstream ranges in
+[#245](https://github.com/Jamula/Jamula-www-Website/issues/245);
+do not claim the alerts resolved. Sources: [npm Astro](https://www.npmjs.com/package/astro/v/7.5.1),
+[npm SVGO](https://www.npmjs.com/package/svgo/v/4.1.0),
+[npm css-select 6.0.0](https://www.npmjs.com/package/css-select/v/6.0.0),
+[npm css-select 7.0.0](https://www.npmjs.com/package/css-select/v/7.0.0),
+and [npm css-what 8.1.0](https://www.npmjs.com/package/css-what/v/8.1.0).
+
 ## Dependency and action intake
 
 New or materially changed component/action review records purpose, owner, exact source/version/SHA/digest, publisher/maintainer, transitive graph, install scripts/binaries/network behavior, release/signing/provenance, vulnerability history, update cadence, license/notices, alternatives, data/secret access, cost, exit path and approval. Prefer standard-library or existing approved capability when it materially reduces risk and maintenance.

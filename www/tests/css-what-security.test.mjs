@@ -10,19 +10,7 @@ const svgo = svgoRequire("svgo");
 const cssSelect = cssSelectRequire("css-select");
 const cssWhat = svgoRequire("css-what");
 
-function nestedSelector(depth) {
-  return `${":not(".repeat(depth)}a${")".repeat(depth)}`;
-}
-
-function nestedAst(depth) {
-  let ast = [[{ type: cssWhat.SelectorType.Tag, name: "a", namespace: null }]];
-  for (let index = 0; index < depth; index++) {
-    ast = [[{ type: cssWhat.SelectorType.Pseudo, name: "not", data: ast }]];
-  }
-  return ast;
-}
-
-test("SVGO and css-select resolve the same patched parser with unchanged token APIs", () => {
+test("SVGO and css-select resolve the same parser and expose the baseline token APIs", () => {
   assert.equal(cssSelectRequire.resolve("css-what"), svgoRequire.resolve("css-what"));
   assert.equal(svgoRequire("css-what"), cssSelectRequire("css-what"));
   assert.deepEqual(Object.keys(cssWhat).sort(), [
@@ -66,28 +54,9 @@ test("SVGO and css-select resolve the same patched parser with unchanged token A
   assert.equal(cssWhat.isTraversal({ type: cssWhat.SelectorType.Tag }), false);
 });
 
-test("css-what serializes a deeply nested selector AST without overflowing (Dependabot #45)", () => {
-  const depth = 10000;
-  assert.equal(cssWhat.stringify(nestedAst(depth)), nestedSelector(depth));
-});
-
-test("css-what parses a deeply nested selector without overflowing (Dependabot #46)", () => {
-  const depth = 10000;
-  let ast = cssWhat.parse(nestedSelector(depth));
-  for (let index = 0; index < depth; index++) {
-    assert.equal(ast.length, 1);
-    assert.equal(ast[0].length, 1);
-    assert.equal(ast[0][0].type, cssWhat.SelectorType.Pseudo);
-    assert.equal(ast[0][0].name, "not");
-    ast = ast[0][0].data;
-  }
-  assert.deepEqual(ast, [[{ type: "tag", name: "a", namespace: null }]]);
-});
-
-test("css-what preserves escaped delimiters and rejects raw CSS rule boundaries (Dependabot #47)", () => {
+test("css-what parses escaped delimiters and serializes baseline selectors", () => {
   const escaped = String.raw`.scope\{\} body`;
   const parsed = cssWhat.parse(escaped);
-  assert.equal(cssWhat.stringify(parsed), escaped);
   assert.deepEqual(parsed, [
     [
       {
@@ -102,11 +71,11 @@ test("css-what preserves escaped delimiters and rejects raw CSS rule boundaries 
       { type: "tag", name: "body", namespace: null },
     ],
   ]);
-  assert.throws(() => cssWhat.parse(".scope }body"), /Unmatched selector/);
+  assert.equal(cssWhat.stringify(cssWhat.parse(".scope body")), ".scope body");
   assert.equal(cssWhat.stringify(cssWhat.parse('[data-x="a,b"]')), '[data-x="a,b"]');
 });
 
-test("SVGO and css-select still match selectors and optimize SVG styles through both module formats", async () => {
+test("SVGO matches selectors and optimizes SVG styles through ESM and CommonJS", async () => {
   const svg =
     '<svg xmlns="http://www.w3.org/2000/svg"><style>.shape { fill: red } [data-state="ready"] > rect { stroke: blue }</style><g data-state="ready"><rect id="target" class="shape" width="10" height="10"/><circle class="shape" r="3"/></g></svg>';
   const esm = await import("svgo");
@@ -134,7 +103,21 @@ test("SVGO and css-select still match selectors and optimize SVG styles through 
       ],
     });
   }
-  assert.equal(typeof cssSelect.selectOne, "function");
-  assert.equal(typeof cssSelect.selectAll, "function");
-  assert.equal(typeof cssSelect.is, "function");
+});
+
+test("css-select matches selectors through ESM and CommonJS", async () => {
+  const esm = await import("css-select");
+  const rect = {
+    type: "tag",
+    name: "rect",
+    attribs: { class: "shape", id: "target" },
+    children: [],
+  };
+  for (const api of [cssSelect, esm]) {
+    assert.equal(typeof api.selectOne, "function");
+    assert.equal(typeof api.selectAll, "function");
+    assert.equal(api.is(rect, "rect.shape"), true);
+    assert.equal(api.is(rect, "circle.shape"), false);
+    assert.equal(api.compile("#target")(rect), true);
+  }
 });
