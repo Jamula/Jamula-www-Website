@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using JamulaAccelerator.Authorization;
 
@@ -6,6 +7,7 @@ namespace JamulaAccelerator.Connectors;
 public sealed class MicrosoftGraphConnector : ReadOnlyConnectorBase
 {
     public const string DefaultProviderId = "m365-graph";
+    public const int MaxCatalogPages = 20;
 
     private readonly string _driveId;
     private readonly string _folderId;
@@ -53,29 +55,102 @@ public sealed class MicrosoftGraphConnector : ReadOnlyConnectorBase
             ? $"/v1.0/drives/{escapedDrive}/root/children"
             : $"/v1.0/drives/{escapedDrive}/items/{Uri.EscapeDataString(_folderId)}/children";
 
-        var json = await GetBoundedTextAsync(new Uri(path, UriKind.Relative), cancellationToken)
-            .ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(json))
+        var origin = HttpClient.BaseAddress;
+        if (origin is null || origin.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(origin.UserInfo))
         {
-            return [];
+            throw CatalogPagination.Failure(ProviderId, 1, "configured origin is invalid");
         }
 
-        using var document = JsonDocument.Parse(json);
-        if (!document.RootElement.TryGetProperty("value", out var items) || items.ValueKind != JsonValueKind.Array)
-        {
-            return [];
-        }
-
+        var catalogUri = new Uri(origin, path);
+        var requestUri = catalogUri;
+        var seenLinks = new HashSet<string>(StringComparer.Ordinal) { catalogUri.AbsoluteUri };
         var results = new List<ConnectorSourceMetadata>();
-        foreach (var item in items.EnumerateArray())
+        for (var page = 1; ; page++)
         {
-            if (TryParseGraphItem(ProviderId, item, out var metadata))
+            var json = await GetBoundedTextAsync(requestUri, cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(json))
             {
-                results.Add(metadata);
+                if (page > 1)
+                {
+                    throw CatalogPagination.Failure(ProviderId, page, "page response unavailable");
+                }
+
+                return [];
+            }
+
+            using var document = CatalogPagination.ParsePage(json, ProviderId, page);
+            if (!document.RootElement.TryGetProperty("value", out var items) || items.ValueKind != JsonValueKind.Array)
+            {
+                if (page > 1)
+                {
+                    throw CatalogPagination.Failure(ProviderId, page, "page response missing value array");
+                }
+
+                return [];
+            }
+
+            foreach (var item in items.EnumerateArray())
+            {
+                if (TryParseGraphItem(ProviderId, item, out var metadata))
+                {
+                    results.Add(metadata);
+                }
+            }
+
+            if (!document.RootElement.TryGetProperty("@odata.nextLink", out var nextLink))
+            {
+                return results;
+            }
+
+            if (!CatalogPagination.TryGetString(nextLink, out var nextLinkValue)
+                || !TryGetGraphContinuation(nextLinkValue, origin, catalogUri, out var nextUri))
+            {
+                throw CatalogPagination.Failure(ProviderId, page, "continuation URL is invalid");
+            }
+
+            if (!seenLinks.Add(nextUri.AbsoluteUri))
+            {
+                throw CatalogPagination.Failure(ProviderId, page, "continuation URL repeated");
+            }
+
+            if (page == MaxCatalogPages)
+            {
+                throw CatalogPagination.Failure(ProviderId, page, $"page limit of {MaxCatalogPages} exceeded");
+            }
+
+            requestUri = nextUri;
+        }
+    }
+
+    private static bool TryGetGraphContinuation(string? value, Uri origin, Uri catalogUri, out Uri continuation)
+    {
+        continuation = null!;
+        if (string.IsNullOrWhiteSpace(value)
+            || value.Contains('#')
+            || value.Contains('\\')
+            || value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+            || value.StartsWith("//", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (value.StartsWith('/'))
+        {
+            if (!Uri.TryCreate(origin, value, out continuation!))
+            {
+                return false;
             }
         }
+        else if (!Uri.TryCreate(value, UriKind.Absolute, out continuation!))
+        {
+            return false;
+        }
 
-        return results;
+        return continuation.Scheme == Uri.UriSchemeHttps
+            && string.IsNullOrEmpty(continuation.UserInfo)
+            && !continuation.GetComponents(UriComponents.StrongAuthority, UriFormat.UriEscaped).Contains('@')
+            && Uri.Compare(origin, continuation, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) == 0
+            && string.Equals(continuation.AbsolutePath, catalogUri.AbsolutePath, StringComparison.Ordinal);
     }
 
     protected override async ValueTask<ConnectorSourceMetadata?> FetchMetadataAsync(
@@ -174,7 +249,7 @@ public sealed class GoogleDriveConnector(
         var seenTokens = new HashSet<string>(StringComparer.Ordinal);
         string? pageToken = null;
 
-        for (var page = 0; page < MaxCatalogPages; page++)
+        for (var page = 1; ; page++)
         {
             var path = string.IsNullOrEmpty(pageToken)
                 ? CatalogBasePath
@@ -184,12 +259,22 @@ public sealed class GoogleDriveConnector(
                 .ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(json))
             {
+                if (page > 1)
+                {
+                    throw CatalogPagination.Failure(ProviderId, page, "page response unavailable");
+                }
+
                 return [];
             }
 
-            using var document = JsonDocument.Parse(json);
+            using var document = CatalogPagination.ParsePage(json, ProviderId, page);
             if (!document.RootElement.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array)
             {
+                if (page > 1)
+                {
+                    throw CatalogPagination.Failure(ProviderId, page, "page response missing files array");
+                }
+
                 return [];
             }
 
@@ -201,19 +286,55 @@ public sealed class GoogleDriveConnector(
                 }
             }
 
-            var nextToken = document.RootElement.TryGetProperty("nextPageToken", out var nextProp)
-                && nextProp.ValueKind == JsonValueKind.String
-                ? nextProp.GetString()
-                : null;
-            if (string.IsNullOrWhiteSpace(nextToken) || !seenTokens.Add(nextToken))
+            if (!document.RootElement.TryGetProperty("nextPageToken", out var nextProp))
             {
-                break;
+                return results;
+            }
+
+            if (!CatalogPagination.TryGetString(nextProp, out var nextToken) || nextToken is null || !IsValidPageToken(nextToken))
+            {
+                throw CatalogPagination.Failure(ProviderId, page, "continuation token is invalid");
+            }
+
+            if (!seenTokens.Add(nextToken))
+            {
+                throw CatalogPagination.Failure(ProviderId, page, "continuation token repeated");
+            }
+
+            if (page == MaxCatalogPages)
+            {
+                throw CatalogPagination.Failure(ProviderId, page, $"page limit of {MaxCatalogPages} exceeded");
             }
 
             pageToken = nextToken;
         }
+    }
 
-        return results;
+    private static bool IsValidPageToken(string? token)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < token.Length; i++)
+        {
+            var c = token[i];
+            if (char.IsWhiteSpace(c) || char.IsControl(c))
+            {
+                return false;
+            }
+
+            if (char.IsSurrogate(c))
+            {
+                if (!char.IsHighSurrogate(c) || i + 1 == token.Length || !char.IsLowSurrogate(token[++i]))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     protected override async ValueTask<ConnectorSourceMetadata?> FetchMetadataAsync(
@@ -409,4 +530,53 @@ public sealed class BoxConnector(
             ".json" => "application/json",
             _ => null
         };
+}
+
+internal static class CatalogPagination
+{
+    public static bool TryGetString(JsonElement value, out string? text)
+    {
+        text = null;
+        if (value.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        try
+        {
+            text = value.GetString();
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    public static JsonDocument ParsePage(string json, string provider, int page)
+    {
+        try
+        {
+            var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                return document;
+            }
+
+            document.Dispose();
+        }
+        catch (JsonException)
+        {
+            // Provider data can contain private values; do not retain the parser exception.
+        }
+
+        throw Failure(provider, page, "page response is invalid");
+    }
+
+    public static InvalidOperationException Failure(string provider, int page, string reason)
+    {
+        var message = $"Connector {provider} catalog page {page}: {reason}.";
+        Trace.TraceWarning(message);
+        return new InvalidOperationException(message);
+    }
 }
