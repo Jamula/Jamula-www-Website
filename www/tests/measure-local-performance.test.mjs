@@ -1888,6 +1888,42 @@ test("SearchConsoleValidator_DistinguishesDatedHomepageInspectionFromPageReport"
   }
 });
 
+test("SearchConsoleValidator_RejectsInspectedUrlAliasForUnindexedHomepage", async () => {
+  const inspection = {
+    url: "https://jamula.net/",
+    inspectedOn: "2026-12-12",
+    indexed: false,
+    status: "Discovered - currently not indexed",
+  };
+  for (const googleSelectedCanonical of ["Inspected URL", " inspected url "]) {
+    const report = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        homepageInspection: { ...inspection, googleSelectedCanonical },
+      })
+    );
+    assert.equal(report.ok, false);
+    assert.equal(report.homepageInspection.googleSelectedCanonical, null);
+    assert.deepEqual(report.errors, [
+      "Unindexed homepage URL Inspection must not use 'Inspected URL' as googleSelectedCanonical; provide an explicit Google-selected URL or omit it.",
+    ]);
+    assert.deepEqual(report.technicalDefects, []);
+  }
+
+  for (const [googleSelectedCanonical, expectedCanonical] of [
+    [null, null],
+    ["", null],
+    ["https://jamula.net/", "https://jamula.net/"],
+  ]) {
+    const report = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        homepageInspection: { ...inspection, googleSelectedCanonical },
+      })
+    );
+    assert.equal(report.ok, true, JSON.stringify(report.errors));
+    assert.equal(report.homepageInspection.googleSelectedCanonical, expectedCanonical);
+  }
+});
+
 test("SearchConsoleValidator_RejectsInvalidHomepageInspectionAndReportsCanonicalDefect", async () => {
   const validInspection = {
     url: "https://jamula.net/",

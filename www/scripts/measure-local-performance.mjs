@@ -1567,7 +1567,8 @@ function summarizeHomepageInspection(rawInspection, capturedOn, errors, technica
   const indexed = typeof inspection.indexed === "boolean" ? inspection.indexed : null;
   const status = text(inspection.status);
   const rawCanonical = text(inspection.googleSelectedCanonical);
-  const canonical = resolveSelectedCanonical(rawCanonical, url);
+  const unindexedInspectedUrl = indexed === false && /^inspected url$/i.test(rawCanonical);
+  const canonical = unindexedInspectedUrl ? "" : resolveSelectedCanonical(rawCanonical, url);
 
   if (url !== `${CANONICAL_ORIGIN}/`) {
     errors.push(`Homepage URL Inspection must identify '${CANONICAL_ORIGIN}/'.`);
@@ -1603,6 +1604,11 @@ function summarizeHomepageInspection(rawInspection, capturedOn, errors, technica
   }
   if (indexed === true && !canonical) {
     errors.push("Indexed homepage URL Inspection must include googleSelectedCanonical.");
+  }
+  if (unindexedInspectedUrl) {
+    errors.push(
+      "Unindexed homepage URL Inspection must not use 'Inspected URL' as googleSelectedCanonical; provide an explicit Google-selected URL or omit it."
+    );
   }
   if (canonical && canonical !== `${CANONICAL_ORIGIN}/`) {
     technicalDefects.push(`Homepage URL Inspection selected a non-canonical URL: '${canonical}'.`);
