@@ -2,6 +2,10 @@
 
 **Observed 2026-12-21 UTC.** This is a point-in-time inventory, not an
 authorization to change DNS, hosting, redirects, or publication.
+Accountable owner: Cyrus Jamula. Recheck and date this inventory after changes
+to redirects, DNS, hosting, or destination access; if it has not been refreshed,
+mark it stale rather than treating it as current. Record corrections or removal
+requests in [#249](https://github.com/Jamula/Jamula-www-Website/issues/249).
 
 ## Main website
 
@@ -35,24 +39,46 @@ HTTP on the two branded hosts returned `301` to HTTPS on the same hostname.
 | Route | Observed response | Destination |
 | --- | --- | --- |
 | `/spellbook` | `302` | `https://spellbook-ag4.pages.dev/` |
-| `/singapore` | `302` | `https://singapore-trip-december-2026.cyrusj.chatgpt.site/` |
+| `/singapore` | `302` | Invitation-only; exact destination omitted from this inventory |
 
 Both redirects preserve query strings. The root index publicly lists only
 `/spellbook`; `/singapore` leads to an invitation-only destination. The
 Spellbook destination returned `200`; the private Singapore destination was
-deliberately not opened. A link does not approve publication of private trip
-content.
+deliberately not opened. The exact private destination is in the reviewed
+redirect table; it is not reproduced here. A link does not approve publication
+of private trip content.
 
 Unknown paths and trailing-slash variants such as `/spellbook/` and
 `/singapore/` returned `200` with the branded index fallback, not a `404` or
 redirect. This records observed behavior, not a routing change.
 
 The [production cutover run](https://github.com/Jamula/Jamula-www-Website/actions/runs/50700630422)
-succeeded from main revision `e017603569d738c48d4da210504c82b55c93ae15`.
+succeeded from protected `main` revision
+`e017603569d738c48d4da210504c82b55c93ae15`; GitHub records
+`cyrusjamula` as the manual dispatch actor. The run recorded prior production
+deployment `1347c145-4277-4115-bb45-f89724319f87` before deploying and
+reported new deployment `https://04065f4c.jamula-links.pages.dev`.
+Its live verification passed for the root and both `302` destinations on all
+three hosts without following redirect destinations. The rollback step was
+not run; rollback is a separately authorized recovery action, not a cutover
+prerequisite.
+
 The existing Spellbook Git integration remains attached, with automatic
 production and preview deployments disabled; the Pages project and custom
 domains are preserved. [#249](https://github.com/Jamula/Jamula-www-Website/issues/249)
-remains open for live evidence and tracking. See the
+remains open; the recorded manual dispatch is evidence of the owner-triggered
+cutover, not a separate exact-SHA approval record. The source/workflow delivery
+was [#259](https://github.com/Jamula/Jamula-www-Website/pull/259), whose final
+reviewed head `80f0a3705aea53999a8ad7e3904a4704523778a1` merged as
+`c5d5007cb024b69171bb04e8ec4f75f978896db5`. It closed implementation
+issue [#253](https://github.com/Jamula/Jamula-www-Website/issues/253);
+source-only [#250](https://github.com/Jamula/Jamula-www-Website/pull/250)
+was closed as superseded (last head
+`0cdf86af2e761793bbb18542474b4ba860719178`). The independent reviewer
+commented on the final #259 head with no open findings; the PR's approval
+field still says pending. The route-inventory PR
+[#264](https://github.com/Jamula/Jamula-www-Website/pull/264) was separate
+documentation, not a second cutover. See the
 [short-link deployment and rollback runbook](../../shortlinks/README.md).
 
 ## Proposed routes and app hostnames
