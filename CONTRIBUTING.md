@@ -67,6 +67,31 @@ policy (`User-agent: *`, `Allow: /`, and the canonical sitemap index), rejecting
 additional directives or crawler-specific groups rather than inferring their
 effective behavior.
 
+### Isolated 404 browser regression
+
+After installing dependencies and building the site above, run this from the
+repository root. It tests the existing `www/dist` without rebuilding, using
+the same pinned Chromium image as [Required PR Validation](.github/workflows/required-pr-validation.yml).
+
+```sh
+docker run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges \
+  -v "$PWD:/work:ro" -w /work/www -e JAMULA_BROWSER_EGRESS_ISOLATION_ACK=1 \
+  mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe \
+  node --test tests/404-layout.browser.mjs
+```
+
+Expect three passes with no skips. The desktop negative control must reproduce
+the shift without the reserved scrollbar gutter; the built page must keep its
+landmarks stable when delayed consent adds overflow.
+
+Outside Docker, run `node --test www/tests/404-layout.browser.mjs` only after
+independently isolating browser egress and setting
+`JAMULA_BROWSER_EGRESS_ISOLATION_ACK=1`. The acknowledgment does not enforce
+isolation. Install the pinned Chromium with
+`npm --prefix www exec -- playwright install chromium`, or set
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` (or `EDGE_PATH` for local Edge) to an
+installed browser executable.
+
 ## Licensing
 
 Unless explicitly marked otherwise, a contributor who intentionally submits code or technical documentation represents that they have authority to do so and agrees to license the contribution under Apache License 2.0.

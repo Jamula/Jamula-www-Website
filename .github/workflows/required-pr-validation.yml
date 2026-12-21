@@ -165,7 +165,7 @@ jobs:
           --test-coverage-lines=95 --test-coverage-branches=90
           tests/*.test.mjs
 
-      - name: Verify WCAG 2.2 AA, landmarks, and CLS in --network=none container
+      - name: Verify WCAG 2.2 AA, CLS, and browser regressions in --network=none container
         if: steps.changes.outputs.website == 'true'
         working-directory: .
         run: >-
@@ -174,7 +174,8 @@ jobs:
           -v "$PWD:/work:ro" -w /work/www
           mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
           sh -c 'node scripts/verify-wcag-cls.mjs --dist /work/www/dist --require-network-none &&
-          JAMULA_BROWSER_EGRESS_ISOLATION_ACK=1 node --test tests/visitor-journey.browser.mjs'
+          JAMULA_BROWSER_EGRESS_ISOLATION_ACK=1 node --test --test-concurrency=1
+          tests/visitor-journey.browser.mjs tests/404-layout.browser.mjs'
 
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0

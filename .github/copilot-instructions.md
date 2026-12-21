@@ -28,7 +28,8 @@
 
 ## Branching, releases, and secrets
 
-- Protected `main` is the only persistent branch; merges to `main` never auto-deploy to production. Production deployments run only via owner-authorized manual `workflow_dispatch` on `refs/heads/main`, while pull-request previews stay isolated and secretless on PR jobs.
+- Protected `main` is the only persistent branch; merges to `main` never auto-deploy to production. Production deployments run only via owner-authorized manual `workflow_dispatch` on `refs/heads/main`.
+- An authorized PR branch push, including a rebase, may trigger the existing automatic, isolated non-production preview unless the user explicitly rules out previews. PR jobs remain secretless, and previews are never promoted to production. Permission to push does not authorize manually dispatching or rerunning a deployment, changing production, or activating analytics.
 - Never read or commit `.env`, `.env.local`, `.env.production`, or any secret-bearing `.env.*` file; inspect `.env.example`, `.env.sample`, `.env.template`, or `docs/` schemas instead, and never write credentials, tokens, private keys, or personal data to tracked files.
 
 ## Memory, history, and decisions

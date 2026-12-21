@@ -1,12 +1,13 @@
-// Opt-in local browser regression: node --test www\tests\404-layout.browser.mjs
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
 import {
   createMeasurementConnection,
   listenMeasurementServer,
@@ -115,21 +116,13 @@ test("404 document readiness cancellation removes its event handlers", () => {
   assert.equal(handlers.size, 0);
 });
 
-function buildFreshSite() {
-  const command = process.platform === "win32" ? "npm.cmd run build" : "npm run build";
-  const result = spawnSync(command, {
-    cwd: siteRoot,
-    env: { ...process.env, ASTRO_TELEMETRY_DISABLED: "1" },
-    encoding: "utf8",
-    shell: true,
-  });
-  if (result.error) throw result.error;
-  assert.equal(result.status, 0, `Fresh site build failed.\n${result.stdout}\n${result.stderr}`);
-}
-
 test("404 layout is stable across delayed consent and the desktop scrollbar transition", async (t) => {
   requireBrowserEgressIsolationAcknowledgement();
-  buildFreshSite();
+  assert.ok(existsSync(join(dist, "404.html")), "Build the site first: npm --prefix www run build");
+  const executablePath =
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
+    process.env.EDGE_PATH ||
+    chromium.executablePath();
 
   const resources = {};
   await runMeasurementLifecycle(async () => {
@@ -164,9 +157,10 @@ test("404 layout is stable across delayed consent and the desktop scrollbar tran
     const origin = `http://127.0.0.1:${server.address().port}`;
     resources.profile = await mkdtemp(join(tmpdir(), "jamula-404-regression-"));
     const browser = spawn(
-      process.env.EDGE_PATH || "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+      executablePath,
       [
         "--headless=new",
+        ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
         "--disable-gpu",
         "--no-first-run",
         "--no-default-browser-check",

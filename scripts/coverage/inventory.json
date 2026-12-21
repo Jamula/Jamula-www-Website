@@ -414,7 +414,7 @@
     },
     {
       "path": "www/tests/404-layout.browser.mjs",
-      "reason": "Opt-in real-browser regression test requiring independently enforced external egress isolation; its acknowledgment check does not enforce or verify isolation, and real Edge is not automatically offline. Its assertions are not shipped browser code."
+      "reason": "Test-only 404 Chromium regression run in network-isolated CI. Local runs also require independently enforced external egress isolation; the acknowledgment does not provide it."
     },
     {
       "path": "www/tests/browser-egress-isolation.mjs",
