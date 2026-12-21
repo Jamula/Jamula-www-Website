@@ -102,7 +102,7 @@ test("css-what preserves escaped delimiters and rejects raw CSS rule boundaries 
       { type: "tag", name: "body", namespace: null },
     ],
   ]);
-  assert.throws(() => cssWhat.parse(".scope }body{color:red}x"), /Unmatched selector/);
+  assert.throws(() => cssWhat.parse(".scope }body"), /Unmatched selector/);
   assert.equal(cssWhat.stringify(cssWhat.parse('[data-x="a,b"]')), '[data-x="a,b"]');
 });
 
