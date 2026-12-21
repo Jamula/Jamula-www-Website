@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { interceptTraffic, preflightRelease } from "./live-analytics.browser.mjs";
+import {
+  interceptTraffic,
+  preflightRelease,
+  verifyOriginScenarios,
+} from "./live-analytics.browser.mjs";
 
 const origins = [
   "https://jamula.net",
@@ -48,14 +52,22 @@ test("refuses missing approval, single-origin overrides and malformed release ev
 test("requires all four HTTPS origins to serve the independently supplied identity", async () => {
   const urls = [];
   const identity = await preflightRelease(env, async (url, options) => {
-    urls.push(url);
+    urls.push(new URL(url));
     assert.equal(options.redirect, "error");
+    assert.equal(options.cache, "no-store");
+    assert.equal(options.headers["Cache-Control"], "no-cache");
     return Response.json(expected);
   });
   assert.deepEqual(
-    urls,
-    origins.map((origin) => `${origin}/release.json?run=98765432101-2`)
+    urls.map((url) => url.origin + url.pathname),
+    origins.map((origin) => `${origin}/release.json`)
   );
+  assert.deepEqual(
+    urls.map((url) => url.searchParams.get("run")),
+    Array(origins.length).fill("98765432101-2")
+  );
+  assert.ok(urls.every((url) => /^[0-9a-f-]{36}$/.test(url.searchParams.get("check"))));
+  assert.equal(new Set(urls.map((url) => url.searchParams.get("check"))).size, origins.length);
   assert.deepEqual(identity, expected);
 });
 
@@ -84,6 +96,56 @@ test("rejects a stale or malformed fourth origin even when the other three match
     );
     assert.deepEqual(visited, origins);
   }
+});
+
+test("revalidates full origin identity immediately before and after scenarios", async () => {
+  const events = [];
+  await verifyOriginScenarios(
+    origins[0],
+    expected,
+    async () => events.push("scenarios"),
+    async (_url, options) => {
+      assert.equal(options.headers["Cache-Control"], "no-cache");
+      events.push("identity");
+      return Response.json(expected);
+    }
+  );
+  assert.deepEqual(events, ["identity", "scenarios", "identity"]);
+});
+
+test("fails when origin identity drifts during its scenarios", async () => {
+  const events = [];
+  let checks = 0;
+  await assert.rejects(
+    verifyOriginScenarios(
+      origins[0],
+      expected,
+      async () => events.push("scenarios"),
+      async () => {
+        checks += 1;
+        events.push("identity");
+        return Response.json(checks === 1 ? expected : { ...expected, revision: "b".repeat(40) });
+      }
+    ),
+    /Release identity revalidation failed after scenarios for https:\/\/jamula\.net/
+  );
+  assert.deepEqual(events, ["identity", "scenarios", "identity"]);
+});
+
+test("does not run scenarios when origin identity drifted before them", async () => {
+  let scenariosRan = false;
+  await assert.rejects(
+    verifyOriginScenarios(
+      origins[0],
+      expected,
+      async () => {
+        scenariosRan = true;
+      },
+      async () => Response.json({ ...expected, attempt: "1" })
+    ),
+    /Release identity revalidation failed before scenarios for https:\/\/jamula\.net/
+  );
+  assert.equal(scenariosRan, false);
 });
 
 test("only same-origin requests continue; Google tag and collection never reach the network", async () => {

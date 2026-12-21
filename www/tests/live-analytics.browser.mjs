@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect as connectSocket } from "node:net";
@@ -122,6 +123,24 @@ async function verifyProxyRejectsNonAllowlistedHost(proxy) {
   assert.deepEqual(proxy.blockedAuthorities, [authority]);
 }
 
+async function verifyReleaseOrigin(origin, expected, fetchRelease) {
+  const url = new URL(`${origin}/release.json`);
+  url.searchParams.set("run", `${expected.run}-${expected.attempt}`);
+  url.searchParams.set("check", randomUUID());
+  const response = await fetchRelease(url, {
+    cache: "no-store",
+    headers: { accept: "application/json", "Cache-Control": "no-cache" },
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+  assert.equal(response.status, 200, `HTTP ${response.status}`);
+  if (!isDeepStrictEqual(await response.json(), expected)) {
+    throw new Error(
+      "metadata does not exactly match the approved version, revision, run and attempt"
+    );
+  }
+}
+
 export async function preflightRelease(env, fetchRelease = fetch) {
   if (env[ACKNOWLEDGEMENT] !== "1") {
     throw new Error(
@@ -143,24 +162,33 @@ export async function preflightRelease(env, fetchRelease = fetch) {
   );
 
   for (const origin of ORIGINS.keys()) {
-    const url = `${origin}/release.json?run=${expected.run}-${expected.attempt}`;
     try {
-      const response = await fetchRelease(url, {
-        headers: { accept: "application/json" },
-        redirect: "error",
-        signal: AbortSignal.timeout(15000),
-      });
-      assert.equal(response.status, 200, `HTTP ${response.status}`);
-      if (!isDeepStrictEqual(await response.json(), expected)) {
-        throw new Error(
-          "metadata does not exactly match the approved version, revision, run and attempt"
-        );
-      }
+      await verifyReleaseOrigin(origin, expected, fetchRelease);
     } catch (error) {
       throw new Error(`Release preflight failed for ${origin}/release.json`, { cause: error });
     }
   }
   return expected;
+}
+
+export async function verifyOriginScenarios(origin, identity, scenarios, fetchRelease = fetch) {
+  try {
+    await verifyReleaseOrigin(origin, identity, fetchRelease);
+  } catch (error) {
+    throw new Error(`Release identity revalidation failed before scenarios for ${origin}`, {
+      cause: error,
+    });
+  }
+
+  await scenarios();
+
+  try {
+    await verifyReleaseOrigin(origin, identity, fetchRelease);
+  } catch (error) {
+    throw new Error(`Release identity revalidation failed after scenarios for ${origin}`, {
+      cause: error,
+    });
+  }
 }
 
 function collectionSummary(request) {
@@ -828,10 +856,12 @@ async function main() {
 
   for (const [origin, measurementId] of ORIGINS) {
     try {
-      await verifyDefaultOffAndControls(origin, measurementId, identity.version);
-      await verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId, identity.version);
-      await verifyGpcAndFailureModes(origin, measurementId);
-      await verifyCrossTabWithdrawal(origin, measurementId);
+      await verifyOriginScenarios(origin, identity, async () => {
+        await verifyDefaultOffAndControls(origin, measurementId, identity.version);
+        await verifyOptInMinimizationWithdrawalAndHistory(origin, measurementId, identity.version);
+        await verifyGpcAndFailureModes(origin, measurementId);
+        await verifyCrossTabWithdrawal(origin, measurementId);
+      });
       console.log(`PASS ${origin}`);
     } catch (error) {
       console.error(`FAIL ${origin}\n${error?.stack ?? error}`);
