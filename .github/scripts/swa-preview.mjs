@@ -8,15 +8,16 @@ const MAX_ARTIFACT_BYTES = 100 * 1024 * 1024;
 
 export async function selectPreview(github, repo, run) {
   const repository = `${repo.owner}/${repo.repo}`;
+  const cleanupOnly = run.conclusion === "skipped";
   if (
     run.event !== "pull_request" ||
-    run.conclusion !== "success" ||
+    (run.conclusion !== "success" && !cleanupOnly) ||
     run.head_repository?.full_name !== repository ||
     !SHA_PATTERN.test(run.head_sha)
   ) {
     return {
       action: "skip",
-      reason: "Not a successful same-repository PR run.",
+      reason: "Not a successful or skipped same-repository PR run.",
     };
   }
 
@@ -68,6 +69,12 @@ export async function selectPreview(github, repo, run) {
   }
   if (pr.state === "closed") {
     return { action: "close", pr, sha: run.head_sha };
+  }
+  if (cleanupOnly) {
+    return {
+      action: "skip",
+      reason: "A skipped build can only report cleanup for a closed PR.",
+    };
   }
   if (pr.state !== "open") {
     throw new Error("The API returned an unexpected PR state.");
@@ -243,7 +250,7 @@ export async function runPreviewRecheck({
     pr.base.ref === "main" &&
     pr.base.sha === saved.pull_request.base.sha &&
     pr.state === saved.pull_request.state;
-  core.setOutput("deploy", current);
+  core.setOutput("deploy", current && action === "upload");
   if (current) {
     const environment = previewEnvironment(
       { action, pr, sha: saved.pull_request.head.sha },

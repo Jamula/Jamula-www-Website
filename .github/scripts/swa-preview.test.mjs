@@ -147,6 +147,38 @@ test("closes the preview for a closed PR without requiring an artifact", async (
   assert.equal((await selectPreview(f.github, f.repo, f.run)).action, "close");
 });
 
+function skippedCloseFixture() {
+  const f = fixture();
+  // Both the #289 and #290 close runs had empty associations; the commit API found their PRs.
+  f.run.conclusion = "skipped";
+  f.run.pull_requests = [];
+  f.pr.state = "closed";
+  return f;
+}
+
+test("skipped close run ignores a stale PR head or a reopened PR", async () => {
+  for (const [label, change] of [
+    ["stale head", (pr) => (pr.head.sha = "c".repeat(40))],
+    ["reopened at the same SHA", (pr) => (pr.state = "open")],
+  ]) {
+    const f = skippedCloseFixture();
+    change(f.pr);
+    const paginate = f.github.paginate;
+    let lookups = 0;
+    f.github.paginate = async (method) => {
+      assert.equal(method, "prs", "skipped runs must not inspect upload inputs");
+      lookups++;
+      return paginate(method);
+    };
+    assert.equal(
+      (await selectPreview(f.github, f.repo, f.run)).action,
+      "skip",
+      label,
+    );
+    assert.equal(lookups, 1, label);
+  }
+});
+
 test("closes the preview when deployable changes have been removed", async () => {
   const f = fixture();
   f.files.length = 0;
@@ -358,7 +390,7 @@ test("deployment event rejects unselected actions", () => {
   }
 });
 
-test("runPreviewGate handles upload, close, skip, size limit, and digest verification", async (t) => {
+test("runPreviewGate handles upload, skip, size limit, and digest verification", async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "swa-gate-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const eventDestination = path.join(directory, "event.json");
@@ -404,18 +436,6 @@ test("runPreviewGate handles upload, close, skip, size limit, and digest verific
     uploadFixture.archiveBytes,
   );
 
-  const closeFixture = fixture();
-  closeFixture.pr.state = "closed";
-  const closeHarness = makeHarness(closeFixture);
-  await runPreviewGate({
-    github: closeFixture.github,
-    context: closeHarness.context,
-    core: closeHarness.core,
-    eventDestination,
-    archiveDestination: path.join(directory, "unused.zip"),
-  });
-  assert.equal(closeHarness.outputs.action, "close");
-
   const skipFixture = fixture();
   skipFixture.run.event = "push";
   const skipHarness = makeHarness(skipFixture);
@@ -460,6 +480,75 @@ test("runPreviewGate handles upload, close, skip, size limit, and digest verific
     }),
     /exceeds the size limit/,
   );
+});
+
+test("skipped close run reports cleanup without downloading or authorizing upload", async (t) => {
+  const f = skippedCloseFixture();
+  const paginate = f.github.paginate;
+  f.github.paginate = async (method, args) => {
+    assert.equal(method, "prs");
+    assert.deepEqual(args, {
+      ...f.repo,
+      commit_sha: f.run.head_sha,
+      per_page: 100,
+    });
+    return paginate(method);
+  };
+  f.github.rest.actions.downloadArtifact = async () =>
+    assert.fail("unexpected download");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "swa-skipped-close-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const eventPath = path.join(directory, "event.json");
+  const archiveDestination = path.join(directory, "unused.zip");
+  const outputs = {};
+  const summaries = [];
+  const core = {
+    setOutput: (name, value) => {
+      outputs[name] = value;
+    },
+    summary: {
+      addRaw: (text) => ({
+        write: async () => {
+          summaries.push(text);
+        },
+      }),
+    },
+  };
+  const context = {
+    repo: f.repo,
+    payload: { workflow_run: { id: f.run.id }, repository: f.repository },
+  };
+  await runPreviewGate({
+    github: f.github,
+    context,
+    core,
+    eventDestination: eventPath,
+    archiveDestination,
+  });
+  assert.equal(outputs.action, "close");
+  assert.equal(outputs.sha, f.pr.head.sha);
+  assert.equal(outputs.digest, undefined);
+  assert.equal(fs.existsSync(archiveDestination), false);
+
+  const recheck = {
+    github: f.github,
+    context,
+    core,
+    action: outputs.action,
+    eventPath,
+  };
+  await runPreviewRecheck(recheck);
+  assert.equal(outputs.deploy, false);
+  assert.equal(outputs.environment, "74");
+  assert.match(summaries[0], /Manual preview cleanup required[\s\S]*PR: #74/);
+
+  summaries.length = 0;
+  f.pr.state = "open";
+  assert.equal(await runPreviewRecheck(recheck), false);
+  assert.equal(outputs.deploy, false);
+  assert.deepEqual(summaries, [
+    "Preview not changed: the PR changed after artifact selection.",
+  ]);
 });
 
 test("CSP and deployment config verifiers validate staticwebapp.config.json and live headers", () => {
@@ -796,6 +885,46 @@ test("workflow routes upload through validated numeric environment and blocks br
   assert.match(workflow, /\[\[ ! "\$\{DEPLOYED_URL%\/\}" =~ \$expected \]\]/);
 });
 
+test("trusted preview workflow forwards skipped PR close runs to the cleanup recheck", () => {
+  const workflow = fs
+    .readFileSync(
+      path.join(__dirname, "../workflows/azure-static-web-apps-preview.yml"),
+      "utf8",
+    )
+    .replace(/\r\n/g, "\n");
+  assert.match(
+    productionWorkflow,
+    /types: \[opened, synchronize, reopened, closed\]/,
+  );
+  assert.equal(
+    jobEnabled("prepare", "pull_request", "refs/heads/main", "false", "closed"),
+    false,
+  );
+  assert.match(
+    workflow,
+    /workflow_run:\n    workflows: \["Azure Static Web Apps"\]\n    types: \[completed\]/,
+  );
+  const guard = workflow.match(/^  preview:\n    if: (.+)$/m)?.[1];
+  assert.ok(guard);
+  for (const [event, conclusion, expected] of [
+    ["pull_request", "skipped", true],
+    ["pull_request", "success", true],
+    ["pull_request", "failure", false],
+    ["workflow_dispatch", "skipped", false],
+  ]) {
+    assert.equal(
+      vm.runInNewContext(guard, {
+        github: { event: { workflow_run: { event, conclusion } } },
+      }),
+      expected,
+    );
+  }
+  assert.match(
+    workflow,
+    /- name: Recheck current PR before deployment\n        if: steps\.gate\.outputs\.action != 'skip'[\s\S]*?await runPreviewRecheck\(/,
+  );
+});
+
 test("recheck emits manual cleanup guidance for closed or non-site PRs and withholds on reopen or stale PR", async (t) => {
   const directory = fs.mkdtempSync(
     path.join(os.tmpdir(), "swa-close-recheck-"),
@@ -837,7 +966,7 @@ test("recheck emits manual cleanup guidance for closed or non-site PRs and withh
       eventPath,
     });
     assert.equal(result, true, label);
-    assert.equal(outputs.deploy, true, label);
+    assert.equal(outputs.deploy, false, label);
     assert.equal(outputs.environment, "74", label);
     assert.equal(summaries.length, 1, label);
     assert.match(summaries[0], /Manual preview cleanup required/, label);
