@@ -28,16 +28,17 @@ an unsupported performance claim. See [PRODUCT.md](../../PRODUCT.md).
 | --- | --- | --- |
 | [M01](https://github.com/Jamula/Jamula-www-Website/milestone/1) | Visitors understand Jamula and can reach us | Verified inquiry delivery/DMARC, owner-approved buyer-trust copy and manual visitor/accessibility evidence. |
 | [M03](https://github.com/Jamula/Jamula-www-Website/milestone/3) | AI clients can use approved Jamula knowledge safely | Independently accepted loopback MCP plus public static LLM discovery. Public `/mcp` hosting is a separate future decision. |
-| [M04](https://github.com/Jamula/Jamula-www-Website/milestone/4) | Prospects can book and Jamula can follow up | Selected commercial CRM/scheduler, synthetic end-to-end rehearsal, independently verified equal-service fallback and owner/professional gates. |
 | [M06](https://github.com/Jamula/Jamula-www-Website/milestone/6) | Reliable releases and component maintenance | Permanent rollback assets and connector pagination fixes are delivered; compatible dependency remediation and ongoing short-link verification remain. |
-| [M08](https://github.com/Jamula/Jamula-www-Website/milestone/8) | Clients can receive and pay hosted invoices | Qualified hosted processor, synthetic payment-to-ledger-to-bank rehearsal and separate professional/owner gates; no raw card custody. |
 | [M09](https://github.com/Jamula/Jamula-www-Website/milestone/9) | Visitors can discover Jamula through Google | Original baseline issue closed; dated post-release account verification remains a separate follow-up. No ranking claim from insufficient data. |
 | [M10](https://github.com/Jamula/Jamula-www-Website/milestone/10) | Inquiry intent is measurable with consent | Administrator/privacy disposition, manual accessibility, separate activation approval and account reception evidence. A click is intent, not a sent or qualified inquiry. |
 
-M01, M03, M04, M06 and M08–M10 are independently deliverable outcomes. Shared
-evidence does not create a milestone dependency. M04 may use an independently
-verified commercial email fallback; M08 does not wait for M04, and M10 does not
-depend on Search Console.
+These are independently deliverable outcomes. Shared evidence does not create
+a milestone dependency, and M10 does not depend on Search Console.
+
+[M04 CRM/booking](https://github.com/Jamula/Jamula-www-Website/issues/193#issuecomment-7922457034)
+and [M08 hosted billing](https://github.com/Jamula/Jamula-www-Website/issues/187#issuecomment-7922458006)
+are owner-deferred, not delivered. If either returns to scope, its original
+qualification, independent rehearsal and owner/professional gates still apply.
 
 ## Future, owner-gated product scope
 

@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    if: github.event.workflow_run.event == 'pull_request' && (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'skipped')
     runs-on: ubuntu-latest
     environment: swa-deployment
     steps:
