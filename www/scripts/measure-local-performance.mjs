@@ -1522,6 +1522,87 @@ function resolveSelectedCanonical(selectedCanonical, pageUrl) {
   return /^inspected url$/i.test(selectedCanonical) ? pageUrl : selectedCanonical;
 }
 
+function summarizeHomepageInspection(rawInspection, capturedOn, errors, technicalDefects) {
+  if (rawInspection === undefined) {
+    return {
+      provided: false,
+      url: null,
+      inspectedOn: null,
+      indexed: null,
+      status: null,
+      googleSelectedCanonical: null,
+    };
+  }
+  const inspection =
+    rawInspection && typeof rawInspection === "object" && !Array.isArray(rawInspection)
+      ? rawInspection
+      : {};
+  if (inspection !== rawInspection) {
+    errors.push("Homepage URL Inspection must be an object when provided.");
+  }
+
+  const text = (value) => (typeof value === "string" ? value.trim() : "");
+  const url = text(inspection.url);
+  const inspectedOn = text(inspection.inspectedOn);
+  const indexed = typeof inspection.indexed === "boolean" ? inspection.indexed : null;
+  const status = text(inspection.status);
+  const rawCanonical = text(inspection.googleSelectedCanonical);
+  const canonical = resolveSelectedCanonical(rawCanonical, url);
+
+  if (url !== `${CANONICAL_ORIGIN}/`) {
+    errors.push(`Homepage URL Inspection must identify '${CANONICAL_ORIGIN}/'.`);
+  }
+  if (!isValidIsoDate(inspectedOn)) {
+    errors.push(`Invalid homepage URL Inspection date: inspectedOn='${inspectedOn}'.`);
+  } else if (isValidIsoDate(capturedOn) && inspectedOn > capturedOn) {
+    errors.push(
+      `Homepage URL Inspection date is after capture date: inspectedOn='${inspectedOn}', capturedOn='${capturedOn}'.`
+    );
+  }
+  if (indexed === null) {
+    errors.push("Homepage URL Inspection indexed must be a boolean.");
+  }
+  if (!status) {
+    errors.push("Homepage URL Inspection status must be non-empty.");
+  }
+  if (
+    (indexed === true && /^(?:page is not indexed|url is not on google)(?::|$)/i.test(status)) ||
+    (indexed === false && isHealthyIndexedStatus(status))
+  ) {
+    errors.push(`Homepage URL Inspection indexed value conflicts with status '${status}'.`);
+  }
+  if (
+    indexed === false &&
+    /\b(?:404|5\d\d|soft 404|server error|blocked by robots\.txt|noindex|canonical mismatch|duplicate, google chose different canonical than user)\b/i.test(
+      status
+    )
+  ) {
+    technicalDefects.push(`Homepage URL Inspection reported a crawl/indexing defect: '${status}'.`);
+  }
+  if (
+    inspection.googleSelectedCanonical !== undefined &&
+    inspection.googleSelectedCanonical !== null &&
+    typeof inspection.googleSelectedCanonical !== "string"
+  ) {
+    errors.push("Homepage URL Inspection googleSelectedCanonical must be a string when provided.");
+  }
+  if (indexed === true && !canonical) {
+    errors.push("Indexed homepage URL Inspection must include googleSelectedCanonical.");
+  }
+  if (canonical && canonical !== `${CANONICAL_ORIGIN}/`) {
+    technicalDefects.push(`Homepage URL Inspection selected a non-canonical URL: '${canonical}'.`);
+  }
+
+  return {
+    provided: true,
+    url: url || null,
+    inspectedOn: inspectedOn || null,
+    indexed,
+    status: status || null,
+    googleSelectedCanonical: canonical || null,
+  };
+}
+
 function parseIndexingCsvPages(csvText) {
   const records = parseCsvRecords(csvText);
   return records.map((record) => {
@@ -1632,6 +1713,7 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
       performance: null,
       performanceCoverage: null,
       indexing: null,
+      homepageInspection: null,
       technicalDefects: [],
       rankingClaimPermitted: false,
       limitations: [],
@@ -1650,6 +1732,13 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
   if (!isValidIsoDate(capturedOn)) {
     errors.push(`Invalid Search Console capture date: capturedOn='${capturedOn}'.`);
   }
+
+  const homepageInspection = summarizeHomepageInspection(
+    snapshot.homepageInspection,
+    capturedOn,
+    errors,
+    technicalDefects
+  );
 
   const searchType = typeof snapshot.searchType === "string" ? snapshot.searchType.trim() : "";
   if (searchType.toLowerCase() !== "web") {
@@ -1903,6 +1992,15 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
       `${unindexedUrls.length} of ${expectedSitemapUrls.length} canonical sitemap URLs remain pending indexing with zero technical crawl or canonical defects.`
     );
   }
+  if (!homepageInspection.provided) {
+    limitations.push(
+      "Homepage URL Inspection evidence is missing; do not claim discoverability without a dated owner inspection."
+    );
+  } else if (homepageInspection.indexed === false) {
+    limitations.push(
+      "The homepage was not indexed in the supplied URL Inspection; do not claim discoverability. If it is not indexable or an actionable defect is identified, link and resolve a scoped issue."
+    );
+  }
   limitations.push(
     "Query and page row counts describe captured export-table coverage, not the complete Search Console query/page universe."
   );
@@ -1932,6 +2030,7 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
       unindexedUrls,
       missingCanonicalUrls,
     },
+    homepageInspection,
     technicalDefects,
     rankingClaimPermitted: false,
     limitations,
