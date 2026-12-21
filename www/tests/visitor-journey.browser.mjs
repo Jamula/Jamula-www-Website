@@ -74,11 +74,16 @@ async function focusDetails(locator) {
       getComputedStyle(element);
       const rect = element.getBoundingClientRect();
       const style = getComputedStyle(element);
+      const outlineWidth = parseFloat(style.outlineWidth);
+      const outlineOffset = parseFloat(style.outlineOffset);
       return {
         active: element === document.activeElement,
         focusVisible: element.matches(":focus-visible"),
         outline: style.outlineStyle,
-        outlineWidth: parseFloat(style.outlineWidth),
+        outlineWidth,
+        outlineOffset,
+        outlineExtent:
+          style.outlineStyle === "none" ? 0 : Math.max(0, outlineWidth + outlineOffset),
         x: rect.x,
         right: rect.right,
         y: rect.y,
@@ -89,11 +94,20 @@ async function focusDetails(locator) {
     });
   const deadline = Date.now() + 3000;
   let focus = await read();
-  while (Date.now() < deadline && (focus.y < 0 || focus.bottom > focus.viewportHeight)) {
+  while (Date.now() < deadline && !focusOutlineInsideViewport(focus)) {
     await new Promise((resolve) => setTimeout(resolve, 50));
     focus = await read();
   }
   return focus;
+}
+
+function focusOutlineInsideViewport(focus) {
+  return (
+    focus.x - focus.outlineExtent >= 0 &&
+    focus.right + focus.outlineExtent <= focus.viewportWidth &&
+    focus.y - focus.outlineExtent >= 0 &&
+    focus.bottom + focus.outlineExtent <= focus.viewportHeight
+  );
 }
 
 function assertVisibleFocus(focus) {
@@ -101,8 +115,12 @@ function assertVisibleFocus(focus) {
   assert.equal(focus.focusVisible, true);
   assert.notEqual(focus.outline, "none");
   assert.ok(focus.outlineWidth >= 2, JSON.stringify(focus));
-  assert.ok(focus.x >= 0 && focus.right <= focus.viewportWidth, JSON.stringify(focus));
-  assert.ok(focus.y >= 0 && focus.bottom <= focus.viewportHeight, JSON.stringify(focus));
+  assert.ok(focus.outlineOffset >= 0, JSON.stringify(focus));
+  assert.ok(focus.outlineExtent >= focus.outlineWidth, JSON.stringify(focus));
+  assert.ok(
+    focusOutlineInsideViewport(focus),
+    `focus outline is outside the viewport: ${JSON.stringify(focus)}`
+  );
 }
 
 test("homepage offers and inquiry are reachable with keyboard, no JavaScript, and 320 CSS pixels", async (t) => {
@@ -241,7 +259,17 @@ test("homepage offers and inquiry are reachable with keyboard, no JavaScript, an
               await page.keyboard.press("Enter");
               await page.waitForURL(`${server.origin}/#contact`);
               await page.waitForFunction(() => document.activeElement.id === "contact");
-              assertVisibleFocus(await focusDetails(inquiry));
+              const focus = await focusDetails(inquiry);
+              assertVisibleFocus(focus);
+              assert.equal(focus.outlineExtent, focus.outlineWidth + focus.outlineOffset);
+              assert.throws(
+                () => assertVisibleFocus({ ...focus, y: 0 }),
+                /focus outline is outside the viewport/
+              );
+              assert.throws(
+                () => assertVisibleFocus({ ...focus, x: 0 }),
+                /focus outline is outside the viewport/
+              );
               const fallback = await page.locator(".next__email").boundingBox();
               assert.ok(fallback?.y >= 0 && fallback.y + fallback.height <= viewport.height);
               assert.equal(
