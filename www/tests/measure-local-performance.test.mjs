@@ -1964,6 +1964,128 @@ test("SearchConsoleValidator_RejectsInvalidHomepageInspectionAndReportsCanonical
   }
 });
 
+test("SearchConsoleValidator_ClassifiesBareHomepageNonIndexedStatuses", async () => {
+  const inspection = {
+    url: "https://jamula.net/",
+    inspectedOn: "2026-12-12",
+    googleSelectedCanonical: "https://jamula.net/",
+  };
+  const nonDefectiveStatuses = [
+    "Discovered - currently not indexed",
+    "Crawled - currently not indexed",
+    "URL is unknown to Google",
+    "Alternate page with proper canonical tag",
+  ];
+  const defectiveStatuses = [
+    "Not found (404)",
+    "Soft 404",
+    "Server error (5xx)",
+    "Blocked by robots.txt",
+    "Excluded by 'noindex' tag",
+    "Duplicate, Google chose different canonical than user",
+    "Canonical mismatch",
+  ];
+
+  for (const status of [...nonDefectiveStatuses, ...defectiveStatuses]) {
+    const contradictory = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        pages: createHealthyIndexingPages({ allIndexed: true }),
+        homepageInspection: { ...inspection, indexed: true, status },
+      })
+    );
+    assert.equal(contradictory.ok, false, status);
+    assert.deepEqual(
+      contradictory.errors,
+      [`Homepage URL Inspection indexed value conflicts with status '${status}'.`],
+      status
+    );
+    assert.deepEqual(contradictory.technicalDefects, [], status);
+
+    const unindexed = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        pages: createHealthyIndexingPages({ allIndexed: true }),
+        homepageInspection: {
+          ...inspection,
+          indexed: false,
+          status,
+          googleSelectedCanonical: null,
+        },
+      })
+    );
+    assert.deepEqual(unindexed.errors, [], status);
+    assert.equal(unindexed.homepageInspection.indexed, false, status);
+    assert.ok(
+      unindexed.limitations.some((item) => item.includes("homepage was not indexed")),
+      status
+    );
+    if (nonDefectiveStatuses.includes(status)) {
+      assert.equal(unindexed.ok, true, status);
+      assert.equal(unindexed.status, "insufficient-evidence", status);
+      assert.deepEqual(unindexed.technicalDefects, [], status);
+    } else {
+      assert.equal(unindexed.ok, false, status);
+      assert.deepEqual(
+        unindexed.technicalDefects,
+        [`Homepage URL Inspection reported a crawl/indexing defect: '${status}'.`],
+        status
+      );
+    }
+  }
+});
+
+test("SearchConsoleValidator_ReportsHomepageRedirectDefects", async () => {
+  for (const status of [
+    "Redirect error",
+    "Page with redirect",
+    "URL is not on Google: Redirect error",
+    "URL is not on Google: Page with redirect",
+    "Page is not indexed: Redirect error",
+    "Page is not indexed: Page with redirect",
+  ]) {
+    const inspection = {
+      url: "https://jamula.net/",
+      inspectedOn: "2026-12-12",
+      indexed: false,
+      status,
+    };
+    const report = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        pages: createHealthyIndexingPages({ allIndexed: true }),
+        homepageInspection: inspection,
+      })
+    );
+    assert.equal(report.ok, false, status);
+    assert.equal(report.status, "failed", status);
+    assert.deepEqual(report.errors, [], status);
+    assert.deepEqual(
+      report.technicalDefects,
+      [`Homepage URL Inspection reported a crawl/indexing defect: '${status}'.`],
+      status
+    );
+    assert.ok(
+      report.limitations.some((item) => item.includes("homepage was not indexed")),
+      status
+    );
+
+    const contradictory = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        pages: createHealthyIndexingPages({ allIndexed: true }),
+        homepageInspection: {
+          ...inspection,
+          indexed: true,
+          googleSelectedCanonical: "https://jamula.net/",
+        },
+      })
+    );
+    assert.equal(contradictory.ok, false, status);
+    assert.deepEqual(
+      contradictory.errors,
+      [`Homepage URL Inspection indexed value conflicts with status '${status}'.`],
+      status
+    );
+  }
+});
+
 test("SearchConsoleValidator_RejectsMalformedCsvJsonPropertyDatesAndCrawlDefects", async () => {
   assert.throws(() => parseCsvRecords(""), /empty/);
   assert.throws(() => parseCsvRecords('Header\n"unterminated'), /unterminated quoted field/);

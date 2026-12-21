@@ -1501,6 +1501,10 @@ function isHealthyPendingDiscoveryStatus(statusText) {
   );
 }
 
+function isAlternateCanonicalStatus(statusText) {
+  return /^alternate page with proper canonical tag$/i.test(normalizeNonIndexedStatus(statusText));
+}
+
 function isHealthyAlternateAliasStatus(statusText, protocol) {
   if (protocol !== "http:" && protocol !== "https:") {
     return false;
@@ -1508,11 +1512,27 @@ function isHealthyAlternateAliasStatus(statusText, protocol) {
   if (isHealthyPendingDiscoveryStatus(statusText)) {
     return true;
   }
-  const normalized = normalizeNonIndexedStatus(statusText);
-  if (/^alternate page with proper canonical tag$/i.test(normalized)) {
+  if (isAlternateCanonicalStatus(statusText)) {
     return true;
   }
-  return protocol === "http:" && /^page with redirect$/i.test(normalized);
+  return (
+    protocol === "http:" && /^page with redirect$/i.test(normalizeNonIndexedStatus(statusText))
+  );
+}
+
+function isHomepageCrawlDefect(statusText) {
+  return /\b(?:404|5\d\d|soft 404|server error|blocked by robots\.txt|noindex|canonical mismatch|duplicate, google chose different canonical than user|redirect error|page with redirect)\b/i.test(
+    statusText
+  );
+}
+
+function isNonIndexedStatus(statusText) {
+  return (
+    /^(?:page is not indexed|url is not on google)(?::|$)/i.test(statusText.trim()) ||
+    isHealthyPendingDiscoveryStatus(statusText) ||
+    isAlternateCanonicalStatus(statusText) ||
+    isHomepageCrawlDefect(statusText)
+  );
 }
 
 function resolveSelectedCanonical(selectedCanonical, pageUrl) {
@@ -1566,17 +1586,12 @@ function summarizeHomepageInspection(rawInspection, capturedOn, errors, technica
     errors.push("Homepage URL Inspection status must be non-empty.");
   }
   if (
-    (indexed === true && /^(?:page is not indexed|url is not on google)(?::|$)/i.test(status)) ||
+    (indexed === true && isNonIndexedStatus(status)) ||
     (indexed === false && isHealthyIndexedStatus(status))
   ) {
     errors.push(`Homepage URL Inspection indexed value conflicts with status '${status}'.`);
   }
-  if (
-    indexed === false &&
-    /\b(?:404|5\d\d|soft 404|server error|blocked by robots\.txt|noindex|canonical mismatch|duplicate, google chose different canonical than user)\b/i.test(
-      status
-    )
-  ) {
+  if (indexed === false && isHomepageCrawlDefect(status)) {
     technicalDefects.push(`Homepage URL Inspection reported a crawl/indexing defect: '${status}'.`);
   }
   if (
