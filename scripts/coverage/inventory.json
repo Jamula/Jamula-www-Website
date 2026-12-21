@@ -17,6 +17,7 @@
         "www/src/lib/publication-manifest.ts",
         "www/src/pages/llms.txt.ts",
         "www/src/pages/llms-full.txt.ts",
+        "www/scripts/booking-rehearsal.mjs",
         "www/scripts/measure-local-performance.mjs",
         "www/scripts/verify-wcag-cls.mjs"
       ],
@@ -27,6 +28,7 @@
         "www/src/lib/publication-manifest.ts": "astro-config/cobertura-coverage.xml",
         "www/src/pages/llms.txt.ts": "astro-config/cobertura-coverage.xml",
         "www/src/pages/llms-full.txt.ts": "astro-config/cobertura-coverage.xml",
+        "www/scripts/booking-rehearsal.mjs": "website-scripts/cobertura-coverage.xml",
         "www/scripts/measure-local-performance.mjs": "website-scripts/cobertura-coverage.xml",
         "www/scripts/verify-wcag-cls.mjs": "website-scripts/cobertura-coverage.xml"
       },
@@ -412,6 +414,10 @@
     {
       "path": "www/tests/browser-egress-isolation.mjs",
       "reason": "Test-only guard shared by opt-in real-browser tests and offline tests; it is not shipped website behavior."
+    },
+    {
+      "path": "www/tests/booking-rehearsal.test.mjs",
+      "reason": "Offline synthetic booking/CRM fixture assertions; not shipped website behavior or live evidence."
     },
     {
       "path": "www/tests/live-analytics.browser.mjs",
