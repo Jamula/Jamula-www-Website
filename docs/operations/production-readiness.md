@@ -51,7 +51,7 @@ To resolve the sole remaining open gate on `#209` (and unblock the shared mailbo
    - Run `dotnet run --project scripts/monitor/JamulaMonitor.csproj --configuration Release -- --audit-readiness --json` and confirm `dns-dmarc` on both `_dmarc.jamula.net` and `_dmarc.jamula.com` transitions from `WARN` (`ADVISORY`) to `PASS` (`overallStatus: "PASS"`, `exitCode: 0`).
 4. **Execute and record the owner-approved live delivery test:**
    - **Inbound inquiry receipt:** send one external test message _to_ `spam@jamula.net` (and `hello@jamula.net` if provisioned for `#181`) and confirm Exchange Online inbox delivery.
-   - **Outbound authentication check (if sending from `@jamula.net` / `@jamula.com`):** send one test message _from_ the provisioned Jamula mailbox to a controlled external inbox and confirm `Authentication-Results` there reports `spf=pass`, `dkim=pass`, and `dmarc=pass` for the sending Jamula domain. Record the UTC timestamp, alias/domain tested and pass/fail outcome once on `#209`; link that evidence from `#181` and `#180`. Do not commit raw headers, sender personal addresses or message IDs.
+   - **Outbound authentication check (if sending from `@jamula.net` / `@jamula.com`):** send one test message _from_ the provisioned Jamula mailbox to a controlled external inbox and confirm `Authentication-Results` there reports `spf=pass`, `dkim=pass`, and `dmarc=pass` for the sending Jamula domain. Record the UTC timestamp, alias/domain tested and pass/fail outcome once on `#181`; link that evidence from `#209` and `#180`. Do not commit raw headers, sender personal addresses or message IDs.
 
 ## Free-tier quotas, security posture, and residual risks
 
