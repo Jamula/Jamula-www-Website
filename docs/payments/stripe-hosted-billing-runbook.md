@@ -6,7 +6,8 @@ Stripe is not selected, no external account is opened or connected, and no
 invoice, payment link, customer portal, webhook, payment, refund, dispute, or
 ledger entry is created or authorized by this document.
 **Official-source verification date:** 2026-12-12 UTC; shutdown controls
-rechecked 2026-12-13 UTC.
+rechecked 2026-12-13 UTC; payment-count limits and current public Stripe
+pricing/DPA rechecked 2026-12-21 UTC.
 
 This runbook applies the existing
 [Phase 4 payments evaluation](phase-4-evaluation.md) to Stripe Hosted Invoicing,
@@ -31,9 +32,42 @@ Stripe satisfies the documentation-level mechanism needed for #187:
 Those facts establish a candidate, not an approval. The live-account,
 commercial-contract, accounting, privacy, accessibility, PCI, insurance, and
 professional gates remain open. Stripe and QuickBooks must not be treated as
-the production choice until `M04-G04` through `M04-G09` in
+the production choice until the applicable M08 gates below and
 [M04 turnkey operations readiness](../operations/m04-turnkey-readiness.md)
-are recorded with exact-artifact evidence.
+are recorded with exact-artifact evidence. The historical `M04-G04` through
+`M04-G09` labels refer to the hosted-payment controls retained in that packet;
+they are not M04 CRM/scheduling prerequisites or authority to activate M08.
+M04 and M01 milestone completion are not prerequisites for M08 qualification.
+
+### 1.1 Current #187 acceptance checkpoint (2026-12-21 UTC)
+
+The reviewed baseline is current `main` at
+`0bc71dbc17caf37c53f0ff1a645d8317dd56dfe0`, including merged PR
+[#236](https://github.com/Jamula/Jamula-www-Website/pull/236) (head
+`1910219a137addc6bce921a45e09d48ef06f73f0`, merge
+`0f67b1bbf661fd553552be3c73e6f2fecdad26e0`).
+Its final review raised [the invoice Payment Link reuse finding](https://github.com/Jamula/Jamula-www-Website/pull/236#discussion_r4906934395).
+The original `#187` issue and the [current M08 milestone](https://github.com/Jamula/Jamula-www-Website/milestone/8)
+remain open. No selected vendor/accounting/bank path, DPA disposition, dated
+Jamula quote, professional approval, `#255` rehearsal result, owner-authorized
+production-readiness result, or Cyrus activation approval was found in those
+issue/PR records, the [approval register](../decisions/approvals.md), or the
+[professional review register](../legal/professional-review-register.md).
+This checkpoint is repository preparation only; it does not close `#187`.
+
+| #187 requirement | Current evidence / disposition |
+| --- | --- |
+| Hosted provider and accounting/bank path | **Blocked:** Stripe + QBO Connector are candidates only. Cyrus must select the provider, exact QBO company/edition/seats and bank/settlement account path, and name the operator and independent reviewer. |
+| Commercial terms and DPA/privacy | **Blocked:** public Stripe price and DPA observations are not a dated Jamula quote or approved contract. Record exact products/plan/region, fees, seat/add-on cost, spend ceiling, accounting/bank terms and applicable DPA/privacy dispositions in a restricted evidence record. |
+| Professional gates | **Blocked:** active Washington/multistate CPA, qualified payments/consumer/privacy counsel, acquirer/payment brands or QSA, and Washington-licensed commercial broker when applicable have not recorded dispositions; scope and conditions must be exact. |
+| `#255` synthetic rehearsal | **Separate owner; not duplicated here:** [#255](https://github.com/Jamula/Jamula-www-Website/issues/255) owns invoice/Payment Link -> processor -> ledger -> bank, refunds, disputes, cancellation, replay, and accessible fallback evidence. The assignment is not a pass; sanitized evidence and independent review must be attached to `#187`. |
+| Non-customer production readiness and activation | **Blocked:** after applicable gates and `#255` evidence, Cyrus must separately authorize a non-customer check of the exact selected production configuration, with real customers and live funds still disabled. Cyrus then records exact-SHA and separately scoped activation approval before live client payments. |
+
+The independently assigned `#186` and `#193` work is not duplicated here.
+PR [#266](https://github.com/Jamula/Jamula-www-Website/pull/266) is
+visitor-inquiry and disposable `v0.1.0` recovery evidence, not the M08
+hosted-payment rehearsal. No live funds, accounts, secrets, or customer data
+are authorized by this checkpoint.
 
 ## 2. Trust boundary and systems of record
 
@@ -139,9 +173,29 @@ the relevant gate changes.
 - Share the link as an ordinary full-page HTTPS link. Do not install the Stripe
   Buy Button, JavaScript, iframe, hosted-fields script, or any Stripe code on
   a Jamula domain.
-- Prefer one-time links for approved one-time invoices. If recurring retainers
-  are approved later, use a fixed Billing price and cadence with affirmative
-  terms assent; do not infer consent from repeated Payment Link use.
+- Prefer customer-specific hosted invoice URLs for approved one-time invoices.
+  If recurring retainers are approved later, use a fixed Billing price and
+  cadence with affirmative terms assent; do not infer consent from repeated
+  Payment Link use.
+- Prefer the customer-specific Stripe-hosted invoice URL for an invoice.
+  Payment Links are reusable by anyone possessing the link; a one-time price
+  only makes the price non-recurring, not the link single-use. If a Payment
+  Link is selected to settle a specific invoice, create a separate link for
+  that invoice and set Dashboard **Limit the number of payments** to `1` before
+  sharing it; verify the configured limit before delivery and prove automatic
+  deactivation after completion in an authorized rehearsal. Never treat an
+  unrestricted link as an invoice-specific payment method.
+- Stripe counts a completed Checkout Session for the limit, not necessarily
+  final settlement of a delayed payment. Do not reuse the link or collect
+  again while a payment is pending; reconcile the original transaction and
+  use the approved fallback or a fresh replacement only after the original
+  attempt is resolved and duplicate risk is independently reviewed. An
+  invoice-specific hosted URL and the accounting invoice reference remain the
+  primary controls, not link possession or a browser confirmation.
+- The proposed invoice-specific link must not become a public, shared, or
+  reusable invoice payment route. Keep its bearer URL and opaque invoice
+  reference in approved private delivery; never put them in public `www/`
+  links, analytics, referrers, or repository evidence.
 - Deactivate or replace a Payment Link when its description, price, cadence,
   refund/cancellation terms, tax posture, or contract basis changes.
 - Do not place sensitive payment, customer, contract, or identity data in link
@@ -232,6 +286,11 @@ non-personal data:
 - [ ] Stripe-hosted invoice URL and fixed Payment Link render on an HTTPS
       Stripe origin; no Stripe script, payment field, or embedded form exists
       on any Jamula origin.
+- [ ] A distinct invoice-specific Payment Link has a completed-payment limit
+      of `1`; a second visit after completion cannot collect again. Record
+      its deactivated state and independently verify the corresponding
+      invoice cannot be paid twice. A pending delayed payment must not trigger
+      a replacement charge while its original transaction remains unresolved.
 - [ ] Invoice URL expiry/recovery, customer scope, invoice/Payment Link
       deactivation, and payment-return state are verified.
 - [ ] Supported test payment, pending ACH, refund, dispute, ACH return, and
@@ -271,20 +330,47 @@ prerequisites, outcome, conditions, date, expiry, and re-review trigger.
 | Gate | Required human action | Current disposition |
 | --- | --- | --- |
 | Vendor and accounting selection | Cyrus approves Stripe as the processor, the exact QBO company/edition/seat plan, Stripe Connector permissions, test/live account ownership, spend ceiling, served markets, and named payment operator + independent reviewer | **Open — no selection or account approval** |
-| `M04-G00` | Cyrus completes M01 mailbox/domain/fallback prerequisites and any `#180`/`#209` disposition required for operational support | **Open** |
+| M08 operational support (historical `M04-G00`) | Cyrus verifies a commercially permitted support/fallback path for payments; M01 milestone completion is not a dependency for M08 qualification | **Open — no payment support path verified** |
 | `M04-G04` | Acquirer/payment brands or a qualified QSA records the PCI DSS v4.0.1 SAQ scope/AOC requirements for the exact redirect and connector architecture | **Open — exact merchant flow unreviewed** |
 | `M04-G05` | Qualified payments/consumer/privacy counsel approves Stripe/QBO terms, DPA roles/transfers, recurring assent, cancellation/refund, bearer-link, sanctions/KYC, and privacy notices | **Open — counsel disposition absent** |
 | `M04-G06` | Active Washington/multistate-qualified CPA signs the tax, gross-versus-net, fee, deposit/retainer, revenue-recognition, refund, dispute, and chart-of-accounts memorandum | **Open — CPA disposition and mapping absent** |
 | `M04-G07` | Washington-licensed commercial insurance broker documents applicable cyber/E&O/crime/payment exclusions, limits, and quotes | **Open — broker disposition absent** |
-| `M04-G08` | Authorized payment operator and independent reviewer complete the disposable test, direct connector, payout, accessibility, export, zero-PAN, and CLI rehearsal | **Open — only the offline verifier has repository evidence** |
+| `M04-G08` / `#255` | Authorized payment operator and independent reviewer complete the disposable test, direct connector, payout, accessibility, export, zero-PAN, and CLI rehearsal; `#255` owns rehearsal delivery and `#187` records the evidence | **Open — only the offline verifier has repository evidence; no `#255` result recorded** |
 | Funding and coverage | Cyrus funds the separated 24x7 payment/accounting/fraud response model and reconciliation labor; current workload cost sensitivities are not approval | **Open** |
-| `M04-G09` | Cyrus signs the exact final artifact SHA only after all prior evidence is complete and records production account activation conditions in the approval register | **Open — live client payments prohibited** |
+| M08 readiness / activation (historical `M04-G09`) | Cyrus separately authorizes a non-customer production-configuration readiness check, then signs the exact final artifact SHA and records explicit live activation scope only after all prior evidence is complete | **Open — no production-readiness or activation approval; live client payments prohibited** |
 
 No repository commit, public Stripe URL, Dashboard sandbox, or successful test
 settlement can waive these gates. A live customer payment remains prohibited
 until all applicable professional and owner approvals are recorded in
 [approval register](../decisions/approvals.md) and
 [professional review register](../legal/professional-review-register.md).
+
+### 6.1 Owner-authorized non-customer production-readiness check
+
+This is a separate M08 `#187` gate, not the `#255` sandbox rehearsal and not
+authority to accept live funds. Once applicable professional gates and
+`#255` independent evidence exist, Cyrus must separately authorize the exact
+selected production configuration, account/plan scope, operator, independent
+reviewer, UTC window, synthetic data and spend ceiling (zero live funds).
+Record the approval and output in the restricted evidence store; never put
+account identifiers, bank data, customer exports, or credentials in Git.
+
+1. Verify the named production account/mode and ownership, least-privilege
+   operator/reviewer separation, phishing-resistant MFA, support and 24x7
+   coverage, exact accounting/bank path and connector permissions.
+2. Confirm the static `www/` boundary, full-page Stripe HTTPS destinations
+   only, fixed invoice-specific link controls, and the approved accessible
+   non-card fallback; do not publish any live checkout or invoice URL from
+   this repository change.
+3. With synthetic, non-customer data only, verify processor/accounting/bank
+   provenance and report access, reconciliation continuity, failure handling,
+   and restricted retention/teardown evidence. Do not claim a production
+   settlement from a sandbox report or from a passing offline CLI.
+4. Record UTC time, exact artifact PR head and affected Git blob OIDs, evidence
+   references/hashes, independent reviewer disposition, blockers and expiry.
+   Cyrus must then separately approve exact-SHA live activation scope,
+   conditions, and re-review triggers in the [approval register](../decisions/approvals.md);
+   any new commit invalidates an exact-SHA approval.
 
 ## 7. Shutdown and exit
 
@@ -345,13 +431,13 @@ or account change.
 | ID | Official source | Verified claim and limitation (date in row where later) |
 | --- | --- | --- |
 | `STR-01` | [Stripe Invoicing](https://docs.stripe.com/invoicing) and [hosted invoice page](https://docs.stripe.com/invoicing/hosted-invoice-page) | Stripe can create and send a unique Stripe-hosted invoice URL without custom implementation. The URL is sensitive, expiring, and not an authenticated Jamula session. This does not prove accessibility, accounting, or approval. |
-| `STR-02` | [Create a Payment Link](https://docs.stripe.com/payment-links/create) | A Payment Link can be created in the Dashboard and shared; opening it redirects to a Stripe-hosted payment page. This supports ordinary-link use only; an embed/Buy Button is outside this baseline. |
+| `STR-02` | [Create a Payment Link](https://docs.stripe.com/payment-links/create), [compare Invoicing and Payment Links](https://docs.stripe.com/payment-links), and [limit payment-link use](https://docs.stripe.com/payment-links/customize#limit-the-number-of-times-a-payment-link-can-be-paid) | Rechecked 2026-12-21 UTC. A Dashboard-created link redirects to a Stripe-hosted page; one-time price is non-recurring, not single-use. Stripe distinguishes reusable links from customer-specific invoices and documents **Limit the number of payments**: set `1` for an invoice-specific link; deactivation is tied to a completed Checkout Session, not necessarily final delayed-method settlement. An embed/Buy Button is outside this baseline. |
 | `STR-03` | [Configure the customer portal](https://docs.stripe.com/customer-management/configure-portal) | The Dashboard can configure invoice history and selected billing/payment/subscription actions; no Jamula-hosted implementation is required to configure them. Exact customer-access and accessibility behavior still require a sandbox test. |
 | `STR-04` | [Stripe payout reconciliation report](https://docs.stripe.com/reports/payout-reconciliation) | The itemized CSV export includes payment, refund, dispute, fee, and other balance transactions and can include custom metadata to match accounting records. It supports, but does not replace, accounting and bank review. |
-| `STR-05` | [Stripe US pricing](https://stripe.com/pricing) | US public observations checked on 2026-12-12 include domestic cards `2.9% + $0.30`, international/FX surcharges as separately listed, ACH Direct Debit `0.8%` with a `$5.00` cap for standard timing, and separate Invoicing/Billing, dispute, and payout terms. Recheck at checkout and obtain a written Jamula quote. |
-| `STR-06` | [Stripe Data Processing Agreement](https://stripe.com/legal/dpa) | The 2026-09-28-dated DPA describes Stripe processing and independent-controller purposes, including fraud, security, legal/KYC, and product improvement uses, plus transfer/subprocessor obligations. Counsel must determine applicability and acceptability. |
+| `STR-05` | [Stripe US pricing](https://stripe.com/pricing) | US public observations checked 2026-12-12 and rechecked 2026-12-21 UTC include domestic cards `2.9% + $0.30`, ACH Direct Debit `0.8%` with a `$5.00` cap, Invoicing `0.4%` per paid invoice and recurring Billing `0.7%`; international/FX, dispute, and payout terms remain separately applicable. Public observations are not a dated Jamula quote; recheck at checkout and obtain written terms. |
+| `STR-06` | [Stripe Data Processing Agreement](https://stripe.com/legal/dpa) | Rechecked 2026-12-21 UTC; the page still shows `Last updated: September 28, 2026`. It describes Stripe processing and independent-controller purposes, including fraud, security, legal/KYC, and product improvement uses, plus transfer/subprocessor obligations. Counsel must determine applicability and acceptability. |
 | `STR-07` | [ACH Direct Debit payments](https://docs.stripe.com/payments/ach-direct-debit) | ACH disputes are final and generally can be raised for up to 60 calendar days on personal accounts or 2 business days on business accounts. Pending/returned ACH remains a reconciliation and accounting gate, not proof of final cash. |
-| `STR-08` | [QuickBooks Online Stripe app](https://marketplace.stripe.com/apps/quickbooks-online) | The Stripe Connector by QuickBooks advertises automatic import of Stripe sales, refunds, payouts, and adjustments and links individual sales/refunds to payout information. App availability, requested permissions, region/account fit, sync completeness, and accounting correctness remain unverified until sandbox execution. |
+| `STR-08` | [QuickBooks Online Stripe app](https://marketplace.stripe.com/apps/quickbooks-online) | The 2026-12-12 UTC prior observation recorded advertised import of Stripe sales, refunds, payouts, and adjustments plus payout linkage. The 2026-12-21 UTC recheck returned only a marketplace loading message, not product evidence; that is not a current verification or an availability claim. App availability, requested permissions, region/account fit, sync completeness, and accounting correctness remain unverified until owner-authorized sandbox execution. |
 | `STR-09` | [How invoicing works](https://docs.stripe.com/invoicing/overview) | Rechecked 2026-12-13. A finalized open or uncollectible invoice can be voided instead of deleted; a void is terminal, remains available as an audit record, is treated as zero-value, and is not payable. The hosted page remains accessible and displays the voided state. |
 | `STR-10` | [Cancel subscriptions](https://docs.stripe.com/billing/subscriptions/cancel) | Rechecked 2026-12-13. Dashboard cancellation takes effect immediately by default and stops new subscription invoices; cancellation sets existing open and draft subscription invoices to no automatic advance, but manual collection remains possible, so unpaid invoices require separate disposition. |
 | `STR-11` | [Pause payment collection](https://docs.stripe.com/billing/subscriptions/pause-payment) | Rechecked 2026-12-13. Pausing collection is not a shutdown control: Stripe states that invoices created before the pause continue to be retried unless they are voided. |
