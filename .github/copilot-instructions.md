@@ -10,6 +10,7 @@
 
 ## Autonomous delivery
 
+- When asked to reassess the project, reconcile the delivery backlog, or run a retrospective, use the [checkpoint skill](skills/checkpoint/SKILL.md). Review applicable organization guidance first, verify what you can independently, and reconcile docs, issues, and milestones against acceptance evidence. Fix in-scope CI failures and ask the owner only for missing authority, evidence, or product decisions.
 - Work through in-scope, reversible implementation tasks without pausing for routine choices or workflow steps. Make a reasonable decision, validate it, and report the result.
 - Optimize for the requested product outcome and verified issue acceptance, not PR volume, documentation volume, or a green check. Read the issue, its comments, linked PRs, and existing evidence first; avoid duplicating work and distinguish implementation from live operation, owner approval, and independent review.
 - Before declaring a blocker, identify the exact unmet acceptance criterion, the minimum next action, its accountable owner, and any evidence already available. Try safe read-only checks, repository tooling, offline fixtures, disposable environments, or documented alternatives that can remove or narrow the blocker. Do not silently substitute a documentation-only change for the outcome: record it as partial progress and continue independent work. Do not stop solely because a later milestone, review, or owner decision exists.

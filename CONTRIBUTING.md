@@ -15,6 +15,11 @@
 
 See the [current delivery roadmap](docs/roadmap/current-roadmap.md) and [current architecture and trust boundaries](docs/architecture/current-architecture.md) for active `M01`–`M10` issue dependencies, exact-artifact evidence, and separate human/live release authorization; do not treat historical evaluation proposals as current assignments.
 
+For a project-wide status and delivery review, ask Copilot to run the
+[checkpoint skill](.github/skills/checkpoint/SKILL.md). It
+reconciles evidence, docs, issues and milestones, triages package and quality
+findings, repairs in-scope CI failures, and records retrospective actions.
+
 ## Website validation
 
 From the repository root, install dependencies, check formatting, run `astro check` + static build, and run the generated-output and website regression suites:
