@@ -828,6 +828,48 @@ static async Task VerifyM08PaymentRehearsalAsync(Action<bool, string> check)
     var missingLinkage = records.ProcessorItems[0] with { InvoiceId = "inv_other" };
     check(Has(fixture with { Reconciliation = records with { ProcessorItems = [missingLinkage, .. records.ProcessorItems.Skip(1)] } },
         "reconciliation_payment_link"), "M08Rehearsal_OriginalPaymentMustTieToInvoice");
+    var extraCharge = new ProcessorItemizedRow("ch_fixture_extra", "charge", "settled", "USD", 10.00m, 0.00m,
+        records.ProcessorItems[0].OccurredAtUtc.AddMinutes(10), PayoutId: "po_fixture_extra", InvoiceId: fixture.PaymentLink.InvoiceId);
+    var extraPayout = new ProcessorPayout("po_fixture_extra", "settled", "USD", 10.00m, records.Payouts[0].InitiatedAtUtc);
+    var extraDeposit = new BankDepositEntry("dep_fixture_extra", "po_fixture_extra", "USD", 10.00m, records.BankDeposits[0].SettledAtUtc);
+    var extraLedger = new AccountingLedgerEntry("le_fixture_extra", "invoice_payment", "USD", 10.00m, 0.00m,
+        extraCharge.OccurredAtUtc, InvoiceId: fixture.PaymentLink.InvoiceId, ProcessorTransactionId: extraCharge.TransactionId,
+        InvoiceAmountDue: 100.00m, AuthorizedMilestonePartial: true);
+    var extraRecords = records with
+    {
+        ProcessorItems = [.. records.ProcessorItems, extraCharge],
+        Payouts = [.. records.Payouts, extraPayout],
+        BankDeposits = [.. records.BankDeposits, extraDeposit],
+        AccountingEntries = [.. records.AccountingEntries, extraLedger]
+    };
+    var extraSettled = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with { Reconciliation = extraRecords }));
+    check(!extraSettled.OfflineChecksPassed && extraSettled.Reconciliation!.Reconciled &&
+        extraSettled.QuarantinedExceptions.Single().Code == "reconciliation_payment_link",
+        "M08Rehearsal_ExtraSettledChargeForSameInvoice_IsQuarantinedEvenWithCompleteThreeWayTieOut");
+    var extraPendingRecords = records with
+    {
+        ProcessorItems = [.. records.ProcessorItems, extraCharge with { Status = "pending", PayoutId = null }],
+        AccountingEntries = [.. records.AccountingEntries, extraLedger with { Kind = "open_invoice", GrossAmount = 100.00m,
+            InvoiceAmountDue = null, AuthorizedMilestonePartial = false }]
+    };
+    var extraPending = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with { Reconciliation = extraPendingRecords }));
+    check(!extraPending.OfflineChecksPassed && extraPending.Reconciliation!.Reconciled &&
+        extraPending.QuarantinedExceptions.Single().Code == "reconciliation_payment_link",
+        "M08Rehearsal_ExtraPendingChargeForSameInvoice_IsQuarantinedEvenWithOpenInvoice");
+    var failedCharge = extraCharge with { Status = "failed", PayoutId = null };
+    var failedRecords = records with { ProcessorItems = [.. records.ProcessorItems, failedCharge] };
+    check(OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with { Reconciliation = failedRecords })).OfflineChecksPassed,
+        "M08Rehearsal_FailedChargeForSameInvoice_DoesNotCountAsAnotherPayment");
+    var otherInvoiceRecords = records with
+    {
+        ProcessorItems = [.. records.ProcessorItems, extraCharge with { InvoiceId = "inv_other" }],
+        Payouts = [.. records.Payouts, extraPayout],
+        BankDeposits = [.. records.BankDeposits, extraDeposit],
+        AccountingEntries = [.. records.AccountingEntries, extraLedger with { InvoiceId = "inv_other", InvoiceAmountDue = 10.00m,
+            AuthorizedMilestonePartial = false }]
+    };
+    check(OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with { Reconciliation = otherInvoiceRecords })).OfflineChecksPassed,
+        "M08Rehearsal_ChargeForDifferentInvoice_DoesNotCountAsDuplicate");
     var withoutReconciliation = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with { Reconciliation = null }));
     check(withoutReconciliation.OfflineChecksPassed && withoutReconciliation.Reconciliation is null,
         "M08Rehearsal_AbsentThreeWayIsNotClaimed");

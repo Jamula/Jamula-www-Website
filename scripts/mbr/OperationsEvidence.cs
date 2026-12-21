@@ -493,9 +493,11 @@ internal static class HostedPaymentRehearsal
             }
             reconciliation = PaymentReconciliation.EvaluateImport(records);
             exceptions.AddRange(reconciliation.QuarantinedExceptions);
-            Check(records.ProcessorItems.Count(item => item.TransactionId == originalPayment && item.InvoiceId == link.InvoiceId &&
-                item.Kind == "charge" && item.Status == "settled") == 1, "reconciliation_payment_link",
-                link.LinkId, "The original settled payment must tie to exactly one settled processor charge for this invoice.");
+            var invoiceCharges = records.ProcessorItems.Where(item => item.InvoiceId == link.InvoiceId &&
+                item.Kind == "charge" && item.Status is "pending" or "settled").ToList();
+            Check(invoiceCharges.Count == 1 && invoiceCharges[0].TransactionId == originalPayment &&
+                invoiceCharges[0].Status == "settled", "reconciliation_payment_link",
+                link.LinkId, "Exactly one pending or settled processor charge is allowed for this invoice; it must be the original settled payment.");
         }
 
         var external = import.Fallback is { KeyboardStatus: "passed", ScreenReaderStatus: "passed" }

@@ -474,10 +474,11 @@ dotnet run --project scripts\mbr\JamulaMbr.csproj --configuration Release -- --v
   `not_tested`; operator-reported failure quarantines, and an operator-reported
   pass is never independent accessibility or WCAG evidence.
 - Optional nested `reconciliation` runs the existing three-way verifier and
-  ties the original payment to exactly one settled processor charge for that
-  invoice. The fixture includes a retained-fee refund, won dispute, payout and
-  synthetic bank deposit; replaying an export row is quarantined rather than
-  double-counted. Missing nested data is reported as absent, not as a pass.
+  requires exactly one pending or settled processor charge for that invoice; it
+  must be the original settled payment. Failed charges do not count. The
+  fixture includes a retained-fee refund, won dispute, payout and synthetic bank
+  deposit; replaying an export row is quarantined rather than double-counted.
+  Missing nested data is reported as absent, not as a pass.
 - Exit `0` means only that supplied offline checks passed; exit `1` means
   quarantine or input failure. The result explicitly reports
   `accessibilityEvidenceStatus`, `replayDisposition`, checkout/replay counts
