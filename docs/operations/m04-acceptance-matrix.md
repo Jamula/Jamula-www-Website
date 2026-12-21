@@ -83,8 +83,12 @@ acceptance criteria. `#187` / `#255` are separate M08 issues, not M04 prerequisi
 
 - The existing session owns the rehearsal; the readiness packet and this matrix
   reference it but do not duplicate its runbook or claim its execution.
-- `#266` only reviewed existing preparation; it explicitly did not execute
-  the external synthetic rehearsal and did not change its runbook.
+- Merged [PR #279](https://github.com/Jamula/Jamula-www-Website/pull/279) added
+  the [offline verifier and synthetic fixture](m04-booking-rehearsal.md) for
+  booking timing and conflicts, reschedule/cancel, CRM follow-up, structured
+  export/re-import parity and subject-safe deletion. This does not verify a
+  provider account, keyboard or assistive-technology behavior, mailbox
+  delivery, backup purge or provider exit.
 - `#193` remains blocked until `#256` supplies the dated sanitized evidence
   linked above, including the separately verified equal-service email fallback.
 
@@ -92,7 +96,7 @@ acceptance criteria. `#187` / `#255` are separate M08 issues, not M04 prerequisi
 
 | Gate | Required actor and exact action | Evidence required before status can change |
 | --- | --- | --- |
-| `M04-G00` | **Cyrus:** verify M04's commercial equal-service direct-email fallback independently if M01 remains open; `#181`, `#209` and `#180` still own their M01 work. | Commercially permitted mailbox/alias, applicable DMARC/delivery evidence and an equal-service round-trip pass; record an alternative approved commercial address separately if used. Do not publish `hello@jamula.net` without `#181` approval. |
+| `M04-G00` | **Cyrus:** verify M04's commercial equal-service direct-email fallback independently if M01 remains open. `#180` retains the separate M01 delivery and authorization evidence after `#181` and `#209` closed. | Commercially permitted mailbox/alias, applicable DMARC/delivery evidence and an equal-service round-trip pass; record an alternative approved commercial address separately if used. Do not publish `hello@jamula.net` without explicit owner approval. |
 | `M04-G01` | **Cyrus:** approve candidates and bounded disposable-test scope, commercial licensing/seat disposition, dated quote, named data owner, staffing and default-off policy; select final vendors only after evidence review. | Candidate scope, spend ceiling, exact terms/plan, workload band, named owner, and exact-SHA candidate authorization; a separate final selection decision follows testing and professional disposition. No selection is recorded. |
 | `M04-G02` | **Qualified privacy, commercial, and marketing counsel:** review candidate DPA/transfer, notice, messaging/recording, retention and vendor purge posture before disposable configuration; disposition final terms before activation. | Written disposition tied to exact artifact SHA, provider plan, jurisdictions, conditions and expiry; re-review if the plan, account, region or terms change. |
 | `M04-G03` | **Designated Data/Experience Operator + Cyrus:** execute the approved disposable CRM/scheduling rehearsal under `#256`, plus qualification evidence required by `#186`. | Sanitized MFA, least privilege, default-off controls, export/re-import, purge, provider exit, WCAG 2.2 AA journeys and independently verified live equal-service fallback; do not treat the documentation or PR as execution. |

@@ -41,7 +41,7 @@ Read-only DNS `TXT` queries against the authoritative Microsoft 365 nameserver `
 | Initial Search results Performance baseline | No owner-supplied export or snapshot contains a post-`v0.1.0` date window, clicks, impressions, CTR, average position, and query/page coverage.                                                                       | **Blocked on owner evidence.** Zero or low data must be recorded as `insufficient-evidence`, not as a failure or a traffic/ranking claim.                                                                                 |
 | Concrete site defects and follow-up         | The public/repository checks in §§2–3 found no sitemap, canonical, robots, route, or asset-budget defect.                                                                                                             | **No defect issue required from current evidence.** Link a separate scoped implementation issue if a snapshot identifies a concrete technical defect; incomplete exports or insufficient data alone do not establish one. |
 
-This checkpoint intentionally does not mark `#94` complete. Section 4 is the remaining owner action and repository-side validation path; only sanitized evidence should be posted to the issue, and raw account exports should remain untracked.
+This checkpoint is historical. `#94` is closed; [#282](https://github.com/Jamula/Jamula-www-Website/issues/282) tracks the missing post-release account evidence without reopening `#94` or asserting an indexing defect. Section 4 remains the operator and validation path. Post only sanitized evidence; raw account exports stay untracked.
 
 ---
 

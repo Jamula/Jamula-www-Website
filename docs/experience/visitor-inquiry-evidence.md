@@ -4,7 +4,7 @@
 
 **Date:** `2026-12-21 UTC`
 
-**Candidate:** Historical baseline `e017603569d738c48d4da210504c82b55c93ae15`; current implementation and fixture are tracked on [PR #278](https://github.com/Jamula/Jamula-www-Website/pull/278), whose head is the exact candidate, not an owner approval or a new deployment.
+**Candidate:** Historical baseline `e017603569d738c48d4da210504c82b55c93ae15`; the updated implementation and fixture from [PR #278](https://github.com/Jamula/Jamula-www-Website/pull/278) merged to `main` at `16d031a53986748f32d9882c01e599c7ec8518e2`. This is not the deployed `v0.1.1` revision or an owner approval. Record the exact artifact used for manual checks.
 
 **Scope:** Current owner-approved homepage and direct-email path; J-01 and the applicable current J-02 direct-email path in [acceptance journeys](acceptance-journeys.md). The historical contact-form/anti-spam fixture is out of scope.
 

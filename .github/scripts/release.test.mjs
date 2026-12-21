@@ -800,6 +800,207 @@ test("verifyProductionSite enforces readiness, release metadata, headers, robots
   }
 });
 
+test("verifyProductionSite stops at the readiness retry limit without writing a success summary", async (t) => {
+  const origin = PRODUCTION_URLS.net;
+  const env = {
+    DEPLOYMENT_APP: "net",
+    DEPLOYED_URL: origin,
+    DEPLOYMENT_SHA: sha,
+    RELEASE_VERSION: "0.1.0",
+    GITHUB_RUN_ID: "7",
+    RELEASE_ATTEMPT: "2",
+    GITHUB_STEP_SUMMARY: "unused-summary.md",
+  };
+  const homeUrl = `${origin}/`;
+  const releaseUrl = `${origin}/release.json?run=7-2`;
+  const stale = Buffer.from(
+    JSON.stringify({
+      version: "0.1.0",
+      revision: oldSha,
+      run: "7",
+      attempt: "2",
+    }),
+  );
+  const noCache = { "Cache-Control": "no-cache" };
+
+  for (const { name, probe, before, error } of [
+    {
+      name: "home never becomes ready",
+      probe: [homeUrl, 200, undefined],
+      before: [],
+      error: /deployed home page did not become ready/,
+    },
+    {
+      name: "release metadata never becomes current",
+      probe: [releaseUrl, 200, noCache],
+      before: [[homeUrl, 200, undefined]],
+      error: /Live release metadata did not match the deployed artifact/,
+    },
+  ]) {
+    await t.test(name, async () => {
+      const events = [];
+      const summaries = [];
+      await assert.rejects(
+        verifyProductionSite(env, {
+          request: async (url, status, headers) => {
+            events.push([url, status, headers]);
+            return {
+              status: url === homeUrl && before.length === 0 ? 503 : 200,
+              body: stale,
+              headers: {},
+            };
+          },
+          sleep: async (ms) => events.push(ms),
+          append: (...args) => summaries.push(args),
+        }),
+        error,
+      );
+      assert.deepEqual(events, [
+        ...before,
+        ...Array.from({ length: 17 }, () => [probe, 10000]).flat(),
+        probe,
+      ]);
+      assert.deepEqual(summaries, []);
+    });
+  }
+});
+
+test("verifyProductionSite accepts fresh metadata on the final attempt before checking the deployed pages", async () => {
+  const origin = PRODUCTION_URLS.com;
+  const env = {
+    DEPLOYMENT_APP: "com",
+    DEPLOYED_URL: origin,
+    DEPLOYMENT_SHA: sha,
+    ARTIFACT_SHA: oldSha,
+    RELEASE_VERSION: "0.1.0",
+    GITHUB_RUN_ID: "7",
+    ARTIFACT_RUN_ID: "5",
+    RELEASE_ATTEMPT: "2",
+    ARTIFACT_DIGEST: "sha256:fixture",
+    GITHUB_STEP_SUMMARY: "release-summary.md",
+  };
+  const configPath = path.join(
+    __dirname,
+    "../../www/public/staticwebapp.config.json",
+  );
+  const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  const homeHeaders = Object.fromEntries(
+    Object.entries(config.globalHeaders).map(([name, value]) => [
+      name.toLowerCase(),
+      value,
+    ]),
+  );
+  homeHeaders["strict-transport-security"] = "max-age=31536000";
+  const homeUrl = `${origin}/`;
+  const releaseUrl = `${origin}/release.json?run=7-2`;
+  const robotsUrl = `${origin}/robots.txt`;
+  const missingUrl = `${origin}/__jamula_missing_route__`;
+  const noCache = { "Cache-Control": "no-cache" };
+  const events = [];
+  let releaseAttempts = 0;
+  const summaries = [];
+  await verifyProductionSite(env, {
+    configPath,
+    request: async (url, status, headers) => {
+      events.push([url, status, headers]);
+      switch (url) {
+        case homeUrl:
+          return {
+            status: 200,
+            headers: homeHeaders,
+            body: Buffer.from("<title>Jamula</title>"),
+          };
+        case releaseUrl:
+          releaseAttempts += 1;
+          return {
+            status: 200,
+            body: Buffer.from(
+              JSON.stringify({
+                version: "0.1.0",
+                revision: oldSha,
+                run: releaseAttempts === 18 ? "5" : "7",
+                attempt: "2",
+              }),
+            ),
+          };
+        case robotsUrl:
+          return { status: 200, headers: { "content-type": "text/plain" } };
+        case missingUrl:
+          return { status: 404, body: Buffer.from("Page not found") };
+        default:
+          throw new Error(`Unexpected verification URL: ${url}`);
+      }
+    },
+    sleep: async (ms) => events.push(ms),
+    append: (...args) => {
+      events.push("publish verification summary");
+      summaries.push(args);
+    },
+  });
+
+  const metadataProbe = [releaseUrl, 200, noCache];
+  assert.deepEqual(events, [
+    [homeUrl, 200, undefined],
+    ...Array.from({ length: 17 }, () => [metadataProbe, 10000]).flat(),
+    metadataProbe,
+    [homeUrl, 200, noCache],
+    [robotsUrl, 200, undefined],
+    [missingUrl, 404, undefined],
+    "publish verification summary",
+  ]);
+  assert.equal(summaries[0][0], "release-summary.md");
+  assert.ok(summaries[0][1].includes(`- Revision: \`${oldSha}\``));
+});
+
+test("verifyLiveHostsMetadata blocks publication when the last default host stays stale", async () => {
+  const env = {
+    DEPLOYMENT_SHA: sha,
+    RELEASE_VERSION: "0.1.0",
+    GITHUB_RUN_ID: "7",
+    RELEASE_ATTEMPT: "2",
+  };
+  const staleHost = "https://www.jamula.com";
+  const suffix = "/release.json?run=7-2";
+  const events = [];
+  await assert.rejects(
+    verifyLiveHostsMetadata(env, {
+      request: async (url, status, headers) => {
+        events.push([url, status, headers]);
+        return {
+          status: 200,
+          body: Buffer.from(
+            JSON.stringify({
+              version: "0.1.0",
+              revision: sha,
+              run: "7",
+              attempt: url === `${staleHost}${suffix}` ? "1" : "2",
+            }),
+          ),
+        };
+      },
+      sleep: async (ms) => events.push(ms),
+    }),
+    /Live host https:\/\/www\.jamula\.com did not serve the expected release metadata/,
+  );
+
+  const probe = (host) => [
+    `${host}${suffix}`,
+    200,
+    { "Cache-Control": "no-cache" },
+  ];
+  assert.deepEqual(events, [
+    ...[
+      PRODUCTION_URLS.net,
+      PRODUCTION_URLS.com,
+      "https://jamula.net",
+      "https://www.jamula.net",
+      "https://jamula.com",
+    ].map(probe),
+    ...Array.from({ length: 17 }, () => [probe(staleHost), 10000]).flat(),
+    probe(staleHost),
+  ]);
+});
+
 test("live metadata must match version, revision and build run attempt", () => {
   const expected = metadata("0.1.0", sha, "123", "2");
   verifyMetadata(JSON.parse(JSON.stringify(expected)), expected);
