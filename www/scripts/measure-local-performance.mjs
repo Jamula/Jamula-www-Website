@@ -1938,6 +1938,7 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
   const indexedUrls = [];
   const unindexedUrls = [];
   const missingCanonicalUrls = [];
+  let additionalIndexedCount = 0;
   const expectedSet = new Set(expectedSitemapUrls);
 
   if (!Array.isArray(snapshot.pages) || snapshot.pages.length === 0) {
@@ -1981,7 +1982,22 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
           );
         }
       } else if (isIndexed) {
-        technicalDefects.push(`Non-canonical or excluded URL is indexed: ${pageUrl}`);
+        let parsedUrl;
+        try {
+          parsedUrl = new URL(pageUrl);
+        } catch {
+          errors.push(`Invalid indexed page URL: ${pageUrl}`);
+          continue;
+        }
+        const expectedCanonical = `${CANONICAL_ORIGIN}${parsedUrl.pathname}`;
+        if (
+          APPROVED_SITE_HOSTS.has(parsedUrl.hostname.toLowerCase()) &&
+          expectedSet.has(expectedCanonical)
+        ) {
+          technicalDefects.push(`Non-canonical sitemap URL is indexed: ${pageUrl}`);
+        } else {
+          additionalIndexedCount++;
+        }
       } else {
         let parsedAlias = null;
         try {
@@ -2071,6 +2087,7 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
     indexing: {
       indexedCanonicalCount: indexedUrls.length,
       unindexedCanonicalCount: unindexedUrls.length,
+      additionalIndexedCount,
       indexedUrls,
       unindexedUrls,
       missingCanonicalUrls,

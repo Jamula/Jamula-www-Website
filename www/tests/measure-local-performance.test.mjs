@@ -1824,6 +1824,51 @@ test("SearchConsoleValidator_RecordsBaselineAboveThresholdWithoutRankingClaims",
   }
 });
 
+test("SearchConsoleValidator_ReportsAdditionalIndexedUrlsWithoutWeakeningCanonicalChecks", async () => {
+  const extraPage = {
+    url: "https://jamula.net/llms-full.txt",
+    indexed: true,
+    status: "Indexed",
+  };
+  const valid = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({
+      pages: [...createHealthyIndexingPages({ allIndexed: true }), extraPage],
+    })
+  );
+  assert.equal(valid.ok, true);
+  assert.equal(valid.indexing.additionalIndexedCount, 1);
+  assert.deepEqual(valid.technicalDefects, []);
+
+  const missing = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({
+      pages: [...createHealthyIndexingPages({ allIndexed: true }).slice(1), extraPage],
+    })
+  );
+  assert.equal(missing.ok, false);
+  assert.ok(missing.indexing.missingCanonicalUrls.includes("https://jamula.net/"));
+
+  const conflictPages = createHealthyIndexingPages({ allIndexed: true });
+  conflictPages[0].googleSelectedCanonical = "https://jamula.com/";
+  const conflicting = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({ pages: [...conflictPages, extraPage] })
+  );
+  assert.equal(conflicting.ok, false);
+  assert.ok(
+    conflicting.technicalDefects.some((defect) => defect.includes("googleSelectedCanonical"))
+  );
+
+  const alias = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({
+      pages: [
+        ...createHealthyIndexingPages({ allIndexed: true }),
+        { url: "https://www.jamula.net/", indexed: true, status: "Indexed" },
+      ],
+    })
+  );
+  assert.equal(alias.ok, false);
+  assert.match(alias.technicalDefects[0], /Non-canonical sitemap URL is indexed/);
+});
+
 test("SearchConsoleValidator_DistinguishesDatedHomepageInspectionFromPageReport", async () => {
   const inspection = {
     url: "https://jamula.net/",
