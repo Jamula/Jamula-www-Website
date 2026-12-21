@@ -1867,6 +1867,29 @@ test("SearchConsoleValidator_ReportsAdditionalIndexedUrlsWithoutWeakeningCanonic
   );
   assert.equal(alias.ok, false);
   assert.match(alias.technicalDefects[0], /Non-canonical sitemap URL is indexed/);
+
+  for (const aliasUrl of [
+    "https://jamula.net/index.html",
+    "https://jamula.net/privacy/index.html",
+    "https://www.jamula.net/privacy",
+  ]) {
+    const indexedAlias = await validateSearchConsoleSnapshot(
+      createSearchConsoleSnapshot({
+        pages: [
+          ...createHealthyIndexingPages({ allIndexed: true }),
+          { url: aliasUrl, indexed: true, status: "Indexed" },
+        ],
+      })
+    );
+    assert.equal(indexedAlias.ok, false, aliasUrl);
+    assert.equal(indexedAlias.indexing.additionalIndexedCount, 0, aliasUrl);
+    assert.ok(
+      indexedAlias.technicalDefects.some((defect) =>
+        defect.includes(`Non-canonical sitemap URL is indexed: ${aliasUrl}`)
+      ),
+      aliasUrl
+    );
+  }
 });
 
 test("SearchConsoleValidator_DistinguishesDatedHomepageInspectionFromPageReport", async () => {

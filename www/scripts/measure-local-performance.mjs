@@ -1558,6 +1558,24 @@ function resolveSelectedCanonical(selectedCanonical, pageUrl) {
   return /^inspected url$/i.test(selectedCanonical) ? pageUrl : selectedCanonical;
 }
 
+function resolveExpectedSitemapUrl(pathname, expectedSet) {
+  const candidatePaths = [pathname];
+  if (pathname === "/index.html") {
+    candidatePaths.push("/");
+  } else if (pathname.endsWith("/index.html")) {
+    candidatePaths.push(pathname.slice(0, -"index.html".length));
+  }
+  if (!pathname.endsWith("/")) {
+    candidatePaths.push(`${pathname}/`);
+  }
+
+  return (
+    candidatePaths
+      .map((candidatePath) => `${CANONICAL_ORIGIN}${candidatePath}`)
+      .find((candidateUrl) => expectedSet.has(candidateUrl)) ?? null
+  );
+}
+
 function summarizeHomepageInspection(rawInspection, capturedOn, errors, technicalDefects) {
   if (rawInspection === undefined) {
     return {
@@ -1989,11 +2007,8 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
           errors.push(`Invalid indexed page URL: ${pageUrl}`);
           continue;
         }
-        const expectedCanonical = `${CANONICAL_ORIGIN}${parsedUrl.pathname}`;
-        if (
-          APPROVED_SITE_HOSTS.has(parsedUrl.hostname.toLowerCase()) &&
-          expectedSet.has(expectedCanonical)
-        ) {
+        const expectedCanonical = resolveExpectedSitemapUrl(parsedUrl.pathname, expectedSet);
+        if (APPROVED_SITE_HOSTS.has(parsedUrl.hostname.toLowerCase()) && expectedCanonical) {
           technicalDefects.push(`Non-canonical sitemap URL is indexed: ${pageUrl}`);
         } else {
           additionalIndexedCount++;
@@ -2007,9 +2022,9 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
         }
         const expectedAliasCanonical =
           parsedAlias && APPROVED_SITE_HOSTS.has(parsedAlias.hostname.toLowerCase())
-            ? `${CANONICAL_ORIGIN}${parsedAlias.pathname}`
+            ? resolveExpectedSitemapUrl(parsedAlias.pathname, expectedSet)
             : null;
-        if (expectedAliasCanonical && expectedSet.has(expectedAliasCanonical)) {
+        if (expectedAliasCanonical) {
           if (!isHealthyAlternateAliasStatus(statusText, parsedAlias.protocol)) {
             technicalDefects.push(
               `Alternate-host route ${pageUrl} failed crawl/indexing check: ${statusText || "missing indexing status"}`
