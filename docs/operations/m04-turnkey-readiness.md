@@ -12,6 +12,9 @@ The focused [issue acceptance matrix](m04-acceptance-matrix.md) reconciles
 live/professional/owner gates remain blocked, and no activation or runbook
 approval is claimed. `#256` owns the synthetic rehearsal; [#266](https://github.com/Jamula/Jamula-www-Website/pull/266)
 reviewed preparation only and did not execute it.
+The [M04 offline booking/CRM rehearsal](m04-booking-rehearsal.md) supplies an
+executable synthetic consistency fixture and dated candidate-source checkpoint;
+neither is a vendor selection or evidence of live account behavior.
 Read-only Microsoft Graph `/subscribedSkus` entitlement checks (`2026-12-07 UTC`
 and `2026-12-10 UTC`), Exchange Online / public DNS DMARC prerequisite checks
 (`2026-12-10 UTC`), and an offline zero-PAN 3-way reconciliation verifier CLI

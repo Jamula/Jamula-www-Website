@@ -1,0 +1,155 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "m04-synthetic-r0",
+  "mode": "offline-fixture",
+  "observedAt": "2026-12-21T00:00:00Z",
+  "operator": "synthetic-operator",
+  "candidates": { "crm": "not-selected", "scheduler": "not-selected" },
+  "booking": {
+    "leadHours": 24,
+    "events": [
+      {
+        "id": "email-book",
+        "subject": "prospect-a",
+        "channel": "email",
+        "kind": "book",
+        "receivedAt": "2026-12-21T10:00:00Z",
+        "slotStart": "2026-12-23T10:00:00Z",
+        "slotEnd": "2026-12-23T10:30:00Z",
+        "decision": "confirmed"
+      },
+      {
+        "id": "web-conflict",
+        "subject": "prospect-b",
+        "channel": "web",
+        "kind": "book",
+        "receivedAt": "2026-12-21T10:01:00Z",
+        "slotStart": "2026-12-23T10:00:00Z",
+        "slotEnd": "2026-12-23T10:30:00Z",
+        "decision": "conflict"
+      },
+      {
+        "id": "other-book",
+        "subject": "prospect-b",
+        "channel": "web",
+        "kind": "book",
+        "receivedAt": "2026-12-21T10:02:00Z",
+        "slotStart": "2026-12-23T11:00:00Z",
+        "slotEnd": "2026-12-23T11:30:00Z",
+        "decision": "confirmed"
+      },
+      {
+        "id": "reschedule",
+        "subject": "prospect-a",
+        "channel": "email",
+        "kind": "reschedule",
+        "receivedAt": "2026-12-21T11:00:00Z",
+        "slotStart": "2026-12-23T12:00:00Z",
+        "slotEnd": "2026-12-23T12:30:00Z",
+        "decision": "confirmed"
+      },
+      {
+        "id": "cancel",
+        "subject": "prospect-a",
+        "channel": "web",
+        "kind": "cancel",
+        "receivedAt": "2026-12-23T11:55:00Z",
+        "slotStart": "2026-12-23T12:00:00Z",
+        "slotEnd": "2026-12-23T12:30:00Z",
+        "decision": "confirmed"
+      }
+    ]
+  },
+  "crm": {
+    "leads": [
+      {
+        "subject": "prospect-a",
+        "purpose": "booking-follow-up",
+        "noticeVersion": "notice-v1",
+        "marketingConsent": false,
+        "owner": "synthetic-operator",
+        "followUpAt": "2026-12-23T13:00:00Z"
+      },
+      {
+        "subject": "prospect-b",
+        "purpose": "booking-follow-up",
+        "noticeVersion": "notice-v1",
+        "marketingConsent": false,
+        "owner": "synthetic-operator",
+        "followUpAt": "2026-12-23T13:01:00Z"
+      }
+    ],
+    "exported": [
+      {
+        "subject": "prospect-b",
+        "purpose": "booking-follow-up",
+        "noticeVersion": "notice-v1",
+        "marketingConsent": false,
+        "owner": "synthetic-operator",
+        "followUpAt": "2026-12-23T13:01:00Z"
+      },
+      {
+        "subject": "prospect-a",
+        "purpose": "booking-follow-up",
+        "noticeVersion": "notice-v1",
+        "marketingConsent": false,
+        "owner": "synthetic-operator",
+        "followUpAt": "2026-12-23T13:00:00Z"
+      }
+    ],
+    "reimported": [
+      {
+        "subject": "prospect-a",
+        "purpose": "booking-follow-up",
+        "noticeVersion": "notice-v1",
+        "marketingConsent": false,
+        "owner": "synthetic-operator",
+        "followUpAt": "2026-12-23T13:00:00Z"
+      },
+      {
+        "subject": "prospect-b",
+        "purpose": "booking-follow-up",
+        "noticeVersion": "notice-v1",
+        "marketingConsent": false,
+        "owner": "synthetic-operator",
+        "followUpAt": "2026-12-23T13:01:00Z"
+      }
+    ],
+    "deletion": {
+      "subject": "prospect-a",
+      "controlSubject": "prospect-b",
+      "subjectPresent": false,
+      "controlPresent": true,
+      "sharedMailbox": "preserved",
+      "backupDays": 35,
+      "tombstoneId": "tombstone-a"
+    }
+  },
+  "fallback": {
+    "availableBeforeProvider": true,
+    "address": "fallback@example.test",
+    "commercialEntitlement": { "status": "not-tested", "evidence": null },
+    "delivery": { "status": "not-tested", "evidence": null },
+    "manualReschedule": { "status": "not-tested", "evidence": null },
+    "manualCancel": { "status": "not-tested", "evidence": null }
+  },
+  "controls": {
+    "mfa": { "status": "not-tested", "evidence": null },
+    "leastPrivilege": { "status": "not-tested", "evidence": null },
+    "recordingOff": { "status": "not-tested", "evidence": null },
+    "transcriptionOff": { "status": "not-tested", "evidence": null },
+    "smsOff": { "status": "not-tested", "evidence": null },
+    "aiOff": { "status": "not-tested", "evidence": null },
+    "enrichmentOff": { "status": "not-tested", "evidence": null },
+    "subjectPurge": { "status": "not-tested", "evidence": null },
+    "backupPurge": { "status": "not-tested", "evidence": null },
+    "keyboard": { "status": "not-tested", "evidence": null },
+    "nvdaFirefox": { "status": "not-tested", "evidence": null },
+    "nvdaChromium": { "status": "not-tested", "evidence": null },
+    "voiceOverIos": { "status": "not-tested", "evidence": null },
+    "voiceOverMacos": { "status": "not-tested", "evidence": null },
+    "reflow320": { "status": "not-tested", "evidence": null },
+    "fallbackAccessibility": { "status": "not-tested", "evidence": null },
+    "providerExit": { "status": "not-tested", "evidence": null }
+  }
+}

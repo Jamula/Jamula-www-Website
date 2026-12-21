@@ -606,6 +606,7 @@ test("CoverageGate_AttributesRelativeAstroConfigUsingCoberturaSourceRoot", async
   ].join("");
   const websiteScriptsReport = [
     `<coverage><packages><package><classes>`,
+    `<class name="booking" filename="www/scripts/booking-rehearsal.mjs"><lines><line number="1" hits="1" branch="true" condition-coverage="100% (1/1)"/></lines></class>`,
     `<class name="perf" filename="www/scripts/measure-local-performance.mjs"><lines><line number="1" hits="1" branch="true" condition-coverage="100% (1/1)"/></lines></class>`,
     `<class name="wcag" filename="www/scripts/verify-wcag-cls.mjs"><lines><line number="1" hits="1" branch="true" condition-coverage="100% (1/1)"/></lines></class>`,
     `</classes></package></packages></coverage>`,
@@ -1164,7 +1165,11 @@ test("CoverageGate_MeasuresWebsiteScriptsAndFailsClosedWhenReportMissing", async
     (item) => item.id === "website-browser",
   );
   const reportPath = "website-scripts/cobertura-coverage.xml";
+  const collector = await readFile(new URL("./collect.mjs", import.meta.url), "utf8");
+  assert.ok(collector.includes("--include=www/scripts/booking-rehearsal.mjs"));
+  assert.ok(collector.includes("www/tests/booking-rehearsal.test.mjs"));
   for (const sourcePath of [
+    "www/scripts/booking-rehearsal.mjs",
     "www/scripts/measure-local-performance.mjs",
     "www/scripts/verify-wcag-cls.mjs",
   ]) {
@@ -1198,6 +1203,13 @@ test("CoverageGate_MeasuresWebsiteScriptsAndFailsClosedWhenReportMissing", async
   assert.ok(
     result.errors.some((error) =>
       error.includes(`missing report: ${reportPath}`),
+    ),
+  );
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes(
+        "missing source measurement: www/scripts/booking-rehearsal.mjs",
+      ),
     ),
   );
   assert.ok(

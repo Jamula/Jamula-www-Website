@@ -109,7 +109,7 @@ From the repository root in PowerShell, create isolated report directories:
 ```powershell
 $reports = Join-Path (Get-Location) "coverage-reports"
 New-Item -ItemType Directory -Force `
-  "$reports\website", "$reports\astro-config", "$reports\automation", "$reports\mbr-ui", "$reports\coverage-gate" | Out-Null
+  "$reports\website", "$reports\astro-config", "$reports\website-scripts", "$reports\automation", "$reports\mbr-ui", "$reports\coverage-gate" | Out-Null
 ```
 
 Install website dependencies with `npm ci --prefix www` if needed. The gate
@@ -147,6 +147,13 @@ Copy-Item -LiteralPath (Join-Path $configReports "cobertura-coverage.xml") `
 node --test www/tests/measure-local-performance.test.mjs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+& .\www\node_modules\.bin\c8.cmd --all --reporter=cobertura --reports-dir="$reports\website-scripts" `
+  --include="www/scripts/booking-rehearsal.mjs" `
+  --include="www/scripts/measure-local-performance.mjs" `
+  --include="www/scripts/verify-wcag-cls.mjs" --exclude="www/tests/**" `
+  node --test www/tests/booking-rehearsal.test.mjs www/tests/measure-local-performance.test.mjs www/tests/verify-wcag-cls.test.mjs
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 & .\www\node_modules\.bin\c8.cmd --reporter=cobertura --reports-dir="$reports\automation" `
   --include=".github/scripts/*.mjs" --exclude=".github/scripts/*.test.mjs" `
   node --test .github/scripts/*.test.mjs
@@ -162,6 +169,11 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   node --test scripts/coverage/gate.test.mjs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
+
+The `website-scripts` report includes the offline M04 booking/CRM verifier.
+Its `100%` host-source result, when collected, measures the verifier's synthetic
+and rejection paths only; it does not measure a vendor, live mailbox, browser
+assistive technology, or actual provider purge.
 
 Retired `@bradygaster/squad-cli` scaffolding (`.squad/`, `.github/workflows/squad-*.yml`,
 `.github/workflows/sync-squad-labels.yml`, and the accompanying offline Squad
