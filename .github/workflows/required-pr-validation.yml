@@ -180,6 +180,23 @@ jobs:
           JAMULA_BROWSER_EGRESS_ISOLATION_ACK=1 node --test --test-concurrency=1
           tests/visitor-journey.browser.mjs tests/404-layout.browser.mjs'
 
+      - name: Build analytics-disabled release candidate
+        if: steps.changes.outputs.website == 'true'
+        env:
+          PUBLIC_RELEASE_VERSION: "0.1.0"
+          PUBLIC_ANALYTICS_DISABLED: "1"
+        run: npm exec -- astro build --outDir "$RUNNER_TEMP/analytics-disabled"
+
+      - name: Verify analytics-disabled WCAG 2.2 AA and CLS in --network=none container
+        if: steps.changes.outputs.website == 'true'
+        working-directory: .
+        run: >-
+          docker run --rm --network=none --cap-drop=ALL
+          --security-opt=no-new-privileges
+          -v "$PWD:/work:ro" -v "$RUNNER_TEMP/analytics-disabled:/candidate:ro" -w /work/www
+          mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+          node scripts/verify-wcag-cls.mjs --dist /candidate --require-network-none
+
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:

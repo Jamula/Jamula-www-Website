@@ -726,7 +726,7 @@ test("built pages expose accessible consent controls without unconditional Googl
   }
 });
 
-test("PUBLIC_ANALYTICS_DISABLED=1 Astro build emits data-analytics-disabled=true across generated pages", async () => {
+test("analytics-disabled build marks every page and explains the disabled state on the privacy page", async () => {
   const wwwRoot = fileURLToPath(new URL("../", import.meta.url));
   const astroCli = fileURLToPath(new URL("../node_modules/astro/bin/astro.mjs", import.meta.url));
   const disabledOutDir = await mkdtemp(path.join(tmpdir(), "jamula-analytics-disabled-dist-"));
@@ -754,21 +754,23 @@ test("PUBLIC_ANALYTICS_DISABLED=1 Astro build emits data-analytics-disabled=true
       const consent = nodes.find((node) => attrs(node).id === "analytics-consent");
       assert.ok(consent, `expected #analytics-consent on ${page}`);
       assert.equal(attrs(consent)["data-analytics-disabled"], "true");
+      if (page === "privacy/index.html") {
+        assert.match(html, /Website analytics is off/);
+        assert.match(html, /clear site data/);
+        assert.doesNotMatch(html, /Use Withdraw analytics in the footer/);
+      }
     }
   } finally {
     await rm(disabledOutDir, { recursive: true, force: true });
   }
 });
 
-test("CSP permits only required Google tag and analytics endpoints without advertising hosts", async () => {
+test("release CSP blocks third-party scripts, connections and tracking pixels", async () => {
   const config = JSON.parse(
     await readFile(new URL("../dist/staticwebapp.config.json", import.meta.url), "utf8")
   );
   const csp = config.globalHeaders["Content-Security-Policy"];
-  assert.match(csp, /script-src 'self' https:\/\/www\.googletagmanager\.com;/);
-  assert.match(
-    csp,
-    /connect-src 'self' https:\/\/www\.google-analytics\.com https:\/\/region1\.google-analytics\.com;/
-  );
-  assert.doesNotMatch(csp, /\*|doubleclick|googleadservices|unsafe-eval/);
+  assert.match(csp, /(?:^|; )script-src 'self';/);
+  assert.match(csp, /(?:^|; )connect-src 'self';/);
+  assert.match(csp, /(?:^|; )img-src 'self' data:;/);
 });

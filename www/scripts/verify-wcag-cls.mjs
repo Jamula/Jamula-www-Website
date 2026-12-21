@@ -304,39 +304,49 @@ export async function runVerification({
 
             const consentPanel = page.locator("#analytics-consent");
             const rejectButton = page.locator("#analytics-reject");
-            if (!(await consentPanel.isVisible()) || !(await rejectButton.isVisible())) {
-              throw new Error(
-                `${viewport.name} ${route}: expected #analytics-consent and #analytics-reject to be visible before dismissal.`
+            const analyticsDisabled =
+              (await consentPanel.getAttribute("data-analytics-disabled")) === "true";
+            if (analyticsDisabled) {
+              for (const id of ["consent", "accept", "reject", "preferences", "withdraw"]) {
+                if (await page.locator(`#analytics-${id}`).isVisible()) {
+                  throw new Error(`${viewport.name} ${route}: analytics-${id} must be hidden.`);
+                }
+              }
+            } else {
+              if (!(await consentPanel.isVisible()) || !(await rejectButton.isVisible())) {
+                throw new Error(
+                  `${viewport.name} ${route}: expected #analytics-consent and #analytics-reject to be visible before dismissal.`
+                );
+              }
+              await auditColorSchemes(
+                page,
+                createAxeBuilder,
+                viewport.name,
+                route,
+                "consent-visible"
               );
             }
-
-            await auditColorSchemes(
-              page,
-              createAxeBuilder,
-              viewport.name,
-              route,
-              "consent-visible"
-            );
 
             await page.emulateMedia({ colorScheme: "light" });
             const before = await page.evaluate(readClsAndLandmarks);
-            await rejectButton.click();
-            if (await consentPanel.isVisible()) {
-              throw new Error(
-                `${viewport.name} ${route}: expected #analytics-consent to be hidden after dismissal.`
-              );
+            if (!analyticsDisabled) {
+              await rejectButton.click();
+              if (await consentPanel.isVisible()) {
+                throw new Error(
+                  `${viewport.name} ${route}: expected #analytics-consent to be hidden after dismissal.`
+                );
+              }
+              const after = await page.evaluate(readClsAndLandmarks);
+              assertLandmarksStable(route, viewport.name, before, after);
+              assertClsWithinBudget(route, viewport.name, after);
             }
-            const after = await page.evaluate(readClsAndLandmarks);
-
-            assertLandmarksStable(route, viewport.name, before, after);
-            assertClsWithinBudget(route, viewport.name, after);
 
             await auditColorSchemes(
               page,
               createAxeBuilder,
               viewport.name,
               route,
-              "consent-dismissed"
+              analyticsDisabled ? "analytics-disabled" : "consent-dismissed"
             );
 
             await page.evaluate(waitForLayoutShiftFrame);

@@ -262,6 +262,8 @@ function createFakePlaywright({
   beforeEval,
   afterEval,
   finalEval,
+  analyticsDisabled = false,
+  visibleDisabledControl,
   consentVisibleOnLoad,
   rejectVisibleOnLoad,
   hideConsentOnReject = true,
@@ -338,7 +340,9 @@ function createFakePlaywright({
               const unsettledInContext = !localStorage.has("jamula.analytics-consent");
               panelVisible =
                 consentVisibleOnLoad ??
-                (unsettledInContext && response.body.includes('id="analytics-consent"'));
+                (!analyticsDisabled &&
+                  unsettledInContext &&
+                  response.body.includes('id="analytics-consent"'));
               rejectVisible =
                 rejectVisibleOnLoad ??
                 (panelVisible && response.body.includes('id="analytics-reject"'));
@@ -346,6 +350,7 @@ function createFakePlaywright({
             locator(selector) {
               if (selector === "#analytics-consent") {
                 return {
+                  getAttribute: async () => (analyticsDisabled ? "true" : null),
                   isVisible: async () => panelVisible,
                 };
               }
@@ -361,6 +366,12 @@ function createFakePlaywright({
                     }
                   },
                 };
+              }
+              if (
+                analyticsDisabled &&
+                /^#analytics-(accept|preferences|withdraw)$/.test(selector)
+              ) {
+                return { isVisible: async () => selector === visibleDisabledControl };
               }
               throw new Error(`Unexpected locator selector: ${selector}`);
             },
@@ -420,6 +431,38 @@ function createFakePlaywright({
     getAudits: () => audits,
   };
 }
+
+test("runVerification audits the analytics-disabled site without a consent interaction", async () => {
+  const dist = await createFakeDist();
+  try {
+    const fake = createFakePlaywright({ analyticsDisabled: true });
+    await runVerification({
+      distRoot: dist,
+      launchBrowser: fake.launchBrowser,
+      createAxeBuilder: fake.createAxeBuilder,
+      log: () => {},
+    });
+    assert.equal(fake.getClickedReject(), 0);
+    assert.equal(fake.getAudits().length, 20);
+    assert.ok(fake.getAudits().every(({ panelVisible }) => !panelVisible));
+
+    const leaking = createFakePlaywright({
+      analyticsDisabled: true,
+      visibleDisabledControl: "#analytics-withdraw",
+    });
+    await assert.rejects(
+      runVerification({
+        distRoot: dist,
+        launchBrowser: leaking.launchBrowser,
+        createAxeBuilder: leaking.createAxeBuilder,
+        log: () => {},
+      }),
+      /analytics-withdraw must be hidden/
+    );
+  } finally {
+    await rm(dist, { recursive: true, force: true });
+  }
+});
 
 test("runVerification audits both themes before and after consent dismissal in fresh per-route contexts", async () => {
   const dist = await createFakeDist();

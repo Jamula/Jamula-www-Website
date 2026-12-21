@@ -176,6 +176,7 @@ jobs:
         if: inputs.change_type != 'rollback'
         env:
           PUBLIC_RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && needs.prepare.outputs.version || '' }}
+          PUBLIC_ANALYTICS_DISABLED: "1"
         run: npm run build
 
       - name: Stamp release metadata
