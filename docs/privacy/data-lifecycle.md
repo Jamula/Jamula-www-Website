@@ -276,9 +276,14 @@ or legal compliance. Recheck at activation and on vendor behavior changes.
 - Google, [GA4 configuration reference](https://developers.google.com/analytics/devguides/collection/ga4/reference/config):
   manual pageviews, location/referrer/title overrides, Signals/personalization,
   cookie prefix, host-only `cookie_domain: none` and session `cookie_expires: 0`.
-  Rechecked `2026-12-21 UTC`: Google now labels `gtag('config')` deprecated
-  but explicitly states existing implementations continue to work and do not
-  require retagging; no runtime migration is implied by this documentation.
+  Rechecked `2026-12-21 UTC`: Google's [tag API reference](https://developers.google.com/tag-platform/gtagjs/reference#config)
+  explicitly deprecates the `gtag('config')` command, but says existing
+  implementations continue to work and do not require retagging. Separately,
+  Google's [Tag Manager migration announcement](https://support.google.com/tagmanager/answer/13543899)
+  says the Google tag replaces the Google Analytics: GA4 Configuration tag
+  product, with automatic upgrades and unchanged behavior. That product migration
+  is not the source of the command deprecation claim; neither implies a
+  Jamula runtime migration.
 - Google, [Manage privacy settings](https://developers.google.com/tag-platform/security/guides/privacy):
   `ga-disable-<ID>` and advertising suppression controls.
 - Google, [Data retention](https://support.google.com/analytics/answer/7667196?hl=en):
