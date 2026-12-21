@@ -261,10 +261,9 @@ then from the repository root run
 `node --test www/tests/analytics-consent.test.mjs` and
 `node www/scripts/test_built_site.mjs`. Tests intercept script insertion and
 commands; they do not contact Google, assert its implementation, or configure an
-account. The opt-in production matrix is
-`JAMULA_LIVE_ANALYTICS_ACK=1 npm --prefix www run verify:live-analytics` in
-POSIX shells, or the PowerShell command recorded in
-[`m01-preflight-and-buyer-trust.md`](../operations/m01-preflight-and-buyer-trust.md#311-post-v010-live-four-origin-consent-storage-gpc-and-withdrawal-verification-2026-12-072026-12-13-utc).
+account. The opt-in production matrix requires operator approval and independently
+verified release identity; use the
+[post-release runbook and redacted receipt](../operations/m01-preflight-and-buyer-trust.md#312-operator-approved-post-release-rerun-283).
 Keep independent review and Cyrus's exact-head approval before any
 future merge; deployment and analytics activation remain separate authorization
 and verification gates.

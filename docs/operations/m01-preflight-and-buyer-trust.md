@@ -209,14 +209,25 @@ Verified against live production release [v0.1.0](https://github.com/Jamula/Jamu
 
 On `2026-12-13 UTC`, the strengthened repeatable [`www/tests/live-analytics.browser.mjs`](../../www/tests/live-analytics.browser.mjs) matrix passed against the same four live `v0.1.0` origins after the initial `2026-12-12` run. Before launch it starts and probes a loopback CONNECT proxy that permits only the four approved Jamula hostnames, then forces Chromium through that proxy while disabling host resolution outside the proxy path. This is proxy-filtered browser HTTP traffic, **not OS-level egress isolation**. For every origin it reads `/release.json` and requires `0.1.0`, revision `e753976bed605d3a59a1d971a57ff6f678e43a37`, run `47732869212`, and attempt `1` before attributing DOM evidence. It adds direct production-document evidence for minimized page/contact command payloads with no destination email, query, fragment, referrer or `user_id`; correct keyboard focus after Reject/preferences actions; a 683-CSS-pixel viewport equivalent to 200% zoom with no horizontal overflow; `role="status"` plus `aria-live="polite"` updates; blocked local storage; an intercepted tag-load failure; another-tab withdrawal; browser back/forward; and a new-document revisit with the saved choice intact. It also verifies advertising-related consent denial, disabled automatic pageviews, owned cookie configuration and cleanup, GPC overriding a stored grant, and no subsequent Google request or command after withdrawal. The runner fulfills the Google tag request locally with an inert stub and aborts analytics endpoints, so it is evidence of the served controller, proxy-filtered request boundary, queued command shape, DOM semantics and storage—not Google script execution, packet reception or account-side configuration.
 
-Run the matrix only as an intentionally acknowledged live check:
-
-```powershell
-$env:JAMULA_LIVE_ANALYTICS_ACK = "1"
-npm --prefix www run verify:live-analytics
-```
-
 The automated browser matrix now completes its repository-controlled Checkpoint B scope. It does **not** replace an assistive-technology user journey with NVDA, VoiceOver or JAWS, independently authenticated administrator evidence, human/professional disposition, or an administrator-observed GA4 reception test after separately recorded activation authority. Those items remain alongside the Checkpoint A gates in [Section 3.2](#32-usa-only-ga4-vendor-contracting-entity-termsdpa-regionsubprocessortransfer-and-privacy-disposition-worksheet), [Section 3.3](#33-ga4-administrator-saved-setting-capture-checklist-both-properties--account), and **Cyrus's separate explicit analytics activation approval**. Use [Section 3.5](#35-m10-manual-accessibility-and-post-activation-reception-evidence-capture) to capture the remaining human tests and reception without treating them as completed.
+
+#### 3.1.2 Operator-approved post-release rerun (`#283`)
+
+1. The website verification maintainer records separately granted approval for this bounded live check and links the successful protected-`main` production deployment and the verified artifact it deployed. Obtain the exact stamped version (without `v`), full lowercase revision, workflow run ID and attempt from the artifact's `release.json` verified against its build provenance, or from the deployment record that binds that exact artifact. Use the **deployed artifact's** stamp, not the current release tag's target, the publishing job's run or attempt when different, or any of the live `/release.json` responses under test. Stop if that independent evidence or approval is unavailable. This check is not deployment or analytics activation authority.
+2. With the repository's website dependencies and a compatible Chromium installed, replace all four placeholders in a dedicated shell. The verifier checks the operator inputs, then requires all four non-redirecting HTTPS metadata responses to exactly match before it launches Chromium. A mismatch fails the run; investigate convergence or the pinned evidence instead of copying a live response into the inputs.
+
+   ```powershell
+   $env:JAMULA_LIVE_ANALYTICS_VERSION = "<artifact X.Y.Z>"
+   $env:JAMULA_LIVE_ANALYTICS_REVISION = "<artifact full lowercase Git SHA>"
+   $env:JAMULA_LIVE_ANALYTICS_RUN = "<artifact build workflow run ID>"
+   $env:JAMULA_LIVE_ANALYTICS_ATTEMPT = "<artifact build workflow run attempt>"
+   $env:JAMULA_LIVE_ANALYTICS_ACK = "1"
+   npm --prefix www run verify:live-analytics
+   ```
+
+3. Record a redacted receipt: UTC time, approved operator role and approval reference, verifier commit and Chromium version, trusted deployment/artifact link and exact four-field stamp, `ARTIFACT` and `PASS` status for each of the four origins, outbound allowlist result, and exit status. A pass requires exit zero and all four origin passes plus the final allowlist pass. Record failures using only the failed origin and a sanitized reason; omit raw browser and terminal logs, URLs with visitor parameters, request bodies, storage values, cookies, account identifiers and credentials. Close the dedicated shell to clear the acknowledgment. Do not retry against Google or bypass the proxy or local interception.
+
+The verifier stubs the tag locally, aborts collection requests, blocks service workers, and checks its Chromium proxy denied the deliberate non-allowlisted probe with no other proxy denials. This is bounded intercepted browser evidence, not OS-level egress isolation or a Google reception test. No new live receipt, activation, administrator evidence, or manual assistive-technology evidence for `#95` is established by `#283`.
 
 ---
 
