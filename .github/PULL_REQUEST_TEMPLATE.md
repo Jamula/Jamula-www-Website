@@ -12,11 +12,16 @@
 
 ## Tracking
 
-Refs #
+Relates to #
+
+<!-- Use "Relates to #N" for partial work. Use a closing keyword only when this PR satisfies the issue's exit criteria or the issue explicitly scopes closure to this repository change. Do not use closing keywords in negated sentences. Verify GitHub's linked closing issues before merge. -->
 
 ## Evidence and validation
 
 <!-- Distinguish documented research, disposable mechanism evidence, and implementation tests. -->
+
+- Outcome / acceptance criteria verified:
+- Remaining acceptance criteria / next action / owner (if any):
 
 ## Privacy, security, accessibility, legal, environmental, and social review
 
