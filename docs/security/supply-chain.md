@@ -8,7 +8,7 @@
 
 **Required review:** Platform, Security, Legal/licensing, Fact Checker; Cyrus approves release and risk gates
 
-**Reviewed sources through:** 2026-08-24
+**Reviewed sources through:** 2026-12-21 UTC (npm dependency evidence only; framework sources: 2026-08-24)
 
 ## Evidence boundary and objectives
 
