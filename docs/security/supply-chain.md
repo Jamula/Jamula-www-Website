@@ -8,7 +8,7 @@
 
 **Required review:** Platform, Security, Legal/licensing, Fact Checker; Cyrus approves release and risk gates
 
-**Reviewed sources through:** 2026-08-24
+**Reviewed sources through:** 2026-12-21 UTC (npm dependency evidence only; framework sources: 2026-08-24)
 
 ## Evidence boundary and objectives
 
@@ -82,6 +82,48 @@ Before release:
 - Generate VEX only when the selected format/tool and review policy are approved; `not affected` needs technical justification and expiry.
 - License and notice checks support, but do not replace, Legal researcher/qualified legal review. Unknown/incompatible licensing blocks distribution.
 - On new high-impact advisory, triage inventory within 4 hours for Critical/known exploited and 1 business day for High; containment/patch SLO is set by exposure and incident severity, not CVSS alone.
+
+### Website `css-what` dependency risk
+
+Verified against npm on 2026-12-21 UTC: Astro `7.5.1` declares `svgo: ^4.1.0`;
+latest SVGO `4.1.0` declares `css-select: ^6.0.0` and `css-what: ^7.0.0`;
+latest matching `css-select` `6.0.0` also declares `css-what: ^7.0.0`.
+Latest `css-select` `7.0.0` accepts `css-what: ^8.0.0`, but falls outside SVGO's
+range. The lockfile therefore retains `css-what` `7.0.0` (below patched
+`8.1.0`) with no cross-major override or Astro downgrade. The existing
+`glob` and `minimatch` overrides are unrelated and unchanged.
+
+Dependabot [#45](https://github.com/Jamula/Jamula-www-Website/security/dependabot/45),
+[#46](https://github.com/Jamula/Jamula-www-Website/security/dependabot/46), and
+[#47](https://github.com/Jamula/Jamula-www-Website/security/dependabot/47) remain
+open; this is residual risk, not remediation or a false-positive dismissal.
+Track [#245](https://github.com/Jamula/Jamula-www-Website/issues/245),
+[#261](https://github.com/Jamula/Jamula-www-Website/issues/261),
+[#262](https://github.com/Jamula/Jamula-www-Website/issues/262), and
+[#263](https://github.com/Jamula/Jamula-www-Website/issues/263). The parser
+is used by the Astro/SVGO static build toolchain and is not shipped as browser
+JavaScript; first-party source has no selector input from untrusted users or
+external content, and the static build does not fetch external SVGs or
+selectors. Until a published compatible parent/range exists, maintain reviewed
+source inputs and recheck the upstream ranges in
+[#245](https://github.com/Jamula/Jamula-www-Website/issues/245);
+do not claim the alerts resolved. Sources: [npm Astro](https://www.npmjs.com/package/astro/v/7.5.1),
+[npm SVGO](https://www.npmjs.com/package/svgo/v/4.1.0),
+[npm css-select 6.0.0](https://www.npmjs.com/package/css-select/v/6.0.0),
+[npm css-select 7.0.0](https://www.npmjs.com/package/css-select/v/7.0.0),
+and [npm css-what 8.1.0](https://www.npmjs.com/package/css-what/v/8.1.0).
+
+This is a **blocked/deferred residual-risk record**, not an accepted exception or
+release approval. The proposed record has the following review and closure terms:
+
+| Field | Record |
+|---|---|
+| Accountable owner / approvers | Quality & Reliability Engineering is the accountable security owner; Cyrus is the accountable sponsor. Cyrus plus Platform and Security must explicitly approve any risk acceptance. The role names are not evidence of approval; no approval is recorded here. |
+| Evidence / counterevidence | npm's published parent ranges and the GitHub advisories establish a vulnerable transitive version. The static-build path, lack of untrusted selector input, and absence of external SVG fetching limit demonstrated exposure; these do not prove absence of risk or remove the alerts. |
+| Exposure / compensation | `css-what` is a build-time dependency, not browser JavaScript; no first-party untrusted-selector path was found. Preserve reviewed source inputs, keep lockfile-based installs and no cross-major override, and do not add untrusted selectors or external SVG fetching. If exposure changes, stop the affected release and re-triage. |
+| Monitoring / cadence | The owner records upstream range and GitHub alert checks in #245 at least weekly and before each proposed release; recheck immediately on a parent release or changed advisory/exposure. Record dates and results in #245. |
+| Remediation / closure | Use a published parent/range that accepts patched `css-what@8.1.0` without downgrading Astro; verify the dependency tree and that Dependabot #45/#46/#47 are fixed after protected `main` integration. Close #245 only under its milestone criteria. |
+| Expiry / release condition | Proposed review deadline: **2027-03-21 UTC** (90 days from 2026-12-21); this is not an approved risk-acceptance expiry. If still unresolved at that deadline or before a proposed release, re-record evidence and obtain explicit Cyrus plus Platform/Security approval for any new disposition within 90 days; otherwise leave the risk blocked/deferred and do not authorize release based on this record. |
 
 ## Dependency and action intake
 
