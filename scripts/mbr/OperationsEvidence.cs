@@ -246,6 +246,9 @@ public static class OperationsEvidence
     public static ReconciliationVerificationResult VerifyReconciliationJson(string rawJson) =>
         PaymentReconciliation.VerifyJson(rawJson, StrictJsonOptions);
 
+    public static HostedPaymentRehearsalResult VerifyPaymentRehearsalJson(string rawJson) =>
+        HostedPaymentRehearsal.VerifyJson(rawJson, StrictJsonOptions);
+
     public static async Task<ReconciliationVerificationResult> VerifyReconciliationFileAsync(
         string path,
         CancellationToken cancellationToken = default)
@@ -278,6 +281,248 @@ public static class OperationsEvidence
                 $"MBR: M04 reconciliation verification failed ({ex.GetType().Name}). Verify file access and strict schema.");
             return 1;
         }
+    }
+
+    public static async Task<int> RunVerifyPaymentRehearsalCliAsync(
+        string path, JsonSerializerOptions outputOptions, TextWriter stdout, TextWriter stderr,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var raw = await File.ReadAllTextAsync(path, cancellationToken);
+            var result = VerifyPaymentRehearsalJson(raw);
+            await stdout.WriteLineAsync(JsonSerializer.Serialize(result, outputOptions));
+            return result.OfflineChecksPassed ? 0 : 1;
+        }
+        catch (InvalidOperationException ex)
+        {
+            await stderr.WriteLineAsync(ex.Message);
+            return 1;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            await stderr.WriteLineAsync(
+                $"MBR: M08 payment rehearsal verification failed ({ex.GetType().Name}). Verify file access and strict schema.");
+            return 1;
+        }
+    }
+}
+
+public sealed record HostedPaymentRehearsalImport(
+    string Repo, string Environment, PaymentLinkFixture PaymentLink,
+    IReadOnlyList<PaymentLinkObservation> Observations, PaymentCancellationFixture? Cancellation = null,
+    PaymentFallbackFixture? Fallback = null, PaymentReconciliationImport? Reconciliation = null);
+
+public sealed record PaymentLinkFixture(
+    string InvoiceId, string LinkId, string Currency, int? ConfiguredPaymentLimit,
+    bool FixedAmount, bool CustomerSpecific, bool PrivateDelivery);
+
+public sealed record PaymentLinkObservation(
+    string Kind, string InvoiceId, string LinkId, string? EventId = null, string? PaymentId = null,
+    string? SettlementState = null, string? ReplayOf = null);
+
+public sealed record PaymentCancellationFixture(
+    string InvoiceId, string LinkId, string InvoiceStateBeforeCancellation, string InvoiceState, string LinkState,
+    string SubscriptionState, int RemainingUnpaidInvoices, bool PortalCanStartPayment);
+
+public sealed record PaymentFallbackFixture(
+    string Method, bool AvailableBeforePayment, bool SameTerms, string KeyboardStatus,
+    string ScreenReaderStatus);
+
+public sealed record HostedPaymentRehearsalResult(
+    string Repo, string Environment, bool OfflineChecksPassed, string Status,
+    string AccessibilityEvidenceStatus, string ReplayDisposition, int CheckoutCompletions, int ReplayObservations,
+    IReadOnlyList<QuarantinedException> QuarantinedExceptions,
+    ReconciliationVerificationResult? Reconciliation);
+
+internal static class HostedPaymentRehearsal
+{
+    public static HostedPaymentRehearsalResult VerifyJson(string rawJson, JsonSerializerOptions options)
+    {
+        using (var document = JsonDocument.Parse(rawJson))
+        {
+            PaymentReconciliation.EnforceZeroPanAndCredentialGuard(document.RootElement);
+        }
+
+        var import = JsonSerializer.Deserialize<HostedPaymentRehearsalImport>(rawJson, options)
+            ?? throw new JsonException("Empty M08 hosted payment rehearsal.");
+        if (import.Repo != GitHub.Repo || import.Environment is not ("test" or "sandbox") ||
+            import.PaymentLink is null || import.Observations is null || import.Observations.Count == 0)
+        {
+            throw new JsonException("Invalid M08 rehearsal scope or missing invoice link observations.");
+        }
+
+        var link = import.PaymentLink;
+        if (!PaymentReconciliation.IsValidOpaqueId(link.InvoiceId) || !PaymentReconciliation.IsValidOpaqueId(link.LinkId) ||
+            link.Currency != "USD" || link.ConfiguredPaymentLimit is < 0 ||
+            import.Observations.Any(item => item is null || !PaymentReconciliation.IsValidOpaqueId(item.InvoiceId) ||
+                !PaymentReconciliation.IsValidOpaqueId(item.LinkId) ||
+                (item.EventId is not null && !PaymentReconciliation.IsValidOpaqueId(item.EventId)) ||
+                (item.PaymentId is not null && !PaymentReconciliation.IsValidOpaqueId(item.PaymentId)) ||
+                (item.ReplayOf is not null && !PaymentReconciliation.IsValidOpaqueId(item.ReplayOf))))
+        {
+            throw new JsonException("Invalid M08 invoice link configuration or observation identifiers.");
+        }
+
+        if (import.Cancellation is not null &&
+            (!PaymentReconciliation.IsValidOpaqueId(import.Cancellation.InvoiceId) ||
+             !PaymentReconciliation.IsValidOpaqueId(import.Cancellation.LinkId) ||
+             import.Cancellation.InvoiceStateBeforeCancellation is not ("open" or "uncollectible" or "unpaid" or "paid" or "void" or "draft") ||
+             import.Cancellation.RemainingUnpaidInvoices < 0))
+        {
+            throw new JsonException("Invalid M08 cancellation identifiers or remaining invoice count.");
+        }
+
+        if (import.Fallback is not null && (import.Fallback.Method != "non_card" ||
+            import.Fallback.KeyboardStatus is not ("not_tested" or "passed" or "failed") ||
+            import.Fallback.ScreenReaderStatus is not ("not_tested" or "passed" or "failed")))
+        {
+            throw new JsonException("Invalid M08 non-card fallback or accessibility evidence status.");
+        }
+
+        var exceptions = new List<QuarantinedException>();
+        void Check(bool condition, string code, string reference, string detail)
+        {
+            if (!condition) exceptions.Add(new(code, "high", reference, detail));
+        }
+
+        Check(link.ConfiguredPaymentLimit == 1, "payment_link_limit", link.LinkId,
+            "An invoice-specific Payment Link requires Dashboard Limit the number of payments = 1.");
+        Check(link.FixedAmount && link.CustomerSpecific && link.PrivateDelivery, "payment_link_scope", link.LinkId,
+            "Invoice-specific links require a fixed amount, customer scope and private delivery.");
+
+        var checkoutCompleted = false;
+        var deactivated = false;
+        var rejectedSecondVisit = false;
+        var paymentPending = false;
+        var paymentSettled = false;
+        var replayCount = 0;
+        var invalidReplay = false;
+        var checkoutCount = 0;
+        var replacementCheckout = false;
+        var eventIds = new HashSet<string>(StringComparer.Ordinal);
+        var paymentIds = new HashSet<string>(StringComparer.Ordinal);
+        var originalEvent = "";
+        var originalPayment = "";
+        string? originalSettlementState = null;
+        foreach (var item in import.Observations)
+        {
+            var sameLink = item.InvoiceId == link.InvoiceId && item.LinkId == link.LinkId;
+            Check(sameLink, "payment_link_scope", item.LinkId, "Observation does not match the invoice-specific link.");
+            if (item.ReplayOf is not null)
+            {
+                var validReplay = sameLink && item.Kind == "checkout_completed" && item.ReplayOf == originalEvent &&
+                    item.PaymentId == originalPayment && item.SettlementState is "pending" or "settled" &&
+                    item.SettlementState == originalSettlementState && item.EventId is not null;
+                Check(validReplay,
+                    "invalid_replay", item.LinkId, "Replay must reference the previously observed checkout and original payment.");
+                invalidReplay |= !validReplay;
+                replayCount++;
+                continue;
+            }
+
+            if (item.Kind == "checkout_completed")
+            {
+                checkoutCount++;
+                Check(item.EventId is not null && eventIds.Add(item.EventId) &&
+                    item.PaymentId is not null && paymentIds.Add(item.PaymentId) &&
+                    item.SettlementState is "pending" or "settled",
+                    "checkout_evidence", item.LinkId, "Checkout completion requires unique opaque event/payment IDs and pending/settled state.");
+                if (checkoutCompleted)
+                {
+                    replacementCheckout = true;
+                    Check(false, "replacement_checkout", item.LinkId, "A second checkout is not allowed, including while settlement is pending.");
+                    continue;
+                }
+                originalEvent = item.EventId ?? "";
+                originalPayment = item.PaymentId ?? "";
+                originalSettlementState = item.SettlementState;
+                checkoutCompleted = true;
+                paymentPending = item.SettlementState == "pending";
+                paymentSettled = item.SettlementState == "settled";
+            }
+            else if (item.Kind == "link_deactivated")
+            {
+                Check(checkoutCompleted && item.EventId is null && item.PaymentId is null && item.SettlementState is null,
+                    "link_deactivation_order", item.LinkId, "Deactivation must follow checkout completion and requires no new payment.");
+                deactivated = true;
+            }
+            else if (item.Kind == "second_visit_rejected")
+            {
+                Check(deactivated && item.EventId is null && item.PaymentId is null && item.SettlementState is null,
+                    "second_visit_order", item.LinkId, "A second visit must be rejected after deactivation without a new payment.");
+                rejectedSecondVisit = true;
+            }
+            else if (item.Kind == "payment_settled")
+            {
+                Check(checkoutCompleted && paymentPending && item.EventId is null &&
+                    item.PaymentId == originalPayment && item.SettlementState == "settled",
+                    "payment_settlement", item.LinkId, "Only the original pending payment may settle; do not replace it.");
+                paymentPending = false;
+                paymentSettled = true;
+            }
+            else
+            {
+                throw new JsonException("Invalid M08 payment link observation kind.");
+            }
+        }
+
+        Check(checkoutCompleted && deactivated && rejectedSecondVisit && paymentSettled && !paymentPending,
+            "payment_link_evidence", link.LinkId, "Require checkout completion, deactivation, second-visit rejection and final original-payment settlement.");
+
+        if (import.Cancellation is { } cancellation)
+        {
+            Check(cancellation.InvoiceId != link.InvoiceId && cancellation.LinkId != link.LinkId,
+                "cancellation_scope", cancellation.InvoiceId, "Cancellation must use a distinct unpaid invoice/link; never void a settled invoice.");
+            Check(cancellation.InvoiceStateBeforeCancellation is "open" or "uncollectible" or "unpaid",
+                "cancellation_unpaid", cancellation.InvoiceId, "The distinct invoice must be explicitly open, uncollectible or unpaid before cancellation; never void a paid invoice.");
+            Check(cancellation.InvoiceState == "void" && cancellation.LinkState == "inactive" &&
+                cancellation.SubscriptionState is "canceled" or "not_applicable" &&
+                cancellation.RemainingUnpaidInvoices == 0 && !cancellation.PortalCanStartPayment,
+                "cancellation_controls", cancellation.InvoiceId, "Void the distinct unpaid invoice, deactivate its link, cancel affected subscriptions and prevent portal replacement charges.");
+        }
+
+        if (import.Fallback is { } fallback)
+        {
+            Check(fallback.AvailableBeforePayment && fallback.SameTerms, "fallback_controls", "fallback",
+                "An equal-service non-card fallback must be available before payment.");
+            Check(fallback.KeyboardStatus != "failed" && fallback.ScreenReaderStatus != "failed", "fallback_accessibility", "fallback",
+                "Operator-reported keyboard or screen-reader failure blocks the rehearsal.");
+        }
+
+        ReconciliationVerificationResult? reconciliation = null;
+        if (import.Reconciliation is { } records)
+        {
+            if (records.Repo != import.Repo || records.Environment != import.Environment)
+            {
+                throw new JsonException("M08 three-way extract must match the synthetic rehearsal scope.");
+            }
+            reconciliation = PaymentReconciliation.EvaluateImport(records);
+            exceptions.AddRange(reconciliation.QuarantinedExceptions);
+            if (import.Cancellation is { } reconciledCancellation)
+            {
+                Check(!records.ProcessorItems.Any(item => item.InvoiceId == reconciledCancellation.InvoiceId &&
+                    item.Kind == "charge" && item.Status == "settled") &&
+                    records.PriorSettledCharges?.Any(item => item.InvoiceId == reconciledCancellation.InvoiceId) != true,
+                    "cancellation_paid_invoice", reconciledCancellation.InvoiceId,
+                    "Cancellation invoice has a current or prior settled processor charge; never void a paid invoice.");
+            }
+            var invoiceCharges = records.ProcessorItems.Where(item => item.InvoiceId == link.InvoiceId &&
+                item.Kind == "charge" && item.Status is "pending" or "settled").ToList();
+            Check(invoiceCharges.Count == 1 && invoiceCharges[0].TransactionId == originalPayment &&
+                invoiceCharges[0].Status == "settled", "reconciliation_payment_link",
+                link.LinkId, "Exactly one pending or settled processor charge is allowed for this invoice; it must be the original settled payment.");
+        }
+
+        var external = import.Fallback is { KeyboardStatus: "passed", ScreenReaderStatus: "passed" }
+            ? "operator_reported_passed"
+            : import.Fallback is { KeyboardStatus: "failed" } or { ScreenReaderStatus: "failed" }
+                ? "operator_reported_failed" : "not_tested";
+        var passed = exceptions.Count == 0;
+        return new(import.Repo, import.Environment, passed, passed ? "offline_checks_passed" : "quarantined",
+            external, invalidReplay ? "invalid_replay_quarantined" : replacementCheckout ? "replacement_checkout_quarantined" :
+                replayCount > 0 ? "replay_ignored_no_second_payment" : "no_replay_observed",
+            checkoutCount, replayCount, exceptions, reconciliation);
     }
 }
 
@@ -433,11 +678,16 @@ internal static class PaymentReconciliation
         var import = JsonSerializer.Deserialize<PaymentReconciliationImport>(rawJson, options)
             ?? throw new JsonException("Empty M04 reconciliation import.");
 
+        return EvaluateImport(import);
+    }
+
+    internal static ReconciliationVerificationResult EvaluateImport(PaymentReconciliationImport import)
+    {
         ValidateStructure(import);
         return Evaluate(import);
     }
 
-    private static void EnforceZeroPanAndCredentialGuard(JsonElement element)
+    internal static void EnforceZeroPanAndCredentialGuard(JsonElement element)
     {
         switch (element.ValueKind)
         {
@@ -607,7 +857,7 @@ internal static class PaymentReconciliation
             "irreversibly purge any CVC/CVV/SAD or secret material across active and backup stores, and escalate to " +
             "Incident Commander (Cyrus), Privacy/Payments Counsel, and Acquirer/QSA per docs/operations/m04-turnkey-readiness.md.");
 
-    private static bool IsValidOpaqueId(string? value) =>
+    internal static bool IsValidOpaqueId(string? value) =>
         !string.IsNullOrWhiteSpace(value) && OpaqueIdentifierPattern.IsMatch(value);
 
     private static bool IsCentPrecision(decimal value) => decimal.Round(value, 2) == value;

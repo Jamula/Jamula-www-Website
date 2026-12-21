@@ -730,9 +730,317 @@ finally
 
 // M04 zero-PAN 3-way payment reconciliation verifier tests (#187, #193)
 await VerifyM04PaymentReconciliationAsync(Check);
+await VerifyM08PaymentRehearsalAsync(Check);
 
 await MbrIntegrationTests.RunAsync(Check);
 Console.WriteLine($"{tests} offline fixture checks passed.");
+
+static async Task VerifyM08PaymentRehearsalAsync(Action<bool, string> check)
+{
+    var fixturePath = Path.Combine(AppContext.BaseDirectory, "payment-rehearsal.fixture.json");
+    var raw = await File.ReadAllTextAsync(fixturePath);
+    var fixture = JsonSerializer.Deserialize<HostedPaymentRehearsalImport>(raw,
+        new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+    var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    string Json(HostedPaymentRehearsalImport import) => JsonSerializer.Serialize(import, options);
+    var clean = OperationsEvidence.VerifyPaymentRehearsalJson(raw);
+    check(clean.OfflineChecksPassed && clean.Status == "offline_checks_passed" &&
+        clean.AccessibilityEvidenceStatus == "not_tested" && clean.CheckoutCompletions == 1 &&
+        clean.ReplayObservations == 1 && clean.ReplayDisposition == "replay_ignored_no_second_payment" &&
+        clean.Reconciliation!.Reconciled && clean.Reconciliation.Summary.SettledProcessorItemCount == 3 &&
+        clean.Reconciliation.Summary.BankDepositTotal == 76.80m,
+        "M08Rehearsal_InvoiceLinkPendingReplayRefundDisputeCancellationAndThreeWay_OfflineFixturePasses");
+
+    var replay = fixture.Observations[3];
+    var sameReplay = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Observations = [.. fixture.Observations, replay with { EventId = replay.ReplayOf }]
+    }));
+    check(sameReplay.OfflineChecksPassed && sameReplay.CheckoutCompletions == 1 && sameReplay.ReplayObservations == 2 &&
+        sameReplay.Reconciliation!.Summary.SettledProcessorItemCount == 3,
+        "M08Rehearsal_RepeatedSameEvent_DoesNotDoubleRecordPayment");
+
+    bool Has(HostedPaymentRehearsalImport import, string code) =>
+        OperationsEvidence.VerifyPaymentRehearsalJson(Json(import)).QuarantinedExceptions.Any(item => item.Code == code);
+    check(Has(fixture with { PaymentLink = fixture.PaymentLink with { ConfiguredPaymentLimit = null } }, "payment_link_limit") &&
+        Has(fixture with { PaymentLink = fixture.PaymentLink with { ConfiguredPaymentLimit = 0 } }, "payment_link_limit") &&
+        Has(fixture with { PaymentLink = fixture.PaymentLink with { ConfiguredPaymentLimit = 2 } }, "payment_link_limit"),
+        "M08Rehearsal_MissingOrReusableLimit_IsQuarantined");
+    check(Has(fixture with { PaymentLink = fixture.PaymentLink with { FixedAmount = false } }, "payment_link_scope") &&
+        Has(fixture with { PaymentLink = fixture.PaymentLink with { CustomerSpecific = false } }, "payment_link_scope") &&
+        Has(fixture with { PaymentLink = fixture.PaymentLink with { PrivateDelivery = false } }, "payment_link_scope"),
+        "M08Rehearsal_UnfixedPublicOrSharedLink_IsQuarantined");
+    var checkout = fixture.Observations[0];
+    var replacement = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Observations = [.. fixture.Observations, checkout with { EventId = "evt_replacement", PaymentId = "ch_replacement" }]
+    }));
+    check(!replacement.OfflineChecksPassed && replacement.CheckoutCompletions == 2 &&
+        replacement.ReplayDisposition == "replacement_checkout_quarantined" &&
+        replacement.QuarantinedExceptions.Any(item => item.Code == "replacement_checkout"),
+        "M08Rehearsal_ReplacementCheckoutWhilePending_IsQuarantined");
+    check(Has(fixture with { Observations = [.. fixture.Observations.Where(item => item.Kind != "payment_settled")] }, "payment_link_evidence") &&
+        Has(fixture with { Observations = [fixture.Observations[0], fixture.Observations[2], fixture.Observations[1], fixture.Observations[4]] }, "second_visit_order") &&
+        Has(fixture with { Observations = [fixture.Observations[1], fixture.Observations[0], fixture.Observations[2], fixture.Observations[4]] }, "link_deactivation_order") &&
+        Has(fixture with { Observations = [fixture.Observations[0], fixture.Observations[1], fixture.Observations[2],
+            fixture.Observations[4] with { PaymentId = "ch_replacement" }] }, "payment_settlement"),
+        "M08Rehearsal_MissingSettlementWrongPaymentOrWrongOrder_IsQuarantined");
+    check(Has(fixture with { Observations = [checkout, fixture.Observations[1], fixture.Observations[2],
+        fixture.Observations[3] with { ReplayOf = "evt_unseen" }, fixture.Observations[4]] }, "invalid_replay") &&
+        Has(fixture with { Observations = [checkout, fixture.Observations[1], fixture.Observations[2],
+            fixture.Observations[3] with { PaymentId = "ch_replacement" }, fixture.Observations[4]] }, "invalid_replay") &&
+        Has(fixture with { Observations = [checkout, fixture.Observations[1], fixture.Observations[2],
+            fixture.Observations[3] with { SettlementState = "settled" }, fixture.Observations[4]] }, "invalid_replay"),
+        "M08Rehearsal_ReplayMustMatchOriginalEventPaymentAndState");
+    var invalidReplay = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Observations = [checkout, fixture.Observations[1], fixture.Observations[2], replay,
+            replay with { EventId = "evt_invalid", ReplayOf = "evt_unseen" }, fixture.Observations[4]]
+    }));
+    check(!invalidReplay.OfflineChecksPassed && invalidReplay.ReplayObservations == 2 &&
+        invalidReplay.ReplayDisposition == "invalid_replay_quarantined" &&
+        invalidReplay.QuarantinedExceptions.Single().Code == "invalid_replay",
+        "M08Rehearsal_InvalidReplayAfterValidReplay_NeverReportsSafeIgnore");
+    var wrongScopeReplay = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Observations = [checkout, fixture.Observations[1], fixture.Observations[2],
+            replay with { InvoiceId = "inv_other" }, fixture.Observations[4]]
+    }));
+    check(!wrongScopeReplay.OfflineChecksPassed && wrongScopeReplay.ReplayDisposition == "invalid_replay_quarantined" &&
+        wrongScopeReplay.QuarantinedExceptions.Any(item => item.Code == "invalid_replay") &&
+        wrongScopeReplay.QuarantinedExceptions.Any(item => item.Code == "payment_link_scope"),
+        "M08Rehearsal_ReplayForWrongInvoice_IsInvalidAndQuarantined");
+    var earlyReplay = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Observations = [replay, .. fixture.Observations.Where(item => item.ReplayOf is null)]
+    }));
+    check(!earlyReplay.OfflineChecksPassed && earlyReplay.ReplayDisposition == "invalid_replay_quarantined",
+        "M08Rehearsal_ReplayBeforeCheckout_IsInvalid");
+    var missingReplayState = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Observations = [checkout with { SettlementState = null }, fixture.Observations[1], fixture.Observations[2],
+            replay with { SettlementState = null }, fixture.Observations[4]]
+    }));
+    check(!missingReplayState.OfflineChecksPassed && missingReplayState.ReplayDisposition == "invalid_replay_quarantined" &&
+        missingReplayState.QuarantinedExceptions.Any(item => item.Code == "checkout_evidence"),
+        "M08Rehearsal_ReplayCannotValidateMissingOriginalState");
+    var cancellation = fixture.Cancellation!;
+    check(Has(fixture with { Cancellation = cancellation with { InvoiceId = fixture.PaymentLink.InvoiceId } }, "cancellation_scope") &&
+        Has(fixture with { Cancellation = cancellation with { InvoiceState = "paid" } }, "cancellation_controls") &&
+        Has(fixture with { Cancellation = cancellation with { LinkState = "active" } }, "cancellation_controls") &&
+        Has(fixture with { Cancellation = cancellation with { RemainingUnpaidInvoices = 1 } }, "cancellation_controls") &&
+        Has(fixture with { Cancellation = cancellation with { PortalCanStartPayment = true } }, "cancellation_controls") &&
+        Has(fixture with { Cancellation = cancellation with { SubscriptionState = "paused" } }, "cancellation_controls"),
+        "M08Rehearsal_SettledInvoiceOrRemainingPayableShutdownPath_IsQuarantined");
+    check(Has(fixture with { Cancellation = cancellation with { InvoiceStateBeforeCancellation = "paid" } }, "cancellation_unpaid") &&
+        Has(fixture with { Cancellation = cancellation with { InvoiceStateBeforeCancellation = "void" } }, "cancellation_unpaid") &&
+        Has(fixture with { Cancellation = cancellation with { InvoiceStateBeforeCancellation = "draft" } }, "cancellation_unpaid") &&
+        !Has(fixture with { Cancellation = cancellation with { InvoiceStateBeforeCancellation = "uncollectible" } }, "cancellation_unpaid") &&
+        !Has(fixture with { Cancellation = cancellation with { InvoiceStateBeforeCancellation = "unpaid" } }, "cancellation_unpaid"),
+        "M08Rehearsal_CancellationRequiresExplicitUnpaidStartingState");
+    var fallback = fixture.Fallback!;
+    var failedFallback = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Fallback = fallback with { ScreenReaderStatus = "failed" }
+    }));
+    check(!failedFallback.OfflineChecksPassed && failedFallback.AccessibilityEvidenceStatus == "operator_reported_failed" &&
+        failedFallback.QuarantinedExceptions.Any(item => item.Code == "fallback_accessibility") &&
+        Has(fixture with { Fallback = fallback with { SameTerms = false } }, "fallback_controls") &&
+        Has(fixture with { Fallback = fallback with { AvailableBeforePayment = false } }, "fallback_controls"),
+        "M08Rehearsal_FallbackFailureOrUnequalTerms_IsQuarantined");
+    var passedFallback = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Fallback = fallback with { KeyboardStatus = "passed", ScreenReaderStatus = "passed" }
+    }));
+    check(passedFallback.OfflineChecksPassed && passedFallback.AccessibilityEvidenceStatus == "operator_reported_passed",
+        "M08Rehearsal_OperatorReportedAccessibility_IsNotIndependentlyProven");
+    var records = fixture.Reconciliation!;
+    var duplicateExport = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Reconciliation = records with { ProcessorItems = [.. records.ProcessorItems, records.ProcessorItems[0]] }
+    }));
+    check(!duplicateExport.OfflineChecksPassed &&
+        duplicateExport.QuarantinedExceptions.Any(item => item.Code == "duplicate_processor_transaction") &&
+        duplicateExport.Reconciliation!.Summary.SettledProcessorItemCount == 3,
+        "M08Rehearsal_ReplayedExportQuarantinesWithoutDoubleCounting");
+    var missingLinkage = records.ProcessorItems[0] with { InvoiceId = "inv_other" };
+    check(Has(fixture with { Reconciliation = records with { ProcessorItems = [missingLinkage, .. records.ProcessorItems.Skip(1)] } },
+        "reconciliation_payment_link"), "M08Rehearsal_OriginalPaymentMustTieToInvoice");
+    var extraCharge = new ProcessorItemizedRow("ch_fixture_extra", "charge", "settled", "USD", 10.00m, 0.00m,
+        records.ProcessorItems[0].OccurredAtUtc.AddMinutes(10), PayoutId: "po_fixture_extra", InvoiceId: fixture.PaymentLink.InvoiceId);
+    var extraPayout = new ProcessorPayout("po_fixture_extra", "settled", "USD", 10.00m, records.Payouts[0].InitiatedAtUtc);
+    var extraDeposit = new BankDepositEntry("dep_fixture_extra", "po_fixture_extra", "USD", 10.00m, records.BankDeposits[0].SettledAtUtc);
+    var extraLedger = new AccountingLedgerEntry("le_fixture_extra", "invoice_payment", "USD", 10.00m, 0.00m,
+        extraCharge.OccurredAtUtc, InvoiceId: fixture.PaymentLink.InvoiceId, ProcessorTransactionId: extraCharge.TransactionId,
+        InvoiceAmountDue: 100.00m, AuthorizedMilestonePartial: true);
+    var extraRecords = records with
+    {
+        ProcessorItems = [.. records.ProcessorItems, extraCharge],
+        Payouts = [.. records.Payouts, extraPayout],
+        BankDeposits = [.. records.BankDeposits, extraDeposit],
+        AccountingEntries = [.. records.AccountingEntries, extraLedger]
+    };
+    var extraSettled = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with { Reconciliation = extraRecords }));
+    check(!extraSettled.OfflineChecksPassed && extraSettled.Reconciliation!.Reconciled &&
+        extraSettled.QuarantinedExceptions.Single().Code == "reconciliation_payment_link",
+        "M08Rehearsal_ExtraSettledChargeForSameInvoice_IsQuarantinedEvenWithCompleteThreeWayTieOut");
+    var extraPendingRecords = records with
+    {
+        ProcessorItems = [.. records.ProcessorItems, extraCharge with { Status = "pending", PayoutId = null }],
+        AccountingEntries = [.. records.AccountingEntries, extraLedger with { Kind = "open_invoice", GrossAmount = 100.00m,
+            InvoiceAmountDue = null, AuthorizedMilestonePartial = false }]
+    };
+    var extraPending = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with { Reconciliation = extraPendingRecords }));
+    check(!extraPending.OfflineChecksPassed && extraPending.Reconciliation!.Reconciled &&
+        extraPending.QuarantinedExceptions.Single().Code == "reconciliation_payment_link",
+        "M08Rehearsal_ExtraPendingChargeForSameInvoice_IsQuarantinedEvenWithOpenInvoice");
+    var failedCharge = extraCharge with { Status = "failed", PayoutId = null };
+    var failedRecords = records with { ProcessorItems = [.. records.ProcessorItems, failedCharge] };
+    check(OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with { Reconciliation = failedRecords })).OfflineChecksPassed,
+        "M08Rehearsal_FailedChargeForSameInvoice_DoesNotCountAsAnotherPayment");
+    var otherInvoiceRecords = records with
+    {
+        ProcessorItems = [.. records.ProcessorItems, extraCharge with { InvoiceId = "inv_other" }],
+        Payouts = [.. records.Payouts, extraPayout],
+        BankDeposits = [.. records.BankDeposits, extraDeposit],
+        AccountingEntries = [.. records.AccountingEntries, extraLedger with { InvoiceId = "inv_other", InvoiceAmountDue = 10.00m,
+            AuthorizedMilestonePartial = false }]
+    };
+    check(OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with { Reconciliation = otherInvoiceRecords })).OfflineChecksPassed,
+        "M08Rehearsal_ChargeForDifferentInvoice_DoesNotCountAsDuplicate");
+    var currentPaidCancellation = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Reconciliation = otherInvoiceRecords, Cancellation = cancellation with { InvoiceId = "inv_other" }
+    }));
+    check(!currentPaidCancellation.OfflineChecksPassed && currentPaidCancellation.Reconciliation!.Reconciled &&
+        currentPaidCancellation.QuarantinedExceptions.Single().Code == "cancellation_paid_invoice",
+        "M08Rehearsal_CancellationInvoiceWithCurrentSettledCharge_IsQuarantinedEvenWhenThreeWayReconciles");
+    var priorPaidCancellation = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Reconciliation = records with { PriorSettledCharges = [new PriorSettledCharge("ch_prior_cancel",
+            cancellation.InvoiceId, "USD", 10.00m, PriorRefundedTotal: 10.00m)] }
+    }));
+    check(!priorPaidCancellation.OfflineChecksPassed && priorPaidCancellation.Reconciliation!.Reconciled &&
+        priorPaidCancellation.QuarantinedExceptions.Single().Code == "cancellation_paid_invoice",
+        "M08Rehearsal_CancellationInvoiceWithPriorSettledCharge_IsQuarantinedEvenIfRefunded");
+    var unrelatedPrior = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Reconciliation = records with { PriorSettledCharges = [new PriorSettledCharge("ch_prior_other", "inv_other", "USD", 10.00m)] }
+    }));
+    check(unrelatedPrior.OfflineChecksPassed && unrelatedPrior.Reconciliation!.Reconciled,
+        "M08Rehearsal_PriorSettledChargeForDifferentInvoice_DoesNotBlockCancellation");
+    var withoutReconciliation = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with { Reconciliation = null }));
+    check(withoutReconciliation.OfflineChecksPassed && withoutReconciliation.Reconciliation is null,
+        "M08Rehearsal_AbsentThreeWayIsNotClaimed");
+    var optionalAbsent = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Cancellation = null, Fallback = null, Reconciliation = null,
+        Observations = [.. fixture.Observations.Where(item => item.ReplayOf is null)]
+    }));
+    check(optionalAbsent.OfflineChecksPassed && optionalAbsent.ReplayDisposition == "no_replay_observed" &&
+        optionalAbsent.AccessibilityEvidenceStatus == "not_tested",
+        "M08Rehearsal_AbsentOptionalEvidenceIsNotClaimed");
+    var immediateSettlement = OperationsEvidence.VerifyPaymentRehearsalJson(Json(fixture with
+    {
+        Observations = [checkout with { SettlementState = "settled" }, fixture.Observations[1], fixture.Observations[2]]
+    }));
+    check(immediateSettlement.OfflineChecksPassed && immediateSettlement.CheckoutCompletions == 1,
+        "M08Rehearsal_ImmediatelySettledCheckoutNeedsNoReplacement");
+    check(Has(fixture with { Observations = [checkout with { InvoiceId = "inv_other" }, .. fixture.Observations.Skip(1)] }, "payment_link_scope") &&
+        Has(fixture with { Observations = [checkout with { LinkId = "link_other" }, .. fixture.Observations.Skip(1)] }, "payment_link_scope") &&
+        Has(fixture with { Observations = [checkout with { SettlementState = "failed" }, .. fixture.Observations.Skip(1)] }, "checkout_evidence") &&
+        Has(fixture with { Observations = [checkout with { PaymentId = null }, .. fixture.Observations.Skip(1)] }, "checkout_evidence") &&
+        Has(fixture with { Observations = [checkout with { EventId = null }, .. fixture.Observations.Skip(1)] }, "checkout_evidence"),
+        "M08Rehearsal_WrongInvoiceLinkOrIncompleteCheckout_IsQuarantined");
+    check(Has(fixture with { Fallback = fallback with { KeyboardStatus = "failed" } }, "fallback_accessibility") &&
+        Has(fixture with { Cancellation = cancellation with { LinkId = fixture.PaymentLink.LinkId } }, "cancellation_scope"),
+        "M08Rehearsal_KeyboardFailureOrSameCancellationLink_IsQuarantined");
+
+    foreach (var invalid in new[]
+    {
+        "null",
+        "{}",
+        Json(fixture with { Repo = "other/repo" }),
+        Json(fixture with { Environment = "live" }),
+        Json(fixture with { Observations = [] }),
+        Json(fixture with { Reconciliation = records with { Environment = "sandbox" } }),
+        Json(fixture with { PaymentLink = fixture.PaymentLink with { ConfiguredPaymentLimit = -1 } }),
+        Json(fixture with { PaymentLink = fixture.PaymentLink with { Currency = "EUR" } }),
+        Json(fixture with { Observations = [checkout with { EventId = "bad id" }, .. fixture.Observations.Skip(1)] }),
+        Json(fixture with { Observations = [checkout with { PaymentId = "bad id" }, .. fixture.Observations.Skip(1)] }),
+        Json(fixture with { Observations = [checkout, fixture.Observations[3] with { ReplayOf = "bad id" }] }),
+        Json(fixture with { Cancellation = cancellation with { InvoiceId = "bad id" } }),
+        Json(fixture with { Cancellation = cancellation with { LinkId = "bad id" } }),
+        Json(fixture with { Cancellation = cancellation with { RemainingUnpaidInvoices = -1 } }),
+        Json(fixture with { Cancellation = cancellation with { InvoiceStateBeforeCancellation = "unknown" } }),
+        raw.Replace("\"invoiceStateBeforeCancellation\": \"open\",", ""),
+        Json(fixture with { Fallback = fallback with { Method = "card" } }),
+        Json(fixture with { Fallback = fallback with { KeyboardStatus = "other" } }),
+        Json(fixture with { Fallback = fallback with { ScreenReaderStatus = "other" } }),
+        raw.Replace("\"configuredPaymentLimit\": 1", "\"configuredPaymentLimit\": 1, \"unexpected\": true"),
+        raw.Replace("\"settlementState\": \"pending\"", "\"settlementState\": \"charged\"").Replace("\"kind\": \"checkout_completed\"", "\"kind\": \"unknown\"")
+    })
+    {
+        var rejected = false;
+        try { OperationsEvidence.VerifyPaymentRehearsalJson(invalid); }
+        catch (JsonException) { rejected = true; }
+        check(rejected, "M08Rehearsal_StrictScopeAndSchema_RejectsInvalidInput");
+    }
+
+    var guarded = false;
+    try { OperationsEvidence.VerifyPaymentRehearsalJson(raw.Replace("inv_fixture_paid", "Bearer " + "fixture_not_a_credential")); }
+    catch (InvalidOperationException error)
+    {
+        guarded = error.Message.Contains("SEV-1", StringComparison.Ordinal) &&
+            !error.Message.Contains("fixture_not_a_credential", StringComparison.Ordinal);
+    }
+    check(guarded, "M08Rehearsal_CredentialGuard_IsSharedAndDoesNotEcho");
+
+    var directory = Path.Combine(Path.GetTempPath(), "jamula-m08-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(directory);
+    try
+    {
+        var input = Path.Combine(directory, "input.json");
+        await File.WriteAllTextAsync(input, raw);
+        var start = new System.Diagnostics.ProcessStartInfo("dotnet")
+        {
+            WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true,
+            UseShellExecute = false, CreateNoWindow = true
+        };
+        start.ArgumentList.Add(typeof(GitHub).Assembly.Location);
+        start.ArgumentList.Add("--verify-payment-rehearsal");
+        start.ArgumentList.Add(input);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        using var output = JsonDocument.Parse(await stdout);
+        check(process.ExitCode == 0 && (await stderr).Length == 0 &&
+            output.RootElement.GetProperty("offlineChecksPassed").GetBoolean() &&
+            output.RootElement.GetProperty("accessibilityEvidenceStatus").GetString() == "not_tested",
+            "M08Rehearsal_Cli_ExitZeroAndExplicitlyNotTestedExternalEvidence");
+        await File.WriteAllTextAsync(input, Json(fixture with { PaymentLink = fixture.PaymentLink with { ConfiguredPaymentLimit = 0 } }));
+        var quarantineOut = new StringWriter();
+        var quarantineErr = new StringWriter();
+        check(await OperationsEvidence.RunVerifyPaymentRehearsalCliAsync(input, options, quarantineOut, quarantineErr) == 1 &&
+            quarantineOut.ToString().Contains("payment_link_limit", StringComparison.Ordinal) && quarantineErr.ToString().Length == 0,
+            "M08Rehearsal_Cli_QuarantineExitsOneWithStructuredOutput");
+        var failureOut = new StringWriter();
+        var failureErr = new StringWriter();
+        check(await OperationsEvidence.RunVerifyPaymentRehearsalCliAsync(Path.Combine(directory, "missing.json"),
+            options, failureOut, failureErr) == 1 && failureOut.ToString().Length == 0 &&
+            failureErr.ToString().Contains("M08 payment rehearsal verification failed", StringComparison.Ordinal),
+            "M08Rehearsal_Cli_MissingFileFailsClosed");
+        await File.WriteAllTextAsync(input, raw.Replace("inv_fixture_paid", "Bearer " + "fixture_not_a_credential"));
+        var guardedOut = new StringWriter();
+        var guardedErr = new StringWriter();
+        check(await OperationsEvidence.RunVerifyPaymentRehearsalCliAsync(input, options, guardedOut, guardedErr) == 1 &&
+            guardedOut.ToString().Length == 0 && guardedErr.ToString().Contains("SEV-1", StringComparison.Ordinal) &&
+            !guardedErr.ToString().Contains("fixture_not_a_credential", StringComparison.Ordinal),
+            "M08Rehearsal_Cli_GuardFailsClosedWithoutEchoing");
+    }
+    finally { Directory.Delete(directory, recursive: true); }
+}
 
 static async Task VerifyM04PaymentReconciliationAsync(Action<bool, string> check)
 {
