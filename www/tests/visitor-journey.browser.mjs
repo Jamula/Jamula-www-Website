@@ -21,7 +21,7 @@ function executablePath() {
   return undefined;
 }
 
-async function openHome(browser, origin, options) {
+async function openPage(browser, origin, options, path = "/") {
   const context = await browser.newContext(options);
   const external = [];
   await context.route("**/*", (route) => {
@@ -31,13 +31,13 @@ async function openHome(browser, origin, options) {
     return route.abort("blockedbyclient");
   });
   const page = await context.newPage();
-  const response = await page.goto(`${origin}/`, { waitUntil: "load" });
+  const response = await page.goto(`${origin}${path}`, { waitUntil: "load" });
   assert.equal(response.status(), 200);
   return { context, page, external };
 }
 
 async function visibleInquiry(page) {
-  const inquiry = page.getByRole("link", { name: inquiryName, exact: true });
+  const inquiry = page.getByRole("main").getByRole("link", { name: inquiryName, exact: true });
   assert.equal(await inquiry.count(), 1);
   assert.equal(await inquiry.getAttribute("href"), `mailto:${email}`);
   assert.equal(await inquiry.isVisible(), true);
@@ -59,17 +59,31 @@ async function visibleInquiry(page) {
   return inquiry;
 }
 
+async function navigationInquiry(page) {
+  const navigation = page.getByRole("navigation", { name: "Primary navigation" });
+  const link = navigation.getByRole("link", { name: inquiryName, exact: true });
+  assert.equal(await link.count(), 1);
+  assert.equal(await link.getAttribute("href"), "/#contact");
+  assert.equal(await link.isVisible(), true);
+  return link;
+}
+
 async function focusDetails(locator) {
   const read = () =>
     locator.evaluate((element) => {
       getComputedStyle(element);
       const rect = element.getBoundingClientRect();
       const style = getComputedStyle(element);
+      const outlineWidth = parseFloat(style.outlineWidth);
+      const outlineOffset = parseFloat(style.outlineOffset);
       return {
         active: element === document.activeElement,
         focusVisible: element.matches(":focus-visible"),
         outline: style.outlineStyle,
-        outlineWidth: parseFloat(style.outlineWidth),
+        outlineWidth,
+        outlineOffset,
+        outlineExtent:
+          style.outlineStyle === "none" ? 0 : Math.max(0, outlineWidth + outlineOffset),
         x: rect.x,
         right: rect.right,
         y: rect.y,
@@ -80,11 +94,20 @@ async function focusDetails(locator) {
     });
   const deadline = Date.now() + 3000;
   let focus = await read();
-  while (Date.now() < deadline && (focus.y < 0 || focus.bottom > focus.viewportHeight)) {
+  while (Date.now() < deadline && !focusOutlineInsideViewport(focus)) {
     await new Promise((resolve) => setTimeout(resolve, 50));
     focus = await read();
   }
   return focus;
+}
+
+function focusOutlineInsideViewport(focus) {
+  return (
+    focus.x - focus.outlineExtent >= 0 &&
+    focus.right + focus.outlineExtent <= focus.viewportWidth &&
+    focus.y - focus.outlineExtent >= 0 &&
+    focus.bottom + focus.outlineExtent <= focus.viewportHeight
+  );
 }
 
 function assertVisibleFocus(focus) {
@@ -92,8 +115,12 @@ function assertVisibleFocus(focus) {
   assert.equal(focus.focusVisible, true);
   assert.notEqual(focus.outline, "none");
   assert.ok(focus.outlineWidth >= 2, JSON.stringify(focus));
-  assert.ok(focus.x >= 0 && focus.right <= focus.viewportWidth, JSON.stringify(focus));
-  assert.ok(focus.y >= 0 && focus.bottom <= focus.viewportHeight, JSON.stringify(focus));
+  assert.ok(focus.outlineOffset >= 0, JSON.stringify(focus));
+  assert.ok(focus.outlineExtent >= focus.outlineWidth, JSON.stringify(focus));
+  assert.ok(
+    focusOutlineInsideViewport(focus),
+    `focus outline is outside the viewport: ${JSON.stringify(focus)}`
+  );
 }
 
 test("homepage offers and inquiry are reachable with keyboard, no JavaScript, and 320 CSS pixels", async (t) => {
@@ -120,7 +147,7 @@ test("homepage offers and inquiry are reachable with keyboard, no JavaScript, an
       { width: 320, height: 640 },
     ]) {
       await t.test(`${viewport.width} CSS pixels: keyboard from initial focus`, async () => {
-        const { context, page, external } = await openHome(browser, server.origin, {
+        const { context, page, external } = await openPage(browser, server.origin, {
           viewport,
           javaScriptEnabled: true,
           reducedMotion: "reduce",
@@ -140,11 +167,12 @@ test("homepage offers and inquiry are reachable with keyboard, no JavaScript, an
             await page.keyboard.press("Tab");
             const name = await page.evaluate(() => document.activeElement.textContent.trim());
             tabStops.push(name);
-            if (name === inquiryName) break;
+            if (await inquiry.evaluate((element) => element === document.activeElement)) break;
           }
           assert.deepEqual(tabStops, [
             "Skip to main content",
             "Jamula",
+            inquiryName,
             "The engagement",
             "Services",
             "Approach",
@@ -171,7 +199,7 @@ test("homepage offers and inquiry are reachable with keyboard, no JavaScript, an
       });
 
       await t.test(`${viewport.width} CSS pixels: no-JavaScript fallback and reflow`, async () => {
-        const { context, page, external } = await openHome(browser, server.origin, {
+        const { context, page, external } = await openPage(browser, server.origin, {
           viewport,
           javaScriptEnabled: false,
         });
@@ -211,6 +239,85 @@ test("homepage offers and inquiry are reachable with keyboard, no JavaScript, an
           await context.close();
         }
       });
+
+      await t.test(
+        `${viewport.width} CSS pixels: primary contact shortcut with and without JavaScript`,
+        async () => {
+          for (const javaScriptEnabled of [true, false]) {
+            const { context, page, external } = await openPage(browser, server.origin, {
+              viewport,
+              javaScriptEnabled,
+              reducedMotion: "reduce",
+            });
+            try {
+              const shortcut = await navigationInquiry(page);
+              const inquiry = await visibleInquiry(page);
+              await page.keyboard.press("Tab");
+              await page.keyboard.press("Tab");
+              await page.keyboard.press("Tab");
+              assertVisibleFocus(await focusDetails(shortcut));
+              await page.keyboard.press("Enter");
+              await page.waitForURL(`${server.origin}/#contact`);
+              await page.waitForFunction(() => document.activeElement.id === "contact");
+              const focus = await focusDetails(inquiry);
+              assertVisibleFocus(focus);
+              assert.equal(focus.outlineExtent, focus.outlineWidth + focus.outlineOffset);
+              assert.throws(
+                () => assertVisibleFocus({ ...focus, y: 0 }),
+                /focus outline is outside the viewport/
+              );
+              assert.throws(
+                () => assertVisibleFocus({ ...focus, x: 0 }),
+                /focus outline is outside the viewport/
+              );
+              const fallback = await page.locator(".next__email").boundingBox();
+              assert.ok(fallback?.y >= 0 && fallback.y + fallback.height <= viewport.height);
+              assert.equal(
+                await page.evaluate(
+                  () => document.documentElement.scrollWidth <= window.innerWidth
+                ),
+                true
+              );
+              if (javaScriptEnabled) {
+                const activated = [];
+                await page.exposeFunction("recordInquiryActivation", (href) =>
+                  activated.push(href)
+                );
+                await inquiry.evaluate((element) => {
+                  element.addEventListener("click", (event) => {
+                    event.preventDefault();
+                    window.recordInquiryActivation(element.href);
+                  });
+                });
+                await page.keyboard.press("Enter");
+                assert.deepEqual(activated, [`mailto:${email}`]);
+              }
+              assert.deepEqual(external, []);
+              // Start without an earlier /#contact entry that could restore focus from history.
+              const crossDocument = await openPage(
+                browser,
+                server.origin,
+                { viewport, javaScriptEnabled, reducedMotion: "reduce" },
+                "/tech/"
+              );
+              try {
+                await (await navigationInquiry(crossDocument.page)).click();
+                await crossDocument.page.waitForURL(`${server.origin}/#contact`);
+                await crossDocument.page.waitForLoadState("load");
+                await crossDocument.page.waitForFunction(
+                  () => document.activeElement.id === "contact"
+                );
+                assertVisibleFocus(await focusDetails(await visibleInquiry(crossDocument.page)));
+                assert.deepEqual(crossDocument.external, []);
+              } finally {
+                await crossDocument.context.close();
+              }
+            } finally {
+              await context.close();
+            }
+          }
+        }
+      );
     }
   } finally {
     await browser?.close();

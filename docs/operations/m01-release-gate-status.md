@@ -1,6 +1,6 @@
 # M01.99 Release-Gate Status
 
-**Snapshot:** `2026-12-12 UTC`, with GA4 automated evidence through `2026-12-13 UTC` and M01 dependency/evidence reconciliation through `2026-12-21 UTC`; [#180](https://github.com/Jamula/Jamula-www-Website/issues/180) remains **open**.
+**Snapshot:** `2026-12-12 UTC` historical gate evidence, with GA4 automated evidence through `2026-12-13 UTC` and M01 dependency/evidence reconciliation and the current public read-only verification on `2026-12-21 UTC`; [#180](https://github.com/Jamula/Jamula-www-Website/issues/180) remains **open**.
 **Scope:** This status matrix summarizes repository, live-service, owner/account, and authorization evidence for the `M01` human gate. It does not replace linked issue ledgers or create approval. The [current milestone map](../roadmap/current-roadmap.md#independent-product-outcome-milestones-2026-12-19-utc) separates M01 contact/buyer trust (`#180`, `#181`, `#209`, `#254` manual visitor journey) from M09 Search Console (`#94`) and M10 GA4 (`#95`). The `#94`/`#95` rows below are preserved as evidence history, not M01 prerequisites; M06 rollback/dependency safety and M07 short links are also independent.
 
 ## Authority boundary
@@ -59,3 +59,35 @@ For `#43-F-002`, the required reviews are Fact Checker, Legal researcher, Respon
 The repository-side gate is review-ready when this document is included in a stable, independently reviewed delivery head. The remaining blockers are not repository TODOs: they are explicit owner/account/counsel evidence and a final exact-SHA decision. Attach evidence to the cited issue, update this matrix with the new evidence date and limitation, and only then ask Cyrus to approve or reject the final full head.
 
 Do not use the current live deployment, passing CI, a merged PR, an issue assignment, or the presence of this matrix as a substitute for that approval.
+
+## Current public read-only verification (`2026-12-21 UTC`)
+
+- The public `/release.json` returned `200` on `https://jamula.net`,
+  `https://www.jamula.net`, `https://jamula.com` and `https://www.jamula.com`.
+  All four returned version `0.1.1`, revision
+  `45d9c74d206d79a1256998d2b90e7745d3b36c73`, run `50703568222`, attempt `1`.
+  The [GitHub release `v0.1.1`](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.1)
+  was published `2026-12-21T00:54:03Z` and contains the immutable `.zip` and
+  `.zip.sha256` assets. The homepage on `https://jamula.net/` returned `200`
+  and contained the current contact label. All four HTTPS hosts also returned
+  `200` for `/`, `/robots.txt` and `/sitemap-index.xml`, canonical
+  `https://jamula.net/` on `/`, and `404` for `/__m01_gate_probe__`. These
+  are public technical observations, not Cyrus's exact-SHA acceptance or new
+  dispatch authority.
+- Public DNS for `jamula.net` and `jamula.com` returned Microsoft 365 MX
+  targets `jamula-net.mail.protection.outlook.com` and
+  `jamula-com.mail.protection.outlook.com` respectively. Independent
+  [Google Public DNS](https://dns.google/resolve?name=_dmarc.jamula.net&type=TXT)
+  and [the `.com` equivalent](https://dns.google/resolve?name=_dmarc.jamula.com&type=TXT)
+  returned status `3` (`NXDOMAIN`) and no TXT answers for either `_dmarc` name.
+  This is not proof of mailbox delivery or absence of a private DMARC setup;
+  it is public DNS evidence only. No DNS, mailbox, live email or account change
+  was attempted.
+- `#181` and `#209` are closed by merged [PR #274](https://github.com/Jamula/Jamula-www-Website/pull/274),
+  but their comments and PR do not provide live mailbox delivery/authentication
+  evidence or close the external dependency for `#180`. Do not reopen them
+  without explicit instruction; the owner must attach any missing evidence
+  to `#180` (and reference the closed issues). `#254` remains open for
+  independent visitor and manual AT/reflow evidence; its [current evidence
+  packet](../experience/visitor-inquiry-evidence.md) records the separately
+  identified direct-navigation gap and focused repository remediation.

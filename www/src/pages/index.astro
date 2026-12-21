@@ -211,7 +211,7 @@ const organizationStructuredData = {
           <a href="#synthesis">Re-read how the three disciplines combine</a>
         </p>
         <p class="next__action">
-          <a href={`mailto:${baseline.inquiryEmail}`} data-analytics-contact>
+          <a id="contact" href={`mailto:${baseline.inquiryEmail}`} data-analytics-contact>
             Contact {baseline.operatorName}
           </a>
         </p>
@@ -479,6 +479,7 @@ const organizationStructuredData = {
     display: inline-block;
     min-height: 44px;
     padding-block: var(--j-space-2);
+    scroll-margin-block: var(--j-space-4);
     border-block-end: 2px solid var(--j-ochre);
     color: var(--j-deep);
     font-size: var(--j-text-lg);

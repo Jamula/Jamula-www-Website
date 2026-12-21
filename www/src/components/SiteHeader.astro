@@ -1,3 +1,9 @@
+---
+import { loadApprovedPublicationManifest } from "../lib/publication-manifest.ts";
+
+const { baseline } = loadApprovedPublicationManifest();
+---
+
 <header class="site-header">
   <div class="site-header__inner">
     <a class="site-header__brand" href="/" aria-label="Jamula — go to home page">
@@ -7,6 +13,9 @@
 
     <nav aria-label="Primary navigation">
       <ul class="site-header__nav" role="list">
+        <li>
+          <a href="/#contact">Contact {baseline.operatorName}</a>
+        </li>
         <li>
           <a href="/#synthesis">The engagement</a>
         </li>

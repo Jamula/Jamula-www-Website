@@ -4,31 +4,33 @@
 
 **Date:** `2026-12-21 UTC`
 
-**Candidate:** `e017603569d738c48d4da210504c82b55c93ae15` (the source tested here, not an owner approval or a new deployment)
+**Candidate:** Historical baseline `e017603569d738c48d4da210504c82b55c93ae15`; current implementation and fixture are tracked on [PR #278](https://github.com/Jamula/Jamula-www-Website/pull/278), whose head is the exact candidate, not an owner approval or a new deployment.
 
 **Scope:** Current owner-approved homepage and direct-email path; J-01 and the applicable current J-02 direct-email path in [acceptance journeys](acceptance-journeys.md). The historical contact-form/anti-spam fixture is out of scope.
 
 ## Repository-side evidence
 
-The candidate homepage and publication manifest are byte-identical to live
+The historical candidate homepage and publication manifest were byte-identical to live
 [`v0.1.0`](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
 (`e753976bed605d3a59a1d971a57ff6f678e43a37`). The Git blobs are
 `eb8d6b8ed64dd6e8e822d9c751f3d10999b3b861` (`www/src/pages/index.astro`) and
 `7bf45adae310d4d6222edbd701b37ac81c3f1f51` (`www/src/content/publication-manifest.json`).
 The [manifest](../../www/src/content/publication-manifest.json) binds the visible
 link and fallback to `spam@jamula.net`; the link name is `Contact Jamula, Inc.`
-This establishes the tested source and published wording, not mailbox delivery.
+This establishes the historical tested source and published wording, not mailbox
+delivery or parity with the current PR. The [release gate](../operations/m01-release-gate-status.md)
+records the current public release separately.
 
 The opt-in [Chromium fixture](../../www/tests/visitor-journey.browser.mjs) ran
 against a loopback static server with external browser requests blocked and
 Chromium `160.0.4443.27` (installed Microsoft Edge executable; no manual
-assistive technology). It passed `5/5` Node tests, including:
+assistive technology). The current fixture passed `7/7` Node tests, including:
 
 | Fixture | Observed result |
 | --- | --- |
-| `1280x720` and `320x640` CSS pixels, JavaScript enabled, reduced motion | From a fresh page, the first Tab focused `Skip to main content` with visible outline; Enter targeted `main-content`. In a new navigation, Tab order reached `Contact Jamula, Inc.` after the header links and lower-commitment re-read link; the inquiry had visible focus. Enter activated the expected `mailto:spam@jamula.net` only inside an intercepted click; no mail was sent. |
-| `1280x720` and `320x640` CSS pixels, JavaScript disabled | The `h1` exposed `AI strategy.`, `Custom software.`, and `Cloud consulting.`; the unique named inquiry link and the visible copyable `spam@jamula.net` fallback matched the manifest. The no-script analytics-off notice was visible, consent controls were hidden, and keyboard navigation reached skip/main and the inquiry with visible focus. No horizontal document overflow was observed. |
-| `320` CSS pixels | This is a 400%-equivalent reflow viewport, not an actual browser zoom test. The fixture checks link/fallback visibility, focus, and document overflow; it does not claim full manual reflow or WCAG conformance. |
+| `1280x720` and `320x640` CSS pixels, JavaScript enabled, reduced motion | From a fresh page, Tab focused `Skip to main content`, then `Jamula`, then `Contact Jamula, Inc.` in primary navigation. Enter on the shortcut targeted and visibly focused the existing inquiry link; Enter there activated `mailto:spam@jamula.net` only inside an intercepted click. The sequential homepage path still reaches the same link after the other header links and the re-read link. No mail was sent. |
+| `1280x720` and `320x640` CSS pixels, JavaScript disabled | The `h1` exposed `AI strategy.`, `Custom software.`, and `Cloud consulting.`; the shortcut and inquiry use the same approved name, and the copyable fallback matched the manifest. The no-script analytics-off notice was visible, consent controls were hidden, and the keyboard shortcut focused the existing inquiry with its complete outline visible. No horizontal document overflow was observed. |
+| `1280x720` and `320x640` CSS pixels, JavaScript both enabled and disabled | From `/tech/` in a fresh browser context, the header shortcut reached `/#contact` and focused the inquiry after the destination loaded. The `320` CSS-pixel viewport is 400%-equivalent reflow, not manual browser zoom; it checks link/fallback visibility, the complete focus outline and document overflow, not manual reflow or WCAG conformance. |
 
 Run from the repository root after `npm --prefix www ci` and `npm --prefix www run build`:
 
@@ -44,7 +46,8 @@ loopback-only Playwright request routing. The existing
 runs it in its `--network=none` container alongside the existing automated
 WCAG/CLS checks. The related static tests are
 `node --test www/tests/homepage-contact.test.mjs www/tests/verify-wcag-cls.test.mjs`;
-they passed `10/10` on the same candidate. No external email, live account,
+the historical baseline passed `10/10`; the current focused static suite is
+recorded on the PR. No external email, live account,
 analytics, or personal data was used.
 
 ## Outstanding issue gates
@@ -61,3 +64,25 @@ The fixture and this packet do not replace the independently reviewed manual
 evidence or Cyrus's phase disposition. The existing [production readiness
 record](../operations/production-readiness.md) retains its separate automated
 gate and limitations; do not duplicate it as manual evidence.
+
+## Direct inquiry navigation gap and remediation
+
+The primary navigation did not expose a direct inquiry route: a visitor had to
+reach the end of the homepage or know the section order. The existing automated
+fixture found the contact only after the header links and the lower-commitment
+re-read link. The focused remediation reuses the already published visible
+label `Contact Jamula, Inc.` as the first primary-navigation link and targets
+the existing `mailto:` link through `/#contact`. The email, plain-text fallback
+and analytics tracking are unchanged. The native fragment focuses the existing
+link without JavaScript; scroll spacing keeps its outline clear of the viewport
+edge at 320 CSS pixels. From another page the header still links to the home
+inquiry target.
+
+The browser fixture now checks the shortcut in Chromium at `1280x720` and
+`320x640` CSS pixels, with JavaScript both enabled and disabled, and verifies
+visible focus on the inquiry after Enter. It also starts directly at `/tech/`
+in a fresh browser context and verifies that the same navigation link focuses
+the inquiry after the destination document loads, without relying on prior
+history restoration. The email activation remains intercepted in the fixture;
+no email is sent. These checks are not independent visitor or manual
+assistive-technology evidence and do not close `#254`.
