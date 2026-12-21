@@ -104,6 +104,27 @@ separate and do not measure real Edge behavior.
 
 ## Collecting reports
 
+During the migration to GitHub Code Quality, Required PR Validation keeps the
+custom thresholds and exports the validated inventory as three
+repository-relative, line-only Cobertura reports:
+
+```powershell
+node scripts/coverage/gate.mjs artifacts/coverage artifacts/coverage/summary.json --native
+```
+
+The `publish-code-coverage` job uploads those reports for same-repository PRs
+and for pushes to `main`, using standard GitHub-hosted runners. The PR upload
+checks that the tested merge tree matches the head commit; update the PR branch
+if the trees differ. Test execution stays in a separate read-only job. The
+write-scoped job only downloads XML and runs the pinned GitHub uploader; fork
+PRs stay on the read-only custom validation path.
+
+The native rule evaluates aggregate line coverage only and does not block on
+missing reports. Before retiring the custom threshold, verify that GitHub
+ingests all three reports for the PR head and the default branch and require
+the upload check. Keep a required read-only coverage fallback for forks, which
+the GitHub uploader does not support.
+
 From the repository root in PowerShell, create isolated report directories:
 
 ```powershell

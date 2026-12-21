@@ -3,12 +3,14 @@ name: Required PR Validation
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -31,6 +33,7 @@ jobs:
           persist-credentials: false
 
       - name: Detect website changes
+        if: github.event_name == 'pull_request'
         id: changes
         shell: bash
         env:
@@ -211,6 +214,57 @@ jobs:
           {
             echo "### First-party 95% line / 90% branch coverage gate"
             echo '```'
-            node scripts/coverage/gate.mjs artifacts/coverage artifacts/coverage/summary.json
+            node scripts/coverage/gate.mjs artifacts/coverage artifacts/coverage/summary.json --native
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Confirm tested tree matches the coverage upload commit
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        working-directory: .
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: git diff --exit-code --stat "$PR_HEAD_SHA" HEAD
+
+      - name: Stage validated Cobertura reports
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-code-coverage
+          path: artifacts/coverage/native/*.xml
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-code-coverage:
+    name: publish-code-coverage
+    needs: required-pr-validation
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      code-quality: write
+    steps:
+      - name: Download validated Cobertura reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-code-coverage
+          path: coverage
+
+      - name: Publish C# coverage
+        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
+        with:
+          file: coverage/csharp.xml
+          language: C#
+          label: jamula/csharp
+
+      - name: Publish JavaScript coverage
+        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
+        with:
+          file: coverage/javascript.xml
+          language: JavaScript
+          label: jamula/javascript
+
+      - name: Publish TypeScript coverage
+        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
+        with:
+          file: coverage/typescript.xml
+          language: TypeScript
+          label: jamula/typescript

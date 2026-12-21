@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
   evaluateCoverage,
+  formatNativeCobertura,
   formatReport,
   loadValidatedSourceContents,
 } from "./gate.mjs";
@@ -97,6 +98,63 @@ const monitorReports = () =>
   new Map([
     ["monitor.xml", classReport("scripts/monitor/Program.cs", [1], [[1, 1]])],
   ]);
+
+test("NativeCoverage_UsesInventoryPathsAndCountsEachExecutableLineOnce", () => {
+  const source = "src/example&demo.cs";
+  const nativeSources = new Map();
+  const result = evaluateCoverage(
+    inventory([component("app", [source], ["app.xml"])]),
+    new Map([
+      [
+        "app.xml",
+        sourceReport("example&amp;demo.cs", ["src"]).replace(
+          "</lines>",
+          '<line number="1" hits="0"/><line number="3" hits="0"/></lines>',
+        ),
+      ],
+    ]),
+    repositoryRoot,
+    new Map(),
+    nativeSources,
+  );
+  assert.equal(result.components[0].sources[0].path, source);
+  nativeSources.set("www/astro.config.ts", [{ number: 5, covered: true }]);
+  nativeSources.set("src/tool.mjs", [{ number: 8, covered: false }]);
+  nativeSources.set("src/browser.js", [{ number: 1, covered: true }]);
+
+  const reports = formatNativeCobertura(nativeSources);
+  assert.deepEqual([...reports.keys()], ["csharp", "typescript", "javascript"]);
+  const csharp = reports.get("csharp");
+  assert.match(csharp, /filename="src\/example&amp;demo\.cs"/);
+  assert.match(csharp, /lines-covered="2" lines-valid="3"/);
+  assert.match(
+    csharp,
+    /<lines><line number="1" hits="1"\/><line number="2" hits="1"\/><line number="3" hits="0"\/><\/lines>/,
+  );
+  assert.match(reports.get("typescript"), /filename="www\/astro\.config\.ts"/);
+  const javascript = reports.get("javascript");
+  assert.match(javascript, /lines-covered="1" lines-valid="2"/);
+  assert.match(javascript, /filename="src\/tool\.mjs"/);
+  assert.match(javascript, /filename="src\/browser\.js"/);
+});
+
+test("NativeCoverage_RejectsUnidentifiedOrInvalidLineMeasurements", () => {
+  const coveredLine = { number: 1, covered: true };
+  for (const [filename, lines, message] of [
+    ["src/app.txt", [coveredLine], /Unsupported coverage language/],
+    [
+      "src/app.cs",
+      [{ ...coveredLine, number: 0 }],
+      /Invalid coverage line number/,
+    ],
+    ["src/app.cs", [], /No covered or uncovered lines/],
+  ]) {
+    assert.throws(
+      () => formatNativeCobertura(new Map([[filename, lines]])),
+      message,
+    );
+  }
+});
 
 test("CoverageGate_ValidatesExactMonitorMetadataWithoutInventingCounts", () => {
   for (const content of [
@@ -1614,7 +1672,7 @@ test("CoverageGate_CLIReportsUsageAndWritesFailClosedSummary", async () => {
   try {
     const result = spawnSync(
       process.execPath,
-      [gatePath, directory, summaryPath],
+      [gatePath, directory, summaryPath, "--native"],
       { encoding: "utf8", cwd: directory },
     );
     assert.equal(result.status, 1);
@@ -1629,6 +1687,10 @@ test("CoverageGate_CLIReportsUsageAndWritesFailClosedSummary", async () => {
       metadataPath,
     );
     assert.ok(!summary.errors.some((item) => item.includes(metadataPath)));
+    await assert.rejects(
+      readFile(path.join(directory, "native", "csharp.xml"), "utf8"),
+      { code: "ENOENT" },
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -380,6 +380,7 @@ export function evaluateCoverage(
   reports,
   rootPath = repositoryRoot,
   sourceContents = new Map(),
+  nativeSources,
 ) {
   const root = sourcePath(rootPath);
   if (!root.absolute)
@@ -682,6 +683,10 @@ export function evaluateCoverage(
       for (const measuredClass of sourceClasses) {
         addClass(sourceCounts, measuredClass);
       }
+      nativeSources?.set(
+        source,
+        sourceClasses.flatMap((measuredClass) => measuredClass.lines),
+      );
       Object.assign(sourceCounts, {
         path: source,
         linePercent: percentage(
@@ -788,6 +793,72 @@ export function evaluateCoverage(
   };
 }
 
+function xmlAttribute(value) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+export function formatNativeCobertura(sources) {
+  const languages = new Map([
+    [".cs", "csharp"],
+    [".js", "javascript"],
+    [".mjs", "javascript"],
+    [".ts", "typescript"],
+  ]);
+  const groups = new Map();
+  for (const [filename, measurements] of sources) {
+    const language = languages.get(path.extname(filename));
+    if (!language)
+      throw new Error(`Unsupported coverage language: ${filename}`);
+
+    const lines = new Map();
+    for (const { number, covered } of measurements) {
+      if (!Number.isSafeInteger(number) || number < 1) {
+        throw new Error(`Invalid coverage line number: ${filename}`);
+      }
+      lines.set(number, lines.get(number) || covered);
+    }
+    if (!lines.size)
+      throw new Error(`No covered or uncovered lines: ${filename}`);
+
+    if (!groups.has(language)) {
+      groups.set(language, { covered: 0, valid: 0, classes: [] });
+    }
+    const group = groups.get(language);
+    const covered = [...lines.values()].filter(Boolean).length;
+    group.covered += covered;
+    group.valid += lines.size;
+    const entries = [...lines]
+      .sort(([a], [b]) => a - b)
+      .map(
+        ([number, hit]) => `<line number="${number}" hits="${hit ? 1 : 0}"/>`,
+      )
+      .join("");
+    const name = xmlAttribute(filename);
+    group.classes.push(
+      `<class name="${name}" filename="${name}" line-rate="${covered / lines.size}" branch-rate="0" complexity="0"><methods/><lines>${entries}</lines></class>`,
+    );
+  }
+
+  return new Map(
+    [...groups].map(([language, { covered, valid, classes }]) => {
+      const rate = covered / valid;
+      return [
+        language,
+        `<?xml version="1.0" encoding="utf-8"?>
+<coverage line-rate="${rate}" lines-covered="${covered}" lines-valid="${valid}" branch-rate="0" branches-covered="0" branches-valid="0" complexity="0" version="1.0" timestamp="0">
+<sources/><packages><package name="${language}" line-rate="${rate}" branch-rate="0" complexity="0"><classes>
+${classes.join("\n")}
+</classes></package></packages></coverage>
+`,
+      ];
+    }),
+  );
+}
+
 export function formatReport(report) {
   const lines = ["Component | Lines | Branches | Result"];
   for (const component of report.components) {
@@ -864,9 +935,11 @@ export async function loadValidatedSourceContents(
 }
 
 async function main(args) {
+  const nativeSources = args.at(-1) === "--native" ? new Map() : undefined;
+  if (nativeSources) args = args.slice(0, -1);
   if (args.length < 1 || args.length > 2) {
     throw new Error(
-      "Usage: node scripts/coverage/gate.mjs <reports-directory> [summary.json]",
+      "Usage: node scripts/coverage/gate.mjs <reports-directory> [summary.json] [--native]",
     );
   }
   const reportsDirectory = path.resolve(args[0]);
@@ -896,13 +969,23 @@ async function main(args) {
     reports,
     repositoryRoot,
     sourceContents,
+    nativeSources,
   );
   printReport(report);
   if (args[1]) {
     const outputPath = path.resolve(args[1]);
     await writeFile(outputPath, `${JSON.stringify(report, null, 2)}\n`);
   }
-  if (!report.passed) process.exitCode = 1;
+  if (!report.passed) {
+    process.exitCode = 1;
+  } else if (nativeSources) {
+    const coverage = formatNativeCobertura(nativeSources);
+    const directory = path.join(reportsDirectory, "native");
+    await mkdir(directory, { recursive: true });
+    for (const [language, xml] of coverage) {
+      await writeFile(path.join(directory, `${language}.xml`), xml);
+    }
+  }
 }
 
 if (
