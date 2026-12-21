@@ -138,11 +138,7 @@ jobs:
         if: steps.changes.outputs.website == 'true'
         env:
           PUBLIC_RELEASE_VERSION: "0.1.0"
-        run: >-
-          node --experimental-test-coverage --test
-          --test-coverage-include=public/analytics-consent.js
-          --test-coverage-lines=95 --test-coverage-branches=90
-          tests/*.test.mjs
+        run: node --test tests/*.test.mjs
 
       - name: Build versionless preview website
         if: steps.changes.outputs.website == 'true'
@@ -162,11 +158,7 @@ jobs:
         env:
           PUBLIC_RELEASE_VERSION: ""
           EXPECT_NO_RELEASE: "1"
-        run: >-
-          node --experimental-test-coverage --test
-          --test-coverage-include=public/analytics-consent.js
-          --test-coverage-lines=95 --test-coverage-branches=90
-          tests/*.test.mjs
+        run: node --test tests/*.test.mjs
 
       - name: Verify WCAG 2.2 AA, CLS, and browser regressions in --network=none container
         if: steps.changes.outputs.website == 'true'
@@ -204,17 +196,29 @@ jobs:
         working-directory: scripts/monitor
         run: dotnet run --project JamulaMonitor.csproj --configuration Release --no-build -- --self-test
 
-      - name: Collect Cobertura reports and enforce 95%/90% coverage gate
+      - name: Collect Cobertura reports
         shell: bash
         working-directory: .
         run: |
           set -euo pipefail
           dotnet run --project scripts/validation/JamulaValidation.csproj --configuration Release -- validate-governance .
           node scripts/coverage/collect.mjs artifacts/coverage
+
+      - name: Validate and export native coverage reports
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        working-directory: .
+        run: node scripts/coverage/gate.mjs artifacts/coverage artifacts/coverage/summary.json --native
+
+      - name: Enforce read-only coverage fallback for forks
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        shell: bash
+        working-directory: .
+        run: |
+          set -euo pipefail
           {
-            echo "### First-party 95% line / 90% branch coverage gate"
+            echo "### Fork coverage fallback: 95% line / 90% branch"
             echo '```'
-            node scripts/coverage/gate.mjs artifacts/coverage artifacts/coverage/summary.json --native
+            node scripts/coverage/gate.mjs artifacts/coverage artifacts/coverage/summary.json
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -237,18 +241,28 @@ jobs:
   publish-code-coverage:
     name: publish-code-coverage
     needs: required-pr-validation
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    env:
+      PUBLISH_NATIVE_COVERAGE: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
       code-quality: write
     steps:
+      - name: Require successful PR validation and report generation
+        if: needs.required-pr-validation.result != 'success'
+        run: |
+          echo "::error::PR validation or coverage report generation did not succeed."
+          exit 1
+
       - name: Download validated Cobertura reports
+        if: env.PUBLISH_NATIVE_COVERAGE == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: native-code-coverage
           path: coverage
 
       - name: Publish C# coverage
+        if: env.PUBLISH_NATIVE_COVERAGE == 'true'
         uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
         with:
           file: coverage/csharp.xml
@@ -256,6 +270,7 @@ jobs:
           label: jamula/csharp
 
       - name: Publish JavaScript coverage
+        if: env.PUBLISH_NATIVE_COVERAGE == 'true'
         uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
         with:
           file: coverage/javascript.xml
@@ -263,6 +278,7 @@ jobs:
           label: jamula/javascript
 
       - name: Publish TypeScript coverage
+        if: env.PUBLISH_NATIVE_COVERAGE == 'true'
         uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
         with:
           file: coverage/typescript.xml

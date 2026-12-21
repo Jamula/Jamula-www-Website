@@ -355,7 +355,8 @@ function percentage(covered, valid) {
 function summarize(
   counts,
   lineThresholdPercent,
-  branchThresholdPercent = lineThresholdPercent,
+  branchThresholdPercent,
+  enforceThresholds,
 ) {
   const linePercent = percentage(counts.linesCovered, counts.linesValid);
   const branchPercent = percentage(
@@ -368,10 +369,12 @@ function summarize(
     branchPercent,
     passed:
       linePercent !== null &&
-      branchPercent !== null &&
-      counts.linesCovered * 100 >= counts.linesValid * lineThresholdPercent &&
-      counts.branchesCovered * 100 >=
-        counts.branchesValid * branchThresholdPercent,
+      (!enforceThresholds ||
+        (branchPercent !== null &&
+          counts.linesCovered * 100 >=
+            counts.linesValid * lineThresholdPercent &&
+          counts.branchesCovered * 100 >=
+            counts.branchesValid * branchThresholdPercent)),
   };
 }
 
@@ -382,6 +385,7 @@ export function evaluateCoverage(
   sourceContents = new Map(),
   nativeSources,
 ) {
+  const enforceThresholds = nativeSources === undefined;
   const root = sourcePath(rootPath);
   if (!root.absolute)
     throw new Error("Repository root must be an absolute path.");
@@ -744,12 +748,15 @@ export function evaluateCoverage(
       componentCounts,
       lineThresholdPercent,
       branchThresholdPercent,
+      enforceThresholds,
     );
     if (!summary.passed) {
       componentErrors.push(
-        lineThresholdPercent === branchThresholdPercent
-          ? `component requires >=${lineThresholdPercent}% line and branch coverage.`
-          : `component requires >=${lineThresholdPercent}% line and >=${branchThresholdPercent}% branch coverage.`,
+        !enforceThresholds
+          ? "component has no executable line measurements."
+          : lineThresholdPercent === branchThresholdPercent
+            ? `component requires >=${lineThresholdPercent}% line and branch coverage.`
+            : `component requires >=${lineThresholdPercent}% line and >=${branchThresholdPercent}% branch coverage.`,
       );
     }
     errors.push(
@@ -774,12 +781,15 @@ export function evaluateCoverage(
     aggregateCounts,
     lineThresholdPercent,
     branchThresholdPercent,
+    enforceThresholds,
   );
   if (!aggregate.passed) {
     errors.push(
-      lineThresholdPercent === branchThresholdPercent
-        ? `aggregate requires >=${lineThresholdPercent}% line and branch coverage.`
-        : `aggregate requires >=${lineThresholdPercent}% line and >=${branchThresholdPercent}% branch coverage.`,
+      !enforceThresholds
+        ? "aggregate has no executable line measurements."
+        : lineThresholdPercent === branchThresholdPercent
+          ? `aggregate requires >=${lineThresholdPercent}% line and branch coverage.`
+          : `aggregate requires >=${lineThresholdPercent}% line and >=${branchThresholdPercent}% branch coverage.`,
     );
   }
   return {

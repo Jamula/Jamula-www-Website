@@ -6,8 +6,9 @@ measured source is bound to exactly one named Cobertura report; the gate rejects
 missing or invalid bindings, sources reported in a different file, duplicate,
 malformed, or unclassified measurements, and calculates
 line/branch rates from covered and valid counts rather than averaging rounded
-percentages. `gate.mjs` enforces asymmetric thresholds (`lineThresholdPercent: 95` and
-`branchThresholdPercent: 90`) across every first-party executable component
+percentages. For local diagnostics and fork PRs, `gate.mjs` enforces asymmetric
+thresholds (`lineThresholdPercent: 95` and `branchThresholdPercent: 90`) across
+every first-party executable component
 (`website-browser`, `github-automation`, `coverage-gate`, `validation-tool`,
 `monitor`, `monthly-business-review`, `mcp-server`) and the overall weighted
 aggregate. The printed aggregate is measured sources only; declarative `.astro`
@@ -104,9 +105,9 @@ separate and do not measure real Edge behavior.
 
 ## Collecting reports
 
-During the migration to GitHub Code Quality, Required PR Validation keeps the
-custom thresholds and exports the validated inventory as three
-repository-relative, line-only Cobertura reports:
+For same-repository PRs and pushes to `main`, Required PR Validation validates
+report integrity and exports three repository-relative, line-only Cobertura
+reports without applying local percentage thresholds:
 
 ```powershell
 node scripts/coverage/gate.mjs artifacts/coverage artifacts/coverage/summary.json --native
@@ -116,14 +117,15 @@ The `publish-code-coverage` job uploads those reports for same-repository PRs
 and for pushes to `main`, using standard GitHub-hosted runners. The PR upload
 checks that the tested merge tree matches the head commit; update the PR branch
 if the trees differ. Test execution stays in a separate read-only job. The
-write-scoped job only downloads XML and runs the pinned GitHub uploader; fork
-PRs stay on the read-only custom validation path.
+upload job checks that validation succeeded before downloading XML and running
+the pinned GitHub uploader. It does not upload reports for fork PRs.
 
-The native rule evaluates aggregate line coverage only and does not block on
-missing reports. Before retiring the custom threshold, verify that GitHub
-ingests all three reports for the PR head and the default branch and require
-the upload check. Keep a required read-only coverage fallback for forks, which
-the GitHub uploader does not support.
+GitHub's native ruleset enforces 98% aggregate line coverage. It does not wait
+for reports, so `publish-code-coverage` must be a required check. It fails if
+its prerequisite validation fails. For forks, the prerequisite enforces the
+local percentages without a write token. For same-repository PRs, GitHub
+evaluates the uploaded line coverage; component and branch percentages are
+diagnostic only.
 
 From the repository root in PowerShell, create isolated report directories:
 
