@@ -1890,6 +1890,17 @@ test("SearchConsoleValidator_ReportsAdditionalIndexedUrlsWithoutWeakeningCanonic
       aliasUrl
     );
   }
+
+  const redirect = await validateSearchConsoleSnapshot(
+    createSearchConsoleSnapshot({
+      pages: [
+        ...createHealthyIndexingPages({ allIndexed: true }),
+        { url: "https://jamula.net/privacy", indexed: false, status: "Page with redirect" },
+      ],
+    })
+  );
+  assert.equal(redirect.ok, true);
+  assert.deepEqual(redirect.technicalDefects, []);
 });
 
 test("SearchConsoleValidator_DistinguishesDatedHomepageInspectionFromPageReport", async () => {

@@ -2022,9 +2022,9 @@ export async function validateSearchConsoleSnapshot(input, options = {}) {
         }
         const expectedAliasCanonical =
           parsedAlias && APPROVED_SITE_HOSTS.has(parsedAlias.hostname.toLowerCase())
-            ? resolveExpectedSitemapUrl(parsedAlias.pathname, expectedSet)
+            ? `${CANONICAL_ORIGIN}${parsedAlias.pathname}`
             : null;
-        if (expectedAliasCanonical) {
+        if (expectedAliasCanonical && expectedSet.has(expectedAliasCanonical)) {
           if (!isHealthyAlternateAliasStatus(statusText, parsedAlias.protocol)) {
             technicalDefects.push(
               `Alternate-host route ${pageUrl} failed crawl/indexing check: ${statusText || "missing indexing status"}`
