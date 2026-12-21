@@ -35,8 +35,10 @@ professional gates remain open. Stripe and QuickBooks must not be treated as
 the production choice until the applicable M08 gates below and
 [M04 turnkey operations readiness](../operations/m04-turnkey-readiness.md)
 are recorded with exact-artifact evidence. The historical `M04-G04` through
-`M04-G09` labels refer to the hosted-payment controls retained in that packet;
-they are not M04 CRM/scheduling prerequisites or authority to activate M08.
+`M04-G08` labels refer to hosted-payment controls retained in that packet;
+`M08-G09` is the separately scoped owner/readiness gate (historical alias
+`M04-G09`). The current M04 `M04-G09` is CRM/scheduling only and is not
+payment-specific authority or a prerequisite to activate M08.
 M04 and M01 milestone completion are not prerequisites for M08 qualification.
 
 ### 1.1 Current #187 acceptance checkpoint (2026-12-21 UTC)
@@ -337,7 +339,7 @@ prerequisites, outcome, conditions, date, expiry, and re-review trigger.
 | `M04-G07` | Washington-licensed commercial insurance broker documents applicable cyber/E&O/crime/payment exclusions, limits, and quotes | **Open — broker disposition absent** |
 | `M04-G08` / `#255` | Authorized payment operator and independent reviewer complete the disposable test, direct connector, payout, accessibility, export, zero-PAN, and CLI rehearsal; `#255` owns rehearsal delivery and `#187` records the evidence | **Open — only the offline verifier has repository evidence; no `#255` result recorded** |
 | Funding and coverage | Cyrus funds the separated 24x7 payment/accounting/fraud response model and reconciliation labor; current workload cost sensitivities are not approval | **Open** |
-| M08 readiness / activation (historical `M04-G09`) | Cyrus separately authorizes a non-customer production-configuration readiness check, then signs the exact final artifact SHA and records explicit live activation scope only after all prior evidence is complete | **Open — no production-readiness or activation approval; live client payments prohibited** |
+| `M08-G09` readiness / activation (historical alias `M04-G09`) | Cyrus separately authorizes a non-customer production-configuration readiness check, then signs the exact final artifact SHA and records explicit live activation scope only after all prior evidence is complete; current M04 `M04-G09` is not an M08 gate | **Open — no production-readiness or activation approval; live client payments prohibited** |
 
 No repository commit, public Stripe URL, Dashboard sandbox, or successful test
 settlement can waive these gates. A live customer payment remains prohibited

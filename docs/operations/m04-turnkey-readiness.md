@@ -1,16 +1,17 @@
 # M04 turnkey operations readiness
 
-**Current milestone scope:** M04 covers CRM and scheduling (`#186`, `#193`, `#256` rehearsal); M08 independently covers hosted invoicing (`#187`, formerly M04.02, and `#255` rehearsal). The historical combined packet below is retained for both outcomes; its payment gates do not block M04, and M04 may use an independently verified commercial direct-email fallback without waiting for M01 milestone completion. M08 qualification does not require M01 or M04 milestone completion; its current acceptance checkpoint and independent owner/production-readiness gate are in the [Stripe runbook](../payments/stripe-hosted-billing-runbook.md#11-current-187-acceptance-checkpoint-2026-12-21-utc). See the [current milestone map](../roadmap/current-roadmap.md#independent-product-outcome-milestones-2026-12-19-utc).
+**Current milestone scope (`2026-12-20 UTC`):** M04 covers CRM and scheduling (`#186`, `#193`, `#256` rehearsal); M08 independently covers hosted invoicing (`#187`, formerly M04.02, and `#255` rehearsal). The historical combined packet below is retained for both outcomes; its payment gates do not block M04, and M04 may use an independently verified commercial direct-email fallback without waiting for M01 milestone completion. The [focused acceptance matrix](m04-acceptance-matrix.md) is the current M04 gate map. M08 qualification does not require M01 or M04 milestone completion; its current acceptance checkpoint and independent `M08-G09` owner/production-readiness gate are in the [Stripe runbook](../payments/stripe-hosted-billing-runbook.md#11-current-187-acceptance-checkpoint-2026-12-21-utc). See the [current milestone map](../roadmap/current-roadmap.md#independent-product-outcome-milestones-2026-12-19-utc).
 
 **Status:** Unapproved, non-production qualification packet, illustrative cost
 worksheet, and proposed operational runbooks for
 [#186](https://github.com/Jamula/Jamula-www-Website/issues/186) (`M04.01`),
-[#187](https://github.com/Jamula/Jamula-www-Website/issues/187) (`M04.02`), and
+[#187](https://github.com/Jamula/Jamula-www-Website/issues/187) (historically `M04.02`, now `M08.01`), and
 [#193](https://github.com/Jamula/Jamula-www-Website/issues/193) (`M04.99`).
-The focused [`2026-12-12` issue acceptance matrix](m04-acceptance-matrix.md)
-reconciles `#193`: repository preparation is verified, both prerequisites and
-all live/professional/owner gates remain blocked, and no activation or runbook
-approval is claimed.
+The focused [issue acceptance matrix](m04-acceptance-matrix.md) reconciles
+`#193`: repository preparation is verified, `#186` and `#256` and all
+live/professional/owner gates remain blocked, and no activation or runbook
+approval is claimed. `#256` owns the synthetic rehearsal; [#266](https://github.com/Jamula/Jamula-www-Website/pull/266)
+reviewed preparation only and did not execute it.
 Read-only Microsoft Graph `/subscribedSkus` entitlement checks (`2026-12-07 UTC`
 and `2026-12-10 UTC`), Exchange Online / public DNS DMARC prerequisite checks
 (`2026-12-10 UTC`), and an offline zero-PAN 3-way reconciliation verifier CLI
@@ -37,7 +38,10 @@ accounting, tax, insurance, or PCI advice.
   is added to `www/`.
 - **Source verification window:** Official vendor pages cited below were read on
   **2026-11-28 UTC**, rechecked/expanded on **2026-12-06 UTC**, and the
-  `#186` CRM/scheduling shortlist was reverified on **2026-12-12 UTC**.
+  `#186` CRM/scheduling shortlist was reverified on **2026-12-12 UTC**;
+  the [December 20 checkpoint](m04-acceptance-matrix.md#41-dated-official-source-checkpoint-2026-12-20-utc)
+  separately rechecks Microsoft Bookings/commercial pricing and Cal.com pricing,
+  terms and DPA. The shortlist and qualification outcome remain unchanged.
   Stripe Hosted Invoicing, Payment Links, Customer Portal, payout, DPA, ACH,
   pricing, and QuickBooks Connector sources were also rechecked on
   **2026-12-12 UTC** for the issue-specific
@@ -109,13 +113,18 @@ inputs, not equal to CRM operator seats).
   to either scheduler).
 - **Live M01 mailbox & DMARC prerequisite check (`2026-12-10 UTC`):** Read-only
   Exchange Online recipient inspection and public DNS checks confirmed both
-  `spam@jamula.net` and `hello@jamula.net` currently report
+  `spam@jamula.net` and `hello@jamula.net` then reported
   `provisioned = false` in Exchange Online and both `_dmarc.jamula.net` and
-  `_dmarc.jamula.com` TXT records are missing. Provisioning the commercially
-  permitted inquiry/fallback mailbox (`spam@jamula.net` and/or `#181`
-  `hello@jamula.net`), publishing `_dmarc.jamula.net` and `_dmarc.jamula.com`,
-  and verifying live round-trip delivery are mandatory before activating the
-  scheduling/CRM accessible email fallback (`M04-G00`).
+  `_dmarc.jamula.com` TXT records were missing. M01 separately requires the
+  commercially permitted inquiry mailbox (`spam@jamula.net` and/or `#181`
+  `hello@jamula.net`), both Jamula `_dmarc` records, and live round-trip
+  delivery. M04 `M04-G00` independently requires a commercially permitted
+  equal-service fallback: if M04 uses a Jamula address, these M01 observations
+  must be remediated and delivery verified for that address/domain; if Cyrus
+  authorizes an alternative commercial mailbox, M04 must verify that mailbox's
+  applicable domain controls and round-trip delivery instead. M04 may proceed
+  with that separately verified alternative without waiting for M01 closure;
+  no website copy change is authorized here.
 
 ### 1.1 Symmetric CRM and scheduling gate-by-gate matrix
 
@@ -156,12 +165,15 @@ product, region or terms change.
 | Microsoft 365 Bookings + Teams | The [Bookings app prerequisites](https://learn.microsoft.com/en-us/microsoftteams/bookings-app-admin) require Exchange Online, Bookings enabled for the organization, and a meeting-capable Teams license for every Bookings app user and booked staff member. The [Bookings FAQ](https://learn.microsoft.com/en-us/microsoft-365/bookings/bookings-faq) states data is held in Exchange shared mailboxes and the UI can export four-month windows. The [recording/transcription overview](https://learn.microsoft.com/en-us/microsoftteams/recording-transcription-overview) places control in Teams policies: recording/transcription are available by default in Global policy, while per-meeting auto-record is off; Bookings has no separate recording-off control. SMS is on by default when licensed. Microsoft DPA scope for Bookings, tenant data region, and inherited policy behavior still require tenant/counsel proof. | **Blocked by owner entitlement and live evidence.** The existing tenant has zero commercial Business Basic/Standard seats; no academic/nonprofit SKU commercial-use conclusion is granted by repository research. Selection requires approved commercial licensing (or written Microsoft confirmation), M365/Teams policy capture, DPA/region disposition, complete export, mailbox-safe subject deletion, calendar-conflict/FIFO and WCAG tests. |
 | Cal.com Individuals | The [pricing page](https://cal.com/pricing) states `$0` for one user and unlimited links/meetings. The [Terms](https://cal.com/terms) allow internal business use; the [November 2026 DPA](https://cal.com/dpa) applies to all plans, provides at least 30 days to export after termination and normally deletes processor data within 90 days. The [Privacy Policy](https://cal.com/privacy) identifies US processing, with EU residency by request. The [API v2 bookings documentation](https://cal.com/docs/llms.txt) exposes scoped `GET bookings` export; no self-service CSV export or account-deletion procedure was verified. Cal Video auto-recording is Team-plan gated, not a Free capability. | **Blocked, not selected.** The `$0` scheduler fee does not include the commercially licensed mailbox required for the equal-service fallback. Before use, counsel must disposition the 90-day purge/controller carve-outs; a disposable account must prove API completeness, deletion, 2FA/passkey posture, calendar-token scope, conflict/FIFO behavior and WCAG 2.2 AA. |
 
-No candidate passes every `#186` gate as of **2026-12-12 UTC**. The
+No candidate passes every `#186` gate as of **2026-12-20 UTC**. The
 repository-side M04.01 deliverable is therefore a qualified, testable
 configuration/readiness packet—not vendor selection or production activation.
-Any candidate requires `M04-G01` owner approval, `M04-G02` professional
-disposition and `M04-G03` hands-on evidence before Cyrus can select it; the
-static website continues to use the existing approved `mailto:` only.
+`M04-G01` owner approval authorizes **candidate scope and bounded disposable
+testing** (not final selection); `M04-G02` professional disposition is required
+before disposable configuration. `M04-G03` / `#256` supplies the hands-on
+evidence for a subsequent, separate Cyrus final vendor selection and `#193`
+activation decision. Re-review changed terms or plan before final selection;
+the static website continues to use the existing approved `mailto:` only.
 
 ### 1.2 WCAG 2.2 AA pre-share acceptance checks and accessible direct-email fallback contract
 
@@ -215,10 +227,12 @@ without coupling `www/` to third-party scripts:
      and `hello@jamula.net` currently `provisioned = false` in Exchange Online**
      and **both `_dmarc.jamula.net` and `_dmarc.jamula.com` TXT records
      missing**. Neither address may be relied upon as an active Phase 2
-     scheduling/CRM accessible fallback until Exchange Online mailbox/alias
-     provisioning (under commercially permitted licensing), `_dmarc.jamula.net`
-     and `_dmarc.jamula.com` DNS publication, and owner-verified live
-     inbound/outbound delivery pass.
+     scheduling/CRM accessible fallback until commercially permitted mailbox/alias
+     provisioning, applicable Jamula DMARC publication, and owner-verified live
+     inbound/outbound delivery pass for the address/domain used. M01 retains its
+     separate two-domain remediation; M04 may instead use a Cyrus-authorized
+     commercially permitted alternative with independent delivery/DMARC evidence
+     without waiting for M01 closure.
    - **`hello@jamula.net` cutover gate (`#181` / `M01.05`):** `#186` references
      `hello@jamula.net` as the target executive inquiry/fallback alias, **but**
      `hello@jamula.net` MUST NOT be published in `www/` or external templates
@@ -227,7 +241,10 @@ without coupling `www/` to third-party scripts:
      the exact updated claims-register and `www/src/pages/index.astro` copy.
      Until `#181` closes, `mailto:spam@jamula.net` (with visible plain-text
      `spam@jamula.net`, once provisioned and delivery-verified under `M04-G00`)
-     is the sole authorized fallback address.
+     is the sole currently approved website fallback address. M04 may separately
+     verify a commercially permitted alternative for its own rehearsal/gate
+     without waiting for M01 closure; that requires a recorded Cyrus scope and
+     delivery decision and does not change `www/` copy or authorize `hello@`.
    - **Equal-service operational contract:** Presented immediately alongside any
      Phase 2+ booking link (Phase 1 has no external scheduler) without requiring
      the visitor to attempt or fail the external scheduler first, and reachable
@@ -279,8 +296,8 @@ baseline only in an owner-authorized, synthetic disposable account to execute
 | Portability and lifecycle | Reproducible contacts, companies, relationships, deals/pipeline, activities, notes, purpose/notice/consent/suppression receipts, and audit evidence; documented correction, subject purge, account closure, and final export | Reproducible appointments, attendees, custom-question values, organizer/staff, service, location, status and cancellation/reschedule history; documented subject purge and account closure | Synthetic structured export, isolated re-import, deletion and final-exit rehearsal with row reconciliation |
 | Calendar and fallback behavior | Manual CRM reconciliation only; no webhook or scheduler-to-CRM automation in Phase 2 | Conflict checks against every staffed primary calendar; at least 24-hour regular lead time; one verified FIFO or reserve-calendar control; direct email fallback available before the provider interaction | End-to-end booking/cancel/reschedule plus simultaneous web/email priority tests |
 
-When Microsoft Bookings is the owner-selected scheduler, the preparatory
-configuration order is:
+When Microsoft Bookings is an owner-authorized disposable-test candidate or
+later the selected scheduler, the preparatory configuration order is:
 
 1. Use a commercially permitted Microsoft 365 tenant/seat for each relevant
    administrator and booked staff member; establish the governing agreement
@@ -307,7 +324,8 @@ configuration order is:
    the equal-service email fallback alongside it and remove the booking link if
    either path fails.
 
-When Cal.com Individuals is the owner-selected scheduler, require a
+When Cal.com Individuals is an owner-authorized disposable-test candidate or
+later the selected scheduler, require a
 commercial-use terms capture for the exact plan, one accountable organizer,
 calendar-token scope minimization, default-off recording/transcription/SMS,
 vendor-native calendar conflict protection, a complete export/re-import and
@@ -371,7 +389,7 @@ authorizes opening or closing accounts now):
 
 ---
 
-## 2. `#187` (`[M04.02 P2]`) Hosted invoicing, `RWL-2026-08-25.3` cost worksheet, and reconciliation packet
+## 2. `#187` (historically `[M04.02 P2]`, now M08.01) Hosted invoicing, `RWL-2026-08-25.3` cost worksheet, and reconciliation packet
 
 `#187` is now M08.01; the historical M04.02 heading is retained for links.
 Stripe Hosted Invoicing / Payment Links / Customer Portal and accounting-system
@@ -380,16 +398,20 @@ unapproved candidates**. If later authorized through M08's own vendor,
 professional, `#255` rehearsal and Cyrus gates, Phase 4 billing MUST use a
 **full-page provider-hosted HTTPS redirect** — never custom checkout forms,
 embedded Stripe Elements/iframes on a Jamula domain, raw PAN/CVC/bank-credential
-handling, or premature `PaymentFacade` microservices.
+handling, or premature `PaymentFacade` microservices. M08 is independent of M01
+milestone completion and M04 `#193`; this retained section is not an M04 exit
+dependency.
 
 The issue-specific
 [Stripe hosted billing qualification and activation runbook](../payments/stripe-hosted-billing-runbook.md)
 defines the proposed no-code Dashboard configuration, invoice-specific
 single-use Payment Link limit, provider-to-accounting connector boundary,
 restricted synthetic rehearsal, direct payout/accounting/bank mapping, current
-official-source evidence, and exact M08 blockers (historical `M04-G04`–`M04-G09`).
-It does not select Stripe, open an account, install a connector, approve terms,
-or authorize live funds.
+official-source evidence, and exact M08 blockers. Historical `M04-G04`–`M04-G08`
+are retained as payment aliases; `M08-G09` is the distinct owner/readiness gate
+and `M04-G09` in the current M04 matrix belongs only to `#193`. It does not
+select Stripe, open an account, install a connector, approve terms, or authorize
+live funds.
 
 ### 2.1 Symmetric 8-gate hosted invoicing qualification matrix
 
@@ -529,7 +551,7 @@ without dated US written quotes and Cyrus approval:
 | **Accounting software seats & editions** (not a workload dimension)                                                                                  | **QuickBooks Online US** undiscounted list: Simple Start `$38/mo` (1 user + 2 accountants), Essentials `$85/mo` (3 users + 2 accountants), Plus `$140/mo` (5 users + 2 accountants), Advanced `$340/mo` (25 users + 3 accountants). **Xero US** undiscounted list: Early `$27/mo` (20-invoice cap — insufficient above `L1`), Growing `$59/mo`, Established `$97/mo`.                                                                                                                        | **Unpriced / unapproved quote input** — capture exact selected product, edition, operator + CPA seat count, sync connector app (if any), annual/monthly contract, and applicable sales tax before cost comparison. |
 | **Phase 4 incremental active-control labor** ([cost model](../cost/cost-model.md) / [incident response](../security/incident-detection-response.md)) | **`+12 h/month`** above Phase 3 (`52 h/month` cumulative active floor when P1–P4 are live: `5 h` daily reconciliation/exception review, `4 h` weekly fraud/webhook/access review, `3 h` monthly exercise/key review) = **`+$1,200–$2,400/month`** (`$14.4k–$28.8k/yr`, `$43.2k–$86.4k/3yr`) at the unapproved `$100–$200/h` labor-rate sensitivity.                                                                                                                                          | **Unapproved planning sensitivity** — requires Cyrus approval of staffing model, independent reconciliation reviewer coverage, and labor rate.                                                                     |
 | **Funded `24x7` coverage & on-call rota** (`F-04`)                                                                                                   | Authoritative [incident detection and response](../security/incident-detection-response.md) requires **funded `24x7` on-call coverage** (primary + independent alternate, internal rotation, or contracted SOC/MSP with payment/accounting and fraud/processor escalation) whenever **P4 payments** are live, regardless of whether the P3 portal is deployed; no lower-coverage exception applies without a separately reviewed and approved amendment to `incident-detection-response.md`. | **Unpriced blocker** — missing internal rota compensation or contracted SOC/MSP quote is never `$0`, and P4 launch remains blocked until `24x7` coverage evidence passes.                                          |
-| **Professional, QSA, setup & exit reserves**                                                                                                         | Payments/privacy counsel, Washington/multistate CPA, acquiring-bank/PCI QSA scope & SAQ review, Washington commercial insurance broker re-underwriting, sandbox/reconciliation dry-run setup, and dual-run exit reserve.                                                                                                                                                                                                                                                                     | **Unpriced blocker** — obtain scoped engagement quotes prior to `#193` approval.                                                                                                                                   |
+| **Professional, QSA, setup & exit reserves** | Payments/privacy counsel, Washington/multistate CPA, acquiring-bank/PCI QSA scope & SAQ review, Washington commercial insurance broker re-underwriting, sandbox/reconciliation dry-run setup, and dual-run exit reserve. | **Unpriced M08 blocker** — obtain scoped engagement quotes prior to independent `#187` approval; not a `#193` dependency. |
 | **Working-capital & clawback exposure**                                                                                                              | Processor balance-settlement windows (`T+2` card / `T+4` ACH to reach available balance), **plus** separate initial new-merchant payout holds, payout schedule cadence (daily/weekly/monthly), and bank-rail arrival delays before cash is usable; potential Stripe/Intuit rolling reserves; `$2–$25` bank/processor ACH return fees; unrecovered original processing fees on refunds; and full principal exposure on lost card/ACH disputes. | **Cash-flow reserve** — model end-to-end payment-to-bank-availability lag separately from settlement and reserves against invoice size (`$2,500–$3,000+` mean) before accepting high-value milestones. |
 
 ### 2.3 Daily processor-to-accounting-to-bank reconciliation checklist and exception-quarantine matrix
@@ -627,27 +649,32 @@ obtain the required [professional gates](../legal/phase-review-gates.md).
 
 ## 3. `#193` (`[M04.99]`) Operational readiness sign-off checklist
 
-`#193` gates M04 CRM/scheduling and `#186` plus `#256`; it does not gate
-M08 `#187` and `#255`. M04 can use an independently verified commercial
-direct-email fallback without waiting for M01 milestone completion. The
-historical combined gate table below is retained; payment rows remain M08
-controls and do not add prerequisites to M04. Every
-row below requires a named human or licensed professional record bound to an
-exact commit SHA, artifact digest, date, conditions, expiry, and re-review
-trigger in [`docs/decisions/approvals.md`](../decisions/approvals.md) and
+`#193` is blocked by `#186` and `#256` and MUST NOT activate live customer
+business flows without the M04 gates below and separately owner-authorized
+non-customer production-readiness evidence. M01 completion
+([`production-readiness.md`](production-readiness.md), `#180` / `#209`) is not
+required when M04 independently verifies a commercial equal-service fallback.
+M08 `#187` / `#255` and their professional gates are independent and do not
+block M04. The historical combined gate table below is retained; payment rows
+remain M08 controls. Every applicable row requires a named human or licensed
+professional record bound to an exact commit SHA, artifact digest, date,
+conditions, expiry, and re-review trigger in
+[`docs/decisions/approvals.md`](../decisions/approvals.md) and
 [`docs/legal/professional-review-register.md`](../legal/professional-review-register.md).
 The checkpointed acceptance status and actionable remaining blockers are in the
-[M04 acceptance matrix](m04-acceptance-matrix.md):
+[M04 acceptance matrix](m04-acceptance-matrix.md). Payment rows below retain
+their historical `M04-G04`–`M04-G08` IDs and are M08-only, not M04 prerequisites:
 
 | Gate ID     | Issue scope                                    | Sign-off authority & required qualification                                                   | Exact deliverable & verification evidence required                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Expiry & mandatory re-review trigger                                                                                                                 | Current status                                                    |
 | ----------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| **M04-G00** | Prerequisite (`#180`, `#209`, optional `#181`) | **Cyrus Jamula** (Owner)                                                                      | Confirmed M01 production launch readiness: the 24-hour 4-host post-launch monitor observation passed on `2026-12-08 UTC` (`27.27` consecutive hours passing in `#180`), **but** the `2026-12-10 UTC` live Exchange Online & DNS check found both `spam@jamula.net` and `hello@jamula.net` `provisioned = false` in Exchange Online and `_dmarc.jamula.net` / `_dmarc.jamula.com` missing. Requires Exchange Online mailbox/alias provisioning (under commercially permitted licensing), `_dmarc.jamula.net` and `_dmarc.jamula.com` TXT publication, and live round-trip delivery confirmation (`#181` + approved `public-claims-register.md` entry if `hello@jamula.net` is used). | Immediate re-check on domain, TLS, DMARC, or mailbox routing change.                                                                                 | `Open — 4-host monitor passed (2026-12-08); blocked on Exchange mailbox provisioning (spam@/hello@ provisioned=false) and missing _dmarc.jamula.net/.com (2026-12-10)` |
-| **M04-G01** | `#186` (`M04.01`)                              | **Cyrus Jamula** (Owner)                                                                      | Exact-SHA approval of `RWL-2026-08-25.3`, selected CRM and scheduling candidate(s), commercial licensing disposition following the `2026-12-07 UTC` / `2026-12-10 UTC` `/subscribedSkus` check on tenant `b450a534-30bd-45d2-a735-906ca10dd88c` (`EXCHANGEENTERPRISE_FACULTY`, `STANDARDWOFFPACK_FACULTY`, `Microsoft_Cloud_for_Nonprofit_AddOn_Basic`; `0` commercial `Microsoft 365 Business Basic/Standard` seats — separating Cal.com Individuals' `$0/mo` scheduler SaaS price from the unpriced commercial mailbox license still required under `M04-G00` for the direct-email fallback vs purchasing commercial M365 Business Basic/Standard seat(s) covering both Exchange Online and Bookings), US dated checkout/plan quote, named data owner, Phase 2 `24 h/month` (`+10 h/month`) active-control staffing commitment, and recording/transcription/enrichment default-off policy. | **30 days** for dynamic pricing/plan limits; immediate on seat/contact/plan upgrade or vendor change.                                                | `Open — tenant /subscribedSkus verified academic/nonprofit-only (2026-12-07/2026-12-10); Cyrus commercial mailbox/Bookings SKU vs $0 scheduler + commercial mail-host decision required` |
+| **M04-G00** | M04 fallback; M01 `#180`, `#209`, optional `#181` remain separate | **Cyrus Jamula** (Owner) | Independently verify an equal-service, commercially permitted direct-email fallback for M04 without waiting for M01 milestone closure. The `2026-12-10 UTC` M01 observation found both `spam@jamula.net` and `hello@jamula.net` unprovisioned and both `_dmarc` records missing; no later evidence is recorded here. If using `spam@`, verify its commercial mailbox and applicable DMARC/delivery; an alternative commercial mailbox requires recorded Cyrus scope and equal-service proof. Any `hello@` website/public-template cutover remains gated by `#181` and claims/copy approval. | Immediate re-check on domain, TLS, DMARC, or mailbox routing change. | `Open — M04 fallback not independently verified; M01 mailbox/DMARC observation remains 2026-12-10 UTC` |
+| **M04-G01** | `#186` (`M04.01`) | **Cyrus Jamula** (Owner) | Approve `RWL-2026-08-25.3`, candidate scope and bounded disposable testing, commercial licensing disposition following the `2026-12-07` / `2026-12-10` `/subscribedSkus` check (academic/nonprofit SKUs only; zero commercial Business Basic/Standard seats), dated US checkout/plan quote, named data owner, Phase 2 `24 h/month` (`+10 h/month`) active-control staffing, and default-off policy. Final vendor selection is a separate decision after `M04-G03` / `#256` evidence and applicable counsel disposition; candidate approval alone is not selection or activation. Cal.com Individuals' `$0` scheduler fee excludes the required commercial mailbox; commercial M365 seats may cover mailbox and Bookings when selected. | **30 days** for dynamic pricing/plan limits; immediate on seat/contact/plan upgrade or vendor change. | `Open — tenant SKUs academic/nonprofit-only; candidate/final selection, commercial mailbox/Bookings entitlement and quote remain unapproved` |
 | **M04-G02** | `#186` (`M04.01`)                              | **Qualified Privacy, Commercial & Marketing Counsel** (admitted in WA/US and covered markets) | Written legal disposition bound to exact SHA covering: Phase 2 privacy notice updates, CRM/scheduler DPA incorporation, controller-carve-out acceptability (e.g., HubSpot/Attio/Microsoft/Cal.com), US/cross-border transfer mechanism, CAN-SPAM/TCPA/SMS & recording rules, and formal disposition of vendor recycle-bin/backup purge windows vs the 30-day processor target and 35-day `C2` backup schedule.                                                                                              | **90 days** for vendor legal/DPA terms or counsel-set expiry; immediate on new market, channel (SMS/recording), AI/enrichment toggle, or DPA change. | `Open — counsel-disposition required`                             |
-| **M04-G03** | `#186` (`M04.01`)                              | **Designated Data/Experience Operator + Cyrus Jamula**                                        | Sanitized disposable-account test packet proving: phishing-resistant admin MFA, least-privilege seat isolation, recording/transcription/SMS/enrichment disabled by default, complete CSV/JSON/API export + isolated sample re-import, single-subject permanent purge without shared-mailbox destruction, Section 1.2 WCAG 2.2 AA hands-on check (NVDA, iOS/macOS VoiceOver, keyboard, 400% `320 CSS px` reflow), zero `www/` third-party scripts, and live test of the equal-service direct-email fallback. | **Quarterly** store-level isolated restore, **semiannual** P2 clean-room recovery and provider-reconciliation drills, and **annual** (or pre-renewal/exit) vendor exit/export drill per [backup and recovery](../security/backup-recovery.md); plus immediate re-test on booking template, provider UI, or mailbox change. | `Open — unverified (requires disposable account test)`            |
+| **M04-G03** | `#186` qualification; `#256` synthetic rehearsal | **Designated Data/Experience Operator + Cyrus Jamula** | Sanitized disposable-account test packet proving: phishing-resistant admin MFA, least-privilege seat isolation, recording/transcription/SMS/enrichment disabled by default, complete CSV/JSON/API export + isolated sample re-import, single-subject permanent purge without shared-mailbox destruction, Section 1.2 WCAG 2.2 AA hands-on check (NVDA, iOS/macOS VoiceOver, keyboard, 400% `320 CSS px` reflow), zero `www/` third-party scripts, and live test of the independently verified equal-service direct-email fallback. `#256` owns the end-to-end rehearsal; reference its evidence rather than duplicate it. | **Quarterly** store-level isolated restore, **semiannual** P2 clean-room recovery and provider-reconciliation drills, and **annual** (or pre-renewal/exit) vendor exit/export drill per [backup and recovery](../security/backup-recovery.md); plus immediate re-test on booking template, provider UI, or mailbox change. | `Open — unverified (requires owner-authorized disposable account test)` |
 | **M04-G04** | `#187` (`M04.02`)                              | **Acquiring Bank / Payment Brands + PCI SSC QSA** (or acquirer-accepted ISA)                  | Written merchant-validation and PCI DSS v4.0.1 SAQ scope determination (confirming SAQ A or required questionnaire for the exact full-page HTTPS redirect architecture), verified payment-page/DNS/script inventory showing zero PAN/CVC or payment scripts on Jamula origins, and current processor Attestation of Compliance (AOC).                                                                                                                                                                       | Annual PCI validation cycle (or acquirer cadence) + immediate re-review on processor, redirect flow, DNS, CSP, or PCI DSS version change.            | `Open — acquirer/QSA-disposition required`                        |
 | **M04-G05** | `#187` (`M04.02`)                              | **Qualified Payments, Consumer-Protection & Sanctions Counsel**                               | Written legal approval bound to exact SHA covering: processor + accounting terms and DPAs, ROSCA/state recurring-retainer auto-renewal disclosures and affirmative assent, cancellation/refund/dispute terms, bearer-link handling, and OFAC/sanctions/KYC obligations.                                                                                                                                                                                                                                     | **90 days** on processor terms or counsel-set expiry; immediate on recurring billing model, refund term, or jurisdiction expansion.                  | `Open — counsel-disposition required`                             |
 | **M04-G06** | `#187` (`M04.02`)                              | **Active CPA** (Washington & multistate technology-services tax/accounting qualification)     | Signed tax and accounting memorandum + verified chart-of-accounts mapping covering: authoritative general ledger selection (`QBO` / `Xero`), Washington B&O and 2025 WA IT/software retail sales-tax treatment, multistate nexus/sourcing, deposits/retainers revenue recognition, gross-vs-net fee booking, partial payments, ACH returns, credit memos, chargebacks, and daily 3-way reconciliation sign-off rules.                                                                                       | CPA-specified filing/review cadence + immediate re-review on new state nexus, service taxability change, or fee/processor change.                    | `Open — CPA-disposition required`                                 |
 | **M04-G07** | `#187` (`M04.02`)                              | **Washington-Licensed Commercial Insurance Broker**                                           | Written coverage gap memo, quotes, and bound policy evidence (or Cyrus's documented risk-acceptance decline) covering tech E&O, cyber/privacy, social-engineering/crime, and payment/PCI exclusions for Phase 2–4 operations (independent of `M04-G04` QSA review).                                                                                                                                                                                                                                         | Policy renewal and every phase, contract-limit, or payment-volume band (`L1` -> `A1` -> `G1`) expansion.                                             | `Open — broker-disposition required`                              |
 | **M04-G08** | `#187` (`M04.02`)                              | **Designated Payment Operator + Independent Reconciliation Reviewer + Cyrus Jamula**          | Sanitized test-mode / sandbox execution log verifying: bearer/hosted invoice expiry, partial-payment quarantine, simulated `T+4` ACH return reversal (and no false reversal on unsettled pending ACH returns), refund + credit-memo pairing without retained-fee double subtraction, dispute quarantine, **selected-processor payout-identifier and itemized/summary settlement report tie-out** to synthetic bank lines (using `automatic_payout_id` and Stripe's balance-summary report when Stripe is selected, or the candidate's verified equivalent settlement evidence plan for QBO / non-Stripe Xero flows, accounting for Intuit's unsupported sandbox Merchant Service Center), passing offline CLI verification (`dotnet run --project scripts/mbr/JamulaMbr.csproj --configuration Release -- --verify-reconciliation <json-path>` exiting `0` with `quarantinedExceptions: []`, plus verified `SEV-1` zero-PAN/CVC rejection drill), WCAG 2.2 AA hosted-page + non-card ACH/wire fallback check, dated US fee/accounting seat quotes, and funded Phase 4 `24x7` coverage/labor model. | **30 days** for commercial fee/seat quotes; monthly reconciliation/webhook exercise once live.                                                       | `Open — offline --verify-reconciliation CLI verified; requires authorized disposable sandbox test & quotes` |
-| **M04-G09** | Historical combined label; current `#193` (M04) and `#187` (M08) are separate | **Cyrus Jamula** (Owner, after the gates applicable to each independent milestone) | M04: separately authorize non-customer production configuration/readiness for CRM/scheduler, then exact-SHA decision for `#193`. M08: separately authorize a non-customer production-readiness check for the selected accounting/payment configuration (zero live funds), then exact-SHA and separately scoped activation for `#187` after its professional gates and `#255`. See the [M08 readiness gate](../payments/stripe-hosted-billing-runbook.md#61-owner-authorized-non-customer-production-readiness-check). | Any new commit to governing runbooks/notices, vendor/plan switch, or `>25%` 2-month workload band shift per `RWL-2026-08-25.3`. | `Open — independent M04 and M08 owner gates; no production or live activation approval` |
+| **M04-G09** | `#193` (`M04.99` CRM/scheduling gate) | **Cyrus Jamula** (Owner, after M04 `M04-G00`–`M04-G03` and `#256` evidence) | (1) Separately owner-authorized **production account/tenant configuration and non-customer synthetic readiness check** on selected CRM and scheduler, verifying phishing-resistant admin MFA, least-privilege seats, default-off features, zero `www/` third-party scripts and live equal-service fallback; real customer data remains held off until sign-off. (2) Final exact-SHA owner sign-off in `docs/decisions/approvals.md` approving the DPA register, privacy notice, export/deletion runbook, named operator/independent reviewer roster and explicit activation scope for `#193`. M08 `#187` / `#255` are independent; no payment approval is inferred. | Any new commit to governing runbooks/notices, vendor/plan switch, or `>25%` 2-month workload band shift per `RWL-2026-08-25.3`. | `Open — blocked on M04-G00–G03, #256 and separately authorized non-customer production-readiness check` |
+| **M08-G09** (historical alias `M04-G09`) | `#187` (M08 hosted-payment owner gate) | **Cyrus Jamula**, separately for readiness and activation | Separately authorize a non-customer production-readiness check for the selected accounting/payment configuration (zero live funds), then exact-SHA and separately scoped activation after M08 professional gates and `#255`. See the [M08 readiness gate](../payments/stripe-hosted-billing-runbook.md#61-owner-authorized-non-customer-production-readiness-check). | Any new governing commit, selected provider/plan change or applicable M08 re-review trigger. | `Open — no M08 production or live activation approval` |
