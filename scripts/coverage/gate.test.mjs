@@ -156,6 +156,41 @@ test("NativeCoverage_RejectsUnidentifiedOrInvalidLineMeasurements", () => {
   }
 });
 
+test("NativeCoverage_LeavesThresholdsToGitHubButRejectsMissingMeasurements", () => {
+  const source = "src/app.cs";
+  const manifest = inventory([component("app", [source], ["app.xml"])]);
+  const reports = new Map([
+    ["app.xml", classReport(source, [0], [[1, 2]])],
+  ]);
+  assert.equal(evaluateCoverage(manifest, reports).passed, false);
+
+  const nativeSources = new Map();
+  const native = evaluateCoverage(
+    manifest,
+    reports,
+    repositoryRoot,
+    new Map(),
+    nativeSources,
+  );
+  assert.equal(native.passed, true);
+  assert.equal(native.aggregate.linePercent, 50);
+  assert.equal(native.aggregate.branchPercent, 50);
+  assert.match(
+    formatNativeCobertura(nativeSources).get("csharp"),
+    /lines-covered="1" lines-valid="2"/,
+  );
+
+  const missing = evaluateCoverage(
+    manifest,
+    new Map(),
+    repositoryRoot,
+    new Map(),
+    new Map(),
+  );
+  assert.equal(missing.passed, false);
+  assert.ok(missing.errors.some((error) => error.includes("missing report")));
+});
+
 test("CoverageGate_ValidatesExactMonitorMetadataWithoutInventingCounts", () => {
   for (const content of [
     metadataContent,
