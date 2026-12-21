@@ -1,6 +1,6 @@
 # M04 turnkey operations readiness
 
-**Current milestone scope:** M04 covers CRM and scheduling (`#186`, `#193`, `#256` rehearsal); M08 independently covers hosted invoicing (`#187`, formerly M04.02, and `#255` rehearsal). The historical combined packet below is retained for both outcomes; its payment gates do not block M04, and M04 may use an independently verified commercial direct-email fallback without waiting for M01 milestone completion. See the [current milestone map](../roadmap/current-roadmap.md#independent-product-outcome-milestones-2026-12-19-utc).
+**Current milestone scope:** M04 covers CRM and scheduling (`#186`, `#193`, `#256` rehearsal); M08 independently covers hosted invoicing (`#187`, formerly M04.02, and `#255` rehearsal). The historical combined packet below is retained for both outcomes; its payment gates do not block M04, and M04 may use an independently verified commercial direct-email fallback without waiting for M01 milestone completion. M08 qualification does not require M01 or M04 milestone completion; its current acceptance checkpoint and independent owner/production-readiness gate are in the [Stripe runbook](../payments/stripe-hosted-billing-runbook.md#11-current-187-acceptance-checkpoint-2026-12-21-utc). See the [current milestone map](../roadmap/current-roadmap.md#independent-product-outcome-milestones-2026-12-19-utc).
 
 **Status:** Unapproved, non-production qualification packet, illustrative cost
 worksheet, and proposed operational runbooks for
@@ -373,21 +373,23 @@ authorizes opening or closing accounts now):
 
 ## 2. `#187` (`[M04.02 P2]`) Hosted invoicing, `RWL-2026-08-25.3` cost worksheet, and reconciliation packet
 
+`#187` is now M08.01; the historical M04.02 heading is retained for links.
 Stripe Hosted Invoicing / Payment Links / Customer Portal and accounting-system
 hosted invoicing (**QuickBooks Online** and **Xero US**) remain **unranked,
-unapproved candidates**. If later authorized after M01 readiness and `#193`
-sign-off, Phase 4 billing MUST use a **full-page provider-hosted HTTPS
-redirect** — never custom checkout forms, embedded Stripe Elements/iframes on a
-Jamula domain, raw PAN/CVC/bank-credential handling, or premature `PaymentFacade`
-microservices.
+unapproved candidates**. If later authorized through M08's own vendor,
+professional, `#255` rehearsal and Cyrus gates, Phase 4 billing MUST use a
+**full-page provider-hosted HTTPS redirect** — never custom checkout forms,
+embedded Stripe Elements/iframes on a Jamula domain, raw PAN/CVC/bank-credential
+handling, or premature `PaymentFacade` microservices.
 
 The issue-specific
 [Stripe hosted billing qualification and activation runbook](../payments/stripe-hosted-billing-runbook.md)
-defines the proposed no-code Dashboard configuration, provider-to-accounting
-connector boundary, restricted synthetic rehearsal, direct payout/accounting/
-bank mapping, current official-source evidence, and exact `M04-G04`–`M04-G09`
-blockers. It does not select Stripe, open an account, install a connector,
-approve terms, or authorize live funds.
+defines the proposed no-code Dashboard configuration, invoice-specific
+single-use Payment Link limit, provider-to-accounting connector boundary,
+restricted synthetic rehearsal, direct payout/accounting/bank mapping, current
+official-source evidence, and exact M08 blockers (historical `M04-G04`–`M04-G09`).
+It does not select Stripe, open an account, install a connector, approve terms,
+or authorize live funds.
 
 ### 2.1 Symmetric 8-gate hosted invoicing qualification matrix
 
@@ -625,9 +627,11 @@ obtain the required [professional gates](../legal/phase-review-gates.md).
 
 ## 3. `#193` (`[M04.99]`) Operational readiness sign-off checklist
 
-`#193` is blocked by `#186` and `#187` and MUST NOT activate live customer
-business flows before **M01 public website operational readiness**
-([`production-readiness.md`](production-readiness.md), `#180` / `#209`). Every
+`#193` gates M04 CRM/scheduling and `#186` plus `#256`; it does not gate
+M08 `#187` and `#255`. M04 can use an independently verified commercial
+direct-email fallback without waiting for M01 milestone completion. The
+historical combined gate table below is retained; payment rows remain M08
+controls and do not add prerequisites to M04. Every
 row below requires a named human or licensed professional record bound to an
 exact commit SHA, artifact digest, date, conditions, expiry, and re-review
 trigger in [`docs/decisions/approvals.md`](../decisions/approvals.md) and
@@ -646,4 +650,4 @@ The checkpointed acceptance status and actionable remaining blockers are in the
 | **M04-G06** | `#187` (`M04.02`)                              | **Active CPA** (Washington & multistate technology-services tax/accounting qualification)     | Signed tax and accounting memorandum + verified chart-of-accounts mapping covering: authoritative general ledger selection (`QBO` / `Xero`), Washington B&O and 2025 WA IT/software retail sales-tax treatment, multistate nexus/sourcing, deposits/retainers revenue recognition, gross-vs-net fee booking, partial payments, ACH returns, credit memos, chargebacks, and daily 3-way reconciliation sign-off rules.                                                                                       | CPA-specified filing/review cadence + immediate re-review on new state nexus, service taxability change, or fee/processor change.                    | `Open — CPA-disposition required`                                 |
 | **M04-G07** | `#187` (`M04.02`)                              | **Washington-Licensed Commercial Insurance Broker**                                           | Written coverage gap memo, quotes, and bound policy evidence (or Cyrus's documented risk-acceptance decline) covering tech E&O, cyber/privacy, social-engineering/crime, and payment/PCI exclusions for Phase 2–4 operations (independent of `M04-G04` QSA review).                                                                                                                                                                                                                                         | Policy renewal and every phase, contract-limit, or payment-volume band (`L1` -> `A1` -> `G1`) expansion.                                             | `Open — broker-disposition required`                              |
 | **M04-G08** | `#187` (`M04.02`)                              | **Designated Payment Operator + Independent Reconciliation Reviewer + Cyrus Jamula**          | Sanitized test-mode / sandbox execution log verifying: bearer/hosted invoice expiry, partial-payment quarantine, simulated `T+4` ACH return reversal (and no false reversal on unsettled pending ACH returns), refund + credit-memo pairing without retained-fee double subtraction, dispute quarantine, **selected-processor payout-identifier and itemized/summary settlement report tie-out** to synthetic bank lines (using `automatic_payout_id` and Stripe's balance-summary report when Stripe is selected, or the candidate's verified equivalent settlement evidence plan for QBO / non-Stripe Xero flows, accounting for Intuit's unsupported sandbox Merchant Service Center), passing offline CLI verification (`dotnet run --project scripts/mbr/JamulaMbr.csproj --configuration Release -- --verify-reconciliation <json-path>` exiting `0` with `quarantinedExceptions: []`, plus verified `SEV-1` zero-PAN/CVC rejection drill), WCAG 2.2 AA hosted-page + non-card ACH/wire fallback check, dated US fee/accounting seat quotes, and funded Phase 4 `24x7` coverage/labor model. | **30 days** for commercial fee/seat quotes; monthly reconciliation/webhook exercise once live.                                                       | `Open — offline --verify-reconciliation CLI verified; requires authorized disposable sandbox test & quotes` |
-| **M04-G09** | `#193` (`M04.99` Production Cutover & Milestone Closure) | **Cyrus Jamula** (Owner, after `M04-G00` through `M04-G08` are recorded)                      | (1) Separately owner-authorized **production account/tenant configuration and non-customer synthetic readiness check** on the selected CRM, scheduler, accounting ledger, and payment processor verifying phishing-resistant admin MFA, least-privilege seats, default-off recording/transcription/SMS/enrichment, full-page HTTPS redirect, zero `www/` third-party scripts, live fallback routing, production settlement-report access, and a clean `--verify-reconciliation` tie-out run (**with real customer data and live client payments still held off until sign-off**); followed by (2) final exact-SHA owner sign-off in `docs/decisions/approvals.md` approving the completed DPA register, published privacy notice, export/deletion and reconciliation runbooks, named operator + independent reviewer roster, and live activation closing `#186`, `#187`, and `#193`. | Any new commit to governing runbooks/notices, vendor/plan switch, or `>25%` 2-month workload band shift per `RWL-2026-08-25.3`.                      | `Open — blocked on M04-G00 through M04-G08 and authorized production configuration check` |
+| **M04-G09** | Historical combined label; current `#193` (M04) and `#187` (M08) are separate | **Cyrus Jamula** (Owner, after the gates applicable to each independent milestone) | M04: separately authorize non-customer production configuration/readiness for CRM/scheduler, then exact-SHA decision for `#193`. M08: separately authorize a non-customer production-readiness check for the selected accounting/payment configuration (zero live funds), then exact-SHA and separately scoped activation for `#187` after its professional gates and `#255`. See the [M08 readiness gate](../payments/stripe-hosted-billing-runbook.md#61-owner-authorized-non-customer-production-readiness-check). | Any new commit to governing runbooks/notices, vendor/plan switch, or `>25%` 2-month workload band shift per `RWL-2026-08-25.3`. | `Open — independent M04 and M08 owner gates; no production or live activation approval` |

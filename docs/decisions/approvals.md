@@ -59,7 +59,21 @@ repository preparation state for `#193`; it does not approve or close the gate.
 
 | Gate | Required approver(s) | Exact artifact / provenance | Current outcome | Blocking condition and required record | Checked |
 | --- | --- | --- | --- | --- | --- |
-| `M04.99` turnkey business-operations readiness (`#193`) | Cyrus Jamula, after the separately required qualified counsel, CPA, acquirer/QSA, broker, operator, and independent reviewer gates | Full final PR head SHA and affected Git blob OIDs **pending**; governing artifact set is identified in the M04 acceptance matrix | **BLOCKED - no approval recorded** | `#186` and `#187` remain open. Record the selected vendors/accounts, completed DPA and privacy-notice review, approved export/deletion and reconciliation runbooks, live/prerequisite evidence, operator roster, conditions, expiry/re-review trigger, and explicit activation scope only after `M04-G00` through `M04-G08` are complete. A repository merge or passing test is not approval. | `2026-12-12 UTC` |
+| `M04.99` CRM/scheduling readiness (`#193`) | Cyrus Jamula, after the applicable M04 operator, independent reviewer and qualified counsel gates | Full final PR head SHA and affected Git blob OIDs **pending**; governing artifact set is identified in the M04 acceptance matrix | **BLOCKED - no approval recorded** | `#186` and `#256` remain open. Record the selected CRM/scheduler, DPA/privacy and export/deletion evidence, verified commercial fallback, operator roster, conditions, expiry/re-review trigger, and explicit activation scope. M08 payment gates do not block M04. A repository merge or passing test is not approval. | `2026-12-19 UTC` scope reconciliation |
+
+## Current M08 hosted-payment gate entry
+
+[#187](https://github.com/Jamula/Jamula-www-Website/issues/187) is independent
+of M04 `#193` and M01 milestone completion. The
+[Stripe runbook](../payments/stripe-hosted-billing-runbook.md#11-current-187-acceptance-checkpoint-2026-12-21-utc)
+records the repository checkpoint and exact external blockers; it is not
+vendor selection or an approval. `#255` owns the synthetic hosted-payment
+rehearsal and does not duplicate this gate.
+
+| Gate | Required approver(s) | Exact artifact / provenance | Current outcome | Blocking condition and required record | Checked |
+| --- | --- | --- | --- | --- | --- |
+| M08 hosted-payment qualification (`#187`) | Cyrus; active Washington/multistate CPA; qualified payments/consumer/privacy counsel; acquirer/payment brands or QSA; Washington-licensed commercial broker when applicable | Governing artifact SHAs and restricted account/quote/DPA evidence **pending** | **BLOCKED - no selection or professional approval recorded** | Named hosted provider and exact accounting/bank path, dated Jamula quote, DPA/privacy terms, operator/independent reviewer, funded 24x7 coverage and applicable written professional dispositions remain external. | `2026-12-21 UTC` |
+| M08 non-customer production readiness and live activation (`#187`) | Cyrus, separately for readiness and activation; authorized operator and independent reviewer | Full final PR head and affected Git blob OIDs **pending**; `#255` evidence reference **pending** | **BLOCKED - no readiness or activation approval recorded** | After applicable gates and independent `#255` evidence, separately authorize a synthetic non-customer check of the exact selected production configuration (no live funds); record results and blockers, then separately record exact-SHA live activation approval, conditions, expiry and re-review trigger. Merge, sandbox and offline verifier evidence are not approval. | `2026-12-21 UTC` |
 
 ## Historical approval snapshot
 
