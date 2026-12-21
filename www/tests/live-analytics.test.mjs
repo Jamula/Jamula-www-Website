@@ -148,6 +148,41 @@ test("does not run scenarios when origin identity drifted before them", async ()
   assert.equal(scenariosRan, false);
 });
 
+test("rechecks release identity after a scenario fails and preserves both failures on drift", async () => {
+  const scenarioError = new Error("consent scenario failed");
+  for (const drift of [false, true]) {
+    const events = [];
+    await assert.rejects(
+      verifyOriginScenarios(
+        origins[0],
+        expected,
+        async () => {
+          events.push("scenario failure");
+          throw scenarioError;
+        },
+        async () => {
+          events.push("identity");
+          return Response.json(
+            drift && events.length === 3 ? { ...expected, run: "98765432102" } : expected
+          );
+        }
+      ),
+      (error) => {
+        if (!drift) return error === scenarioError;
+        assert.ok(error instanceof AggregateError);
+        assert.equal(error.errors.length, 2);
+        assert.equal(error.errors[0], scenarioError);
+        assert.match(
+          error.errors[1].message,
+          /Release identity revalidation failed after scenarios/
+        );
+        return true;
+      }
+    );
+    assert.deepEqual(events, ["identity", "scenario failure", "identity"]);
+  }
+});
+
 test("only same-origin requests continue; Google tag and collection never reach the network", async () => {
   const traffic = { tagRequests: [], collections: [], unexpectedExternal: [] };
   const origin = origins[0];

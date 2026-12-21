@@ -180,15 +180,29 @@ export async function verifyOriginScenarios(origin, identity, scenarios, fetchRe
     });
   }
 
-  await scenarios();
+  const failures = [];
+  try {
+    await scenarios();
+  } catch (error) {
+    failures.push(error);
+  }
 
   try {
     await verifyReleaseOrigin(origin, identity, fetchRelease);
   } catch (error) {
-    throw new Error(`Release identity revalidation failed after scenarios for ${origin}`, {
-      cause: error,
-    });
+    failures.push(
+      new Error(`Release identity revalidation failed after scenarios for ${origin}`, {
+        cause: error,
+      })
+    );
   }
+  if (failures.length > 1) {
+    throw new AggregateError(
+      failures,
+      `Scenarios and release identity revalidation failed for ${origin}`
+    );
+  }
+  if (failures.length === 1) throw failures[0];
 }
 
 function collectionSummary(request) {
