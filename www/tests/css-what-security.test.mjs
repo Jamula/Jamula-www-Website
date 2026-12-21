@@ -9,6 +9,7 @@ const cssSelectRequire = createRequire(svgoRequire.resolve("css-select"));
 const svgo = svgoRequire("svgo");
 const cssSelect = cssSelectRequire("css-select");
 const cssWhat = svgoRequire("css-what");
+const parserVersion = svgoRequire("css-what/package.json").version;
 
 test("SVGO and css-select resolve the same parser and expose the baseline token APIs", () => {
   assert.equal(cssSelectRequire.resolve("css-what"), svgoRequire.resolve("css-what"));
@@ -73,6 +74,21 @@ test("css-what parses escaped delimiters and serializes baseline selectors", () 
   ]);
   assert.equal(cssWhat.stringify(cssWhat.parse(".scope body")), ".scope body");
   assert.equal(cssWhat.stringify(cssWhat.parse('[data-x="a,b"]')), '[data-x="a,b"]');
+});
+
+test("patched css-what handles nested selectors and escapes structural delimiters", (t) => {
+  const [major, minor] = parserVersion.split(".").map(Number);
+  if (major < 8 || (major === 8 && minor < 1)) {
+    t.skip(`css-what@${parserVersion} is vulnerable; advisory checks await a compatible fix`);
+    return;
+  }
+
+  const selector = ":not(".repeat(10_000) + "a" + ")".repeat(10_000);
+  assert.equal(cssWhat.stringify(cssWhat.parse(selector)), selector);
+
+  const escaped = String.raw`.scope\{\} body`;
+  assert.equal(cssWhat.stringify(cssWhat.parse(escaped)), escaped);
+  assert.throws(() => cssWhat.parse(".scope }body{color:red}x"));
 });
 
 test("SVGO matches selectors and optimizes SVG styles through ESM and CommonJS", async () => {

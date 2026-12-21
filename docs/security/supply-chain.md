@@ -93,6 +93,26 @@ range. The lockfile therefore retains `css-what` `7.0.0` (below patched
 `8.1.0`) with no cross-major override or Astro downgrade. The existing
 `glob` and `minimatch` overrides are unrelated and unchanged.
 
+Rechecked on 2026-12-21 UTC: no newer published Astro, SVGO, `css-select`,
+or `css-what` version exists; in particular there is no published `7.x`
+`css-what` backport. Upstream [SVGO #2357](https://github.com/svg/svgo/pull/2357)
+is open and unmerged (head `6fb9776992e1a480b88db8a13713317662fe470c`);
+it proposes `css-select@7` and `css-what@8.1.0` plus a Rollup change that
+bundles the ESM-only dependencies into SVGO's CommonJS build. `css-select@7`
+and `css-what@8` both require Node `>=20.19.0`; SVGO `4.1.0` declares
+Node `>=16`. The published SVGO `4.1.0` CommonJS bundle leaves dependencies
+external, so forcing these packages breaks `require()` on Node 16/18.
+Even the project's newer supported Node versions do not make that a
+compatible published parent/range or justify a breaking override.
+The minimum fix is a published SVGO release that accepts the patched parser
+and keeps the current Astro range (`svgo@^4.1.0`), with upstream review and
+compatibility evidence; then update/verify the protected-main lock and alerts.
+If a separate release is not forthcoming, a separately approved alternative
+would be an SVGO-compatible published parent update (for example an upstream
+backport), or an explicitly reviewed replacement for the SVG build path
+with equivalent optimization and selector behavior. Neither exists as a
+published compatible remedy here; risk compensation is not alert closure.
+
 Dependabot [#45](https://github.com/Jamula/Jamula-www-Website/security/dependabot/45),
 [#46](https://github.com/Jamula/Jamula-www-Website/security/dependabot/46), and
 [#47](https://github.com/Jamula/Jamula-www-Website/security/dependabot/47) remain
@@ -112,6 +132,9 @@ do not claim the alerts resolved. Sources: [npm Astro](https://www.npmjs.com/pac
 [npm css-select 6.0.0](https://www.npmjs.com/package/css-select/v/6.0.0),
 [npm css-select 7.0.0](https://www.npmjs.com/package/css-select/v/7.0.0),
 and [npm css-what 8.1.0](https://www.npmjs.com/package/css-what/v/8.1.0).
+`www/tests/css-what-security.test.mjs` keeps baseline parent checks and
+contains advisory regressions that activate when the locked parser is patched;
+they are skipped on `7.0.0`, not a claim that the advisories are fixed.
 
 This is a **blocked/deferred residual-risk record**, not an accepted exception or
 release approval. The proposed record has the following review and closure terms:
