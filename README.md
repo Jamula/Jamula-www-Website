@@ -20,7 +20,7 @@ client-hosted deliverables.
 
 ```mermaid
 flowchart TB
-  subgraph Repo["Repository Components on Protected main (14 Coverage-Gated Components — 4b82e4d)"]
+  subgraph Repo["Repository Components on Protected main (14 Coverage-Gated Components)"]
     MAN["www/src/content/publication-manifest.json<br/>Owner-Approved Public Corpus (#207 Closed)"]
     WWW["www/ — Astro 7 Static Site<br/>Woven Plane CSS · /tech/ Collection<br/>/llms.txt & /llms-full.txt · analytics-consent.js"]
     VAL["scripts/validation/ (.NET 11)<br/>Governance, Markdown Links, Gitignore & ZIP/CRC32"]
@@ -29,7 +29,7 @@ flowchart TB
     MON["scripts/monitor/ (.NET 11)<br/>4-Host DNS/HTTPS/404 Monitor + --audit-readiness CLI"]
     MBR["scripts/mbr/ (.NET 11 + Vanilla JS)<br/>127.0.0.1 MBR Dashboard + OperationsEvidence"]
     ACC["accelerator/ (7 .NET 11 Aspire Projects + Bicep)<br/>Offline-Verified Single-Tenant Entra + Cited RAG Kit (M05 Closed)"]
-    COV["scripts/coverage/ (Node MJS)<br/>14-Component Cobertura Gate (>=95% Line / >=90% Branch — M02 Closed)"]
+    COV["scripts/coverage/ (Node MJS)<br/>98% Aggregate Line on Same-Repository PRs<br/>95% Line / 90% Branch on Fork PRs"]
   end
 
   subgraph Prod["Azure Production ($0 Incremental Spend · 4 Live HTTPS Origins)"]
