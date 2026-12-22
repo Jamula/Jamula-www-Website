@@ -12,11 +12,9 @@ commitments.
 
 See the [product roadmap](docs/roadmap/product-roadmap.md), [current delivery roadmap](docs/roadmap/current-roadmap.md), and
 [current architecture and trust boundaries](docs/architecture/current-architecture.md)
-for product outcomes and the live `M01`–`M10` milestone ledger (M02 and M05 closed),
-the implementation baseline on `main` (`4b82e4d`, `2026-12-11 UTC`) and live
-[v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
-evidence, and the boundary between live production endpoints, loopback tooling,
-and client-hosted deliverables.
+for product outcomes, milestone status, the implementation and live release
+evidence, and the boundary between production endpoints, loopback tooling, and
+client-hosted deliverables.
 
 ## Architecture overview
 
@@ -34,7 +32,7 @@ flowchart TB
     COV["scripts/coverage/ (Node MJS)<br/>14-Component Cobertura Gate (>=95% Line / >=90% Branch — M02 Closed)"]
   end
 
-  subgraph Prod["Azure Production ($0 Incremental Spend — v0.1.0 Live Across All 4 HTTPS Origins)"]
+  subgraph Prod["Azure Production ($0 Incremental Spend · 4 Live HTTPS Origins)"]
     SWA1["swa-jamula-web-prod (West US 2)<br/>jamula.net (canonical) + www.jamula.net"]
     SWA2["swa-jamula-com-prod (West US 2)<br/>jamula.com + www.jamula.com"]
   end
@@ -49,7 +47,7 @@ flowchart TB
 
 ## Current repository state
 
-- **Static public website (`www/`, live at `v0.1.0`):** Astro (`output: "static"`,
+- **Static public website (`www/`):** Astro (`output: "static"`,
   [`www/astro.config.ts`](www/astro.config.ts)) implementing the
   [Woven Plane design system](DESIGN.md). Renders the homepage capability
   narrative (`AI Strategy`, `Custom Software`, `Cloud Consulting`), an
