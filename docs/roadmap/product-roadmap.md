@@ -18,16 +18,16 @@ an unsupported performance claim. See [PRODUCT.md](../../PRODUCT.md).
 | Outcome | Current boundary |
 | --- | --- |
 | Public website | The Astro static site is live at `v0.1.1` across all four approved HTTPS hostnames; `jamula.net` is canonical. The homepage explains the three disciplines and has a direct email path. The newer navigation fix on `main` and evidence of actual inquiry delivery are separate from that release. |
-| Reliable delivery | M02 closed: `.NET 11`, enforced `95%` line / `90%` branch coverage, offline accessibility checks, provenance and governance. |
+| Reliable delivery | M02 closed: `.NET 11`, enforced [coverage gates](../../scripts/coverage/README.md), offline accessibility checks, provenance and governance. |
 | Client-owned AI accelerator | M05 closed: reusable `.NET 11` Aspire reference with cited read-only RAG and connector adapters. It is a repository deliverable, not a deployed Jamula-hosted customer portal or live client rollout. |
-| Branded short links | M07 implementation and cutover issues are closed. Website-owned rules publish manually to Cloudflare Pages; branded redirects were verified. |
+| Approved AI discovery | M03 closed for independently accepted loopback MCP and public static LLM discovery. Public `/mcp` hosting remains a separate future decision. |
+| Branded short links | M07 closed after the authorized Cloudflare Pages cutover and branded redirect verification. Website-owned rules publish manually. |
 
 ## Active product outcomes
 
 | Milestone | Value to deliver | Exit boundary |
 | --- | --- | --- |
 | [M01](https://github.com/Jamula/Jamula-www-Website/milestone/1) | Visitors understand Jamula and can reach us | Verified inquiry delivery/DMARC, owner-approved buyer-trust copy and manual visitor/accessibility evidence. |
-| [M03](https://github.com/Jamula/Jamula-www-Website/milestone/3) | AI clients can use approved Jamula knowledge safely | Independently accepted loopback MCP plus public static LLM discovery. Public `/mcp` hosting is a separate future decision. |
 | [M06](https://github.com/Jamula/Jamula-www-Website/milestone/6) | Reliable releases and component maintenance | Permanent rollback assets and connector pagination fixes are delivered; compatible dependency remediation and ongoing short-link verification remain. |
 | [M09](https://github.com/Jamula/Jamula-www-Website/milestone/9) | Visitors can discover Jamula through Google | Original baseline issue closed; dated post-release account verification remains a separate follow-up. No ranking claim from insufficient data. |
 | [M10](https://github.com/Jamula/Jamula-www-Website/milestone/10) | Inquiry intent is measurable with consent | Administrator/privacy disposition, manual accessibility, separate activation approval and account reception evidence. A click is intent, not a sent or qualified inquiry. |
