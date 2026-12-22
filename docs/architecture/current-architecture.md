@@ -1,10 +1,10 @@
 # Current Architecture and Trust Boundaries
 
-**Status:** Repository and trust-boundary snapshot for `2026-12-21 UTC`. Protected `main` was at `16d031a53986748f32d9882c01e599c7ec8518e2`; the four production origins reported [v0.1.1](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.1) at `45d9c74d206d79a1256998d2b90e7745d3b36c73`, [run 50703568222](https://github.com/Jamula/Jamula-www-Website/actions/runs/50703568222), attempt `1`. Solid edges describe implemented paths; dashed edges and status notes identify undeployed, client-hosted or human-gated boundaries. This document does not authorize cloud spend, vendor selection, analytics activation or production deployment. See the [delivery ledger](../roadmap/current-roadmap.md) for remaining outcomes and [Two Free Static Web Apps](two-free-static-apps.md) for the approved hosting contract.
+**Status:** Repository and trust-boundary snapshot for `2026-12-22 UTC`. Protected `main` was at `bb0a039de75f91811604845ca74d71d35a658196`; the four production origins reported [v0.1.1](https://github.com/Jamula/JamulaWebsites/releases/tag/v0.1.1) at `45d9c74d206d79a1256998d2b90e7745d3b36c73`, [run 50703568222](https://github.com/Jamula/JamulaWebsites/actions/runs/50703568222), attempt `1`. Solid edges describe implemented paths; dashed edges and status notes identify undeployed, client-hosted or human-gated boundaries. This document does not authorize cloud spend, vendor selection, analytics activation or production deployment. See the [delivery ledger](../roadmap/current-roadmap.md) for remaining outcomes and [Two Free Static Web Apps](two-free-static-apps.md) for the approved hosting contract.
 
 ## 1. Repository components, quality gate, and live hosting topology
 
-All `14` first-party executable components in [`scripts/coverage/inventory.json`](../../scripts/coverage/inventory.json) (`website-browser`, `github-automation`, `monitor`, `monthly-business-review`, `validation-tool`, `coverage-gate`, `mcp-server`, and the `7` `accelerator-*` components) enforce `>=95%` line and `>=90%` branch coverage per component and aggregate in CI (`Required PR Validation`; `M02` closed).
+The [coverage inventory](../../scripts/coverage/inventory.json) covers all `14` first-party executable components. The required `publish-code-coverage` check enforces `98%` aggregate line coverage on same-repository PRs; the read-only fork path retains `>=95%` line and `>=90%` branch coverage per component and overall. See the [coverage guide](../../scripts/coverage/README.md).
 
 ```mermaid
 flowchart LR
@@ -13,7 +13,7 @@ flowchart LR
     WWW["www/ — Astro 7 Static Site<br/>Woven Plane · /tech/ · /llms.txt · analytics-consent.js"]
     GHA[".github/workflows + .github/scripts/*.mjs<br/>Release, .westus2.3 Preview, CSP, Exact Rollback & Alert Verifiers"]
     VAL["scripts/validation/ (.NET 11)<br/>Governance, Markdown Links, Gitignore & ZIP/CRC32"]
-    COV["scripts/coverage/ (Node MJS)<br/>14-Component >=95% Line / >=90% Branch Gate (#109 Closed)"]
+    COV["scripts/coverage/ (Node MJS)<br/>98% Aggregate Line on Same-Repository PRs<br/>95% Line / 90% Branch on Fork PRs"]
     MON["scripts/monitor/ (.NET 11)<br/>15-min 4-Host Monitor + --audit-readiness CLI (#209)"]
     MBR["scripts/mbr/ (.NET 11 + Vanilla JS)<br/>127.0.0.1 MBR + OperationsEvidence (#119 Closed)"]
     MCP["scripts/mcp/ (.NET 11)<br/>127.0.0.1 Read-Only MCP + Guardrails + Probe + OTel (#115/#116/#108 Closed)"]
@@ -31,7 +31,7 @@ flowchart LR
     SWA2["swa-jamula-com-prod (Free, West US 2)<br/>LIVE v0.1.1: jamula.com · www.jamula.com"]
     LINKS["Cloudflare Pages jamula-links<br/>s.jamula.net · s.jamula.com"]
     GA4["USA-Only GA4<br/>Consent Controls Implemented; Activation Not Established (#95)"]
-    MCPLIVE["Caller-Funded Loopback MCP Client<br/>Exact-Artifact Acceptance Open (#120); No Public Hosting"]
+    MCPLIVE["Caller-Funded Loopback MCP Client<br/>Exact Artifact Accepted (#120); No Public Hosting"]
     CLIENT["Client-Owned Azure Subscription & Entra Tenant<br/>(Zero Jamula Custody — External Client Handoff)"]
   end
 
@@ -70,7 +70,7 @@ flowchart TD
 ```
 
 - **Enforced invariants:** Missing `ownerApproval`, non-`approved` status on a published entry, `draft: true` frontmatter mismatch, normalized LF UTF-8 SHA-256 mismatch, or directory reparse points fail closed in both TypeScript and C#. `www/src/pages/privacy.astro` renders hardcoded notice copy governed separately under [#95](https://github.com/Jamula/Jamula-www-Website/issues/95) (the manifest records only `/privacy/` core-page URL and summary metadata, not a source digest).
-- **Hosting boundary:** `JamulaMcp` incurs `$0` server inference spend (caller supplies any `IChatClient` locally), includes `--probe-hosting-boundary` and configures no remote telemetry exporter. [#120](https://github.com/Jamula/Jamula-www-Website/issues/120) requires independent Data review and explicit Cyrus acceptance of the exact loopback artifact and live static discovery. Neither a public `/mcp` endpoint nor the unmounted advisor seam is required. Public non-loopback hosting is a separate decision and still requires proof of an account-enforced `$0` paid-overflow cap. See the [acceptance matrix](../operations/m03-acceptance-matrix.md) and [telemetry runbook](../operations/mcp-telemetry-runbook.md).
+- **Hosting boundary:** `JamulaMcp` incurs `$0` server inference spend (caller supplies any `IChatClient` locally), includes `--probe-hosting-boundary` and configures no remote telemetry exporter. [#120](https://github.com/Jamula/JamulaWebsites/issues/120) records independent review and Cyrus's acceptance of the exact loopback artifact and live static discovery at `c92f4d979cf810b85c73a128b8c4cb5564ea1bbb`. Neither a public `/mcp` endpoint nor the unmounted advisor seam is in that scope. Public non-loopback hosting is a separate decision and still requires proof of an account-enforced `$0` paid-overflow cap. See the [acceptance matrix](../operations/m03-acceptance-matrix.md) and [telemetry runbook](../operations/mcp-telemetry-runbook.md).
 
 ## 3. Isolated PR preview vs. dual-SWA production release and exact-artifact rollback (`#183`, `#205`, `#206`, `#209`)
 

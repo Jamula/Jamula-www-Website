@@ -55,16 +55,18 @@ flowchart TB
   narrative (`AI Strategy`, `Custom Software`, `Cloud Consulting`), an
   accessible `mailto:spam@jamula.net` inquiry link with plain-text fallback
   (Exchange Online recipient provisioning and `_dmarc` TXT remediation tracked
-  in [`docs/operations/production-readiness.md`](docs/operations/production-readiness.md)
-  under `#209` and `#181`), `Organization` structured data, build-time
+  in [#180](https://github.com/Jamula/JamulaWebsites/issues/180)),
+  `Organization` structured data, build-time
   [`/tech/`](www/src/pages/tech/index.astro) Astro Content Collections, static
   [`/llms.txt`](www/src/pages/llms.txt.ts) and [`/llms-full.txt`](www/src/pages/llms-full.txt.ts)
   discovery endpoints bound to [`www/src/content/publication-manifest.json`](www/src/content/publication-manifest.json),
   a dedicated [`/privacy/`](www/src/pages/privacy.astro) notice, and consent-gated
-  GA4 measurement controls (no server-side CMS database or contact form is deployed).
+  GA4 implementation. The next release candidate disables analytics; activation
+  remains separately gated by [#95](https://github.com/Jamula/JamulaWebsites/issues/95).
+  No server-side CMS database or contact form is deployed.
 - **Approved domain and live hosting posture:** `jamula.net`, `www.jamula.net`,
-  `jamula.com`, and `www.jamula.com` serve [v0.1.0](https://github.com/Jamula/Jamula-www-Website/releases/tag/v0.1.0)
-  (`e753976bed605d3a59a1d971a57ff6f678e43a37`) directly over HTTPS across two
+  `jamula.com`, and `www.jamula.com` serve [v0.1.1](https://github.com/Jamula/JamulaWebsites/releases/tag/v0.1.1)
+  (`45d9c74d206d79a1256998d2b90e7745d3b36c73`) directly over HTTPS across two
   Free Azure Static Web Apps in West US 2 (`swa-jamula-web-prod` and
   `swa-jamula-com-prod`), while PR previews isolate to
   `https://victorious-ocean-0d4abea1e-<pr>.westus2.3.azurestaticapps.net`
@@ -73,22 +75,14 @@ flowchart TB
   hostname. Website operation must not add paid operating services; free-tier
   quotas and lack of an SLA remain real constraints rather than availability
   guarantees. See [`docs/architecture/two-free-static-apps.md`](docs/architecture/two-free-static-apps.md).
-- **Independent product-outcome milestones (`M01`–`M10`; live issue state is in GitHub):**
-  - `M01 - Visitors understand Jamula and can reach us`: `#180`, `#181`, `#209`, `#254`.
-  - `M02 - Reliable delivery with enforced quality gates`: closed (`8` issues).
-  - `M03 - AI clients can use approved Jamula knowledge safely`: `#120` (loopback; public MCP exposure remains gated; [acceptance matrix](docs/operations/m03-acceptance-matrix.md)).
-  - `M04 - Prospects can book and Jamula can follow up`: `#186`, `#193`, `#256`.
-  - `M05 - Reusable client-owned AI retrieval accelerator`: closed (`3` issues; [release readiness](accelerator/RELEASE_READINESS.md)).
-  - `M06 - Reliable releases and component maintenance`: `#244`, `#245`, `#257`, `#258`.
-  - `M07 - Shareable Jamula-owned short links`: `#249` open; `#253` closed.
-  - `M08 - Clients can receive and pay hosted invoices`: `#187`, `#255`.
-  - `M09 - Visitors can discover Jamula through Google`: `#94`.
-  - `M10 - Inquiry intent is measurable with consent`: `#95`.
+- **Independent product-outcome milestones (`M01`–`M10`):** See the
+  [delivery roadmap](docs/roadmap/current-roadmap.md) for shipped, active and
+  deferred outcomes. GitHub holds the live issue and milestone state.
 - **Branded short links:** the website repository owns the
   [`shortlinks/`](shortlinks/) redirect source and manual Cloudflare deployment
   contract for `s.jamula.net` and `s.jamula.com`. The live cutover and observed
   routes are recorded in the [URL routing inventory](docs/operations/url-routing.md);
-  `#249` remains open for evidence and tracking.
+  ongoing drift monitoring is tracked separately in [#281](https://github.com/Jamula/JamulaWebsites/issues/281).
 - **Operational, MCP, accelerator, and governance tooling (`scripts/`, `accelerator/`, and `Jamula.slnx`):**
   - [`scripts/validation/`](scripts/validation/) — `.NET 11` repository governance,
     relative Markdown link, `.gitignore` parity, and preview-archive validator
